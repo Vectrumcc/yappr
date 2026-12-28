@@ -46,7 +46,7 @@ The first build compiles the engine (18 minutes). Install `ccache` and set
   (the order of the ways, start here), `fields.rs` (AT-SPI), `portal.rs`,
   `keyboard.rs`, `shortcut.rs`, `notify.rs`. `pretended.rs` is a pretended GNOME
   on a private bus for tests. `app/gnome.rs` is the hub's part.
-- `catalog.rs`, `recommend.rs`, `machine.rs`, `download.rs`: models.
+- `catalog.rs`, `recommend.rs`, `grading.rs`, `machine.rs`, `download.rs`: models.
 - `net/`: `protocol.rs` (messages), `code.rs` (pairing codes), `tls.rs`,
   `server.rs`, `client.rs`, `identity.rs` (keys and who is paired).
 - `update/`: `release.rs` (signature), `install.rs` (versions on disk),

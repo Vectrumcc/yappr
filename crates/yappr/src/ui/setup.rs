@@ -4,9 +4,10 @@ use super::{
     computers::big_circle,
     dot_view::Display,
     dots::Scene,
+    grades::grades,
     main_window::Main,
     menu::Item,
-    models::Where,
+    models::{Where, name_line},
     parts::{self, Face, Fit, Icon, Look, bold, button, face, field, heading, icon, text},
     theme::{DISPLAY, Theme},
 };
@@ -1334,7 +1335,7 @@ impl Main {
                         .text_color(ink)
                         .child(icon(symbol, 16.)),
                 )
-                .child(bold(words, 15.).text_color(t.ink))
+                .child(bold(words, 15.).min_w_0().text_color(t.ink))
         };
         let speed = if advice.slow {
             fact(
@@ -1376,7 +1377,24 @@ impl Main {
                     .child(heading(first.name.clone(), 24.).text_color(t.ink))
                     .child(radio(best)),
             )
-            .child(fact(Icon::Check, false, format!("Knows {}", known(spoken))))
+            .child(
+                // The grades end where they do in the rows below.
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .pr(px(30.))
+                    .child(
+                        fact(Icon::Check, false, format!("Knows {}", known(spoken)))
+                            .flex_1()
+                            .min_w_0(),
+                    )
+                    .children(
+                        // Higher than the line, which stays as far from the next one
+                        // as the others are.
+                        grades(&first.id, Some(first), spoken, t).map(|g| g.my(px(-7.))),
+                    ),
+            )
             .child(speed)
             .child(fact(
                 Icon::Check,
@@ -1400,7 +1418,12 @@ impl Main {
                     .w(px(500.))
                     .min_h(px(70.))
                     .cursor_pointer()
-                    .child(parts::two_lines(a.model.name.clone(), describe(a), t))
+                    .child(parts::two_lines(
+                        name_line(a.model.name.clone()),
+                        describe(a),
+                        t,
+                    ))
+                    .children(grades(&a.model.id, Some(a.model), spoken, t))
                     .child(radio(on))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(setup) = &mut this.setup {
@@ -1433,7 +1456,11 @@ impl Main {
                 this.get_model(&place, &model);
                 this.go_on(|_| {}, cx);
             }));
-        (body.into_any_element(), vec![next.into_any_element()])
+        let explain = self.grades_button(Fit::Large, t, cx);
+        (
+            body.into_any_element(),
+            vec![explain.into_any_element(), next.into_any_element()],
+        )
     }
 
     fn code_question(
