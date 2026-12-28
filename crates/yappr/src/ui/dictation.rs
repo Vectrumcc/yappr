@@ -12,8 +12,8 @@ use yappr_core::{clock, history::Entry, settings::Press, view::Phase};
 
 impl Main {
     pub fn render_dictation(&mut self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        let key = &self.view.settings.dictation.key;
-        let hold = self.view.settings.dictation.press == Press::Hold;
+        let key = self.view.key();
+        let hold = self.view.press() == Press::Hold;
         let (title, below) = match self.view.phase {
             Phase::Recording if hold => (
                 "Listening".into(),

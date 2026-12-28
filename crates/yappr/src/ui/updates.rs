@@ -4,7 +4,7 @@
 use super::{
     main_window::Main,
     menu::{Item, Place},
-    parts::{Fit, Icon, Look, button},
+    parts::{self, Fit, Icon, Look, button},
     theme::{DISPLAY, Theme},
 };
 use gpui_kit::{prelude::*, *};
@@ -55,7 +55,7 @@ impl Main {
                      what: fn() -> Do,
                      cx: &mut Context<Self>| {
             button(id, look, Fit::Small, t)
-                .child(label)
+                .child(parts::label(label))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.core.act(what());

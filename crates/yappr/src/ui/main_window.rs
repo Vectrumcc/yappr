@@ -182,6 +182,7 @@ impl Main {
             loop {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
                 let ticked = this.update(cx, |this: &mut Self, cx| {
+                    this.watch_gnome();
                     if this.setup.is_some() || this.page == Page::Computers {
                         cx.notify();
                     }
@@ -301,8 +302,8 @@ impl Main {
 
     /// "Hold F8" or "Press F8".
     pub fn key_words(&self) -> String {
-        let key = &self.view.settings.dictation.key;
-        match self.view.settings.dictation.press {
+        let key = self.view.key();
+        match self.view.press() {
             Press::Hold => format!("Hold {key}"),
             Press::Once => format!("Press {key}"),
         }
