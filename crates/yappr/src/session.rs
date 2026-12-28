@@ -10,13 +10,15 @@ use std::{
 };
 use yappr_core::{insert::Environment, subprocess};
 
-const NAMES: [&str; 6] = [
+const NAMES: [&str; 7] = [
     "WAYLAND_DISPLAY",
     "XDG_RUNTIME_DIR",
     "DISPLAY",
     "XDG_CURRENT_DESKTOP",
     "HYPRLAND_INSTANCE_SIGNATURE",
     "SWAYSOCK",
+    // Music and videos are reached through this.
+    "DBUS_SESSION_BUS_ADDRESS",
 ];
 
 /// The variables of a Wayland session that answers. Takes a moment, so not
@@ -96,9 +98,15 @@ mod tests {
 
     #[test]
     fn systemd_knows_the_session() {
-        let found =
-            parse("HOME=/home/me\nWAYLAND_DISPLAY=wayland-1\nXDG_CURRENT_DESKTOP=\"Hyprland\"\n");
-        assert_eq!(found.len(), 2);
+        let found = parse(
+            "HOME=/home/me\nWAYLAND_DISPLAY=wayland-1\nXDG_CURRENT_DESKTOP=\"Hyprland\"\n\
+             DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus\n",
+        );
+        assert_eq!(found.len(), 3);
+        assert_eq!(
+            found["DBUS_SESSION_BUS_ADDRESS"],
+            "unix:path=/run/user/1000/bus"
+        );
         assert_eq!(found["WAYLAND_DISPLAY"], "wayland-1");
         assert_eq!(found["XDG_CURRENT_DESKTOP"], "Hyprland");
     }

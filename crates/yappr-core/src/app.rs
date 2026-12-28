@@ -13,6 +13,7 @@ use crate::{
     insert::{Environment, Inserter, Outcome},
     ipc::{self, Command},
     machine,
+    media::{Media, Players},
     net::{
         client::{self, PairError, Remote},
         identity::{Clients, Identity, Server as Paired, Servers, now},
@@ -48,6 +49,7 @@ pub struct Parts {
     pub paths: Paths,
     pub microphone: Box<dyn Microphone>,
     pub inserter: Box<dyn Inserter>,
+    pub players: Box<dyn Players>,
     /// `None` is the real speech engine.
     pub engine: Option<Box<dyn Engine>>,
     pub model_host: String,
@@ -109,6 +111,8 @@ pub enum Do {
     Autostart(bool),
     /// A desktop to type into has appeared or changed.
     Desktop(Environment),
+    /// The music goes on, even in the middle of a recording.
+    LetPlay,
     /// Updates everything that still needs it.
     Update,
     UpdateLater,
@@ -242,6 +246,7 @@ impl App {
         let levels = Levels::default();
         let microphone = microphone_thread(parts.microphone, levels.clone(), events.clone());
         let inserter = insert_thread(parts.inserter, events.clone());
+        let media = Media::start(parts.players);
 
         let view = View {
             about: parts.about,
@@ -284,6 +289,8 @@ impl App {
             again: None,
             microphone,
             inserter,
+            media,
+            hushed: None,
             worker,
             speeds,
             store,
@@ -498,6 +505,9 @@ struct Hub {
     again: Option<i64>,
     microphone: Sender<Hear>,
     inserter: Sender<Put>,
+    media: Media,
+    /// The recording that music and videos are paused for.
+    hushed: Option<Id>,
     worker: Worker,
     speeds: Speeds,
     store: Store,
@@ -659,6 +669,8 @@ impl Hub {
                     .jobs
                     .get(&id)
                     .map_or(Duration::ZERO, |j| j.recording.length());
+                // Not a moment earlier, or the music would be recorded.
+                self.let_play(id);
                 self.input(Input::Captured { id, length });
                 self.listen_again();
             }
@@ -756,8 +768,10 @@ impl Hub {
                 });
             }
             Do::Desktop(environment) => {
+                self.media.set_environment(environment.clone());
                 let _ = self.inserter.send(Put::Desktop(environment));
             }
+            Do::LetPlay => self.let_play_now(),
             Do::Update => {
                 let _ = self.update_everything();
             }
@@ -772,6 +786,8 @@ impl Hub {
         let _ = self.microphone.send(Hear::Stop { id: None });
         self.jobs.values().for_each(|j| j.cancel.cancel());
         self.stops.values().for_each(Stop::stop);
+        // Nothing can be done about it once the program is gone.
+        self.media.finish();
         self.view.quitting = true;
     }
 
@@ -785,6 +801,9 @@ impl Hub {
         self.save();
         if before.dictation.microphone != after.dictation.microphone {
             self.listen_again();
+        }
+        if !after.dictation.pause_media {
+            self.let_play_now();
         }
         if before.computers.share != after.computers.share {
             self.share(after.computers.share);
@@ -838,6 +857,10 @@ impl Hub {
                     device,
                     recording,
                 });
+                if self.view.settings.dictation.pause_media {
+                    self.hushed = Some(id);
+                    self.media.hush();
+                }
             }
             Action::FinishRecording(id) => {
                 if let Some(job) = self.jobs.get_mut(&id) {
@@ -847,6 +870,7 @@ impl Hub {
             }
             Action::DiscardRecording(id) => {
                 let _ = self.microphone.send(Hear::Stop { id: None });
+                self.let_play(id);
                 self.drop_job(id);
                 self.listen_again();
             }
@@ -871,6 +895,19 @@ impl Hub {
             Action::ReportMicrophone(_) => self.note(Notice::Microphone, Some(NOTICE)),
         }
         None
+    }
+
+    /// This recording is over. Another one may have started since.
+    fn let_play(&mut self, id: Id) {
+        if self.hushed == Some(id) {
+            self.let_play_now();
+        }
+    }
+
+    fn let_play_now(&mut self) {
+        if self.hushed.take().is_some() {
+            self.media.go_on();
+        }
     }
 
     fn drop_job(&mut self, id: Id) {

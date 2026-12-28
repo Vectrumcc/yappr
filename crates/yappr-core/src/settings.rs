@@ -36,6 +36,8 @@ pub struct Dictation {
     pub insert: Insert,
     pub keep_history: bool,
     pub overlay: bool,
+    /// Pause music and videos during a recording.
+    pub pause_media: bool,
     pub max_seconds: u32,
     pub unload_model_after_seconds: u64,
 }
@@ -98,6 +100,7 @@ impl Default for Dictation {
             insert: Insert::Type,
             keep_history: true,
             overlay: true,
+            pause_media: false,
             max_seconds: 300,
             unload_model_after_seconds: 600,
         }
@@ -361,6 +364,7 @@ to = "GUI"
         assert_eq!(settings.languages, ["de"]);
         assert_eq!(settings.dictation.key, "F7");
         assert_eq!(settings.dictation.max_seconds, 300);
+        assert!(!settings.dictation.pause_media);
     }
 
     #[test]
