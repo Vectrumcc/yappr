@@ -8,7 +8,7 @@ use super::{
     insert::Gnome,
     memory::Memory,
     notify,
-    shortcut::{self, Key, Order, Pressed},
+    shortcut::{self, Key, Order, Pressed, Wanted},
 };
 use crate::{
     insert::{Environment, Outcome},
@@ -530,12 +530,18 @@ impl GlobalShortcuts {
                 .collect();
             world.answer
         };
-        // The user chose another key in GNOME's question.
-        let about = HashMap::from([
-            ("description", Value::from("Talk")),
-            ("trigger_description", Value::from("Press <Super>j")),
-        ]);
-        let results = HashMap::from([("shortcuts", Value::from(vec![("talk", about)]))]);
+        // The user chose other keys in GNOME's question.
+        let about = |keys: &'static str| {
+            HashMap::from([
+                ("description", Value::from("Words")),
+                ("trigger_description", Value::from(keys)),
+            ])
+        };
+        let given = vec![
+            ("talk", about("Press <Super>j")),
+            ("cancel", about("Press <Control>j")),
+        ];
+        let results = HashMap::from([("shortcuts", Value::from(given))]);
         respond(connection, &header, &options, answer, results).await
     }
     fn configure_shortcuts(
@@ -726,6 +732,7 @@ impl Pretended {
 const CONTROL: i32 = 0xffe3;
 const SHIFT: i32 = 0xffe1;
 const V: i32 = 0x76;
+const INSERT: i32 = 0xff63;
 const PASTE: [(i32, bool); 4] = [(CONTROL, true), (V, true), (V, false), (CONTROL, false)];
 
 fn copied(text: &str) -> Option<String> {
@@ -817,6 +824,31 @@ fn a_selection_is_left_to_the_keyboard() {
         };
         assert_eq!(gnome.once("neue ").0, Outcome::Inserted);
         assert_eq!(gnome.reached(), (0, 4));
+    });
+}
+
+#[test]
+fn chosen_keys_are_pressed_everywhere() {
+    limited(|| {
+        const TERMINAL: u32 = 60;
+        let anywhere: fn(&mut World) = |_| {};
+        for change in [anywhere, |w| w.role = TERMINAL] {
+            for (how, keys) in [
+                (Insert::CtrlV, &[CONTROL, V][..]),
+                (Insert::CtrlShiftV, &[CONTROL, SHIFT, V]),
+                (Insert::ShiftInsert, &[SHIFT, INSERT]),
+            ] {
+                let Some(gnome) = Pretended::start(change) else {
+                    return;
+                };
+                let mut inserter = Gnome::new(gnome.memory.clone());
+                assert_eq!(gnome.insert(&mut inserter, "ls", how).0, Outcome::Inserted);
+                let world = gnome.world();
+                let down: Vec<i32> = world.keys.iter().filter(|k| k.1).map(|k| k.0).collect();
+                assert_eq!(down, keys, "{how:?}");
+                assert_eq!(world.keys.len(), 2 * keys.len(), "all of them are let go");
+            }
+        }
     });
 }
 
@@ -941,7 +973,11 @@ fn listen(gnome: &Pretended, ask: bool) -> (Receiver<News>, UnboundedSender<Orde
     let (tx, orders) = unbounded_channel();
     let (environment, memory) = (gnome.environment.clone(), gnome.memory.clone());
     std::thread::spawn(move || {
-        shortcut::listen(&environment, &memory, "F8", ask, orders, &|n| {
+        let wanted = Wanted {
+            talk: "F8",
+            cancel: "SUPER + Escape",
+        };
+        shortcut::listen(&environment, &memory, wanted, ask, orders, &|n| {
             let _ = tell.send(n);
         });
     });
@@ -982,12 +1018,13 @@ fn holding_the_key_is_heard() {
 
         let on = News::Shortcut(Shortcut::On {
             key: Some("SUPER + j".into()),
+            cancel: Some("CTRL + j".into()),
             can_change: true,
         });
         let (news, orders) = listen(&gnome, true);
         assert_eq!(next(&news), News::Shortcut(Shortcut::Asking));
         assert_eq!(next(&news), on);
-        let wanted = [("talk", "F8"), ("cancel", "SHIFT+F8")];
+        let wanted = [("talk", "F8"), ("cancel", "LOGO+Escape")];
         let wanted = wanted.map(|(id, key)| (id.to_owned(), Some(key.to_owned())));
         assert_eq!(gnome.world().shortcuts, wanted);
 

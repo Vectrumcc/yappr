@@ -3,9 +3,10 @@
 
 use crate::{
     catalog::Catalog,
+    combination::Combination,
     languages,
     recorder::Device,
-    settings::{Insert, Press, Settings, Vocabulary},
+    settings::{Insert, Press, Settings, TypingTool, Vocabulary},
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -34,7 +35,6 @@ struct Stored {
     recording_retention_period: Value,
     paste_method: Value,
     typing_tool: Value,
-    external_script_path: Value,
     clipboard_handling: Value,
     post_process_enabled: Value,
     mute_while_recording: Value,
@@ -103,23 +103,9 @@ pub struct Translated {
     pub press: Option<Press>,
     pub keep_history: Option<bool>,
     pub insert: Option<Insert>,
-    pub later: Later,
+    pub typing_tool: Option<TypingTool>,
     /// What Yappr can't do or does differently, in sentences.
     pub left: Vec<String>,
-}
-
-/// Values for settings that this version doesn't have yet, already in the
-/// spelling they will have: `[dictation]` with `key`, `insert`, `typing_tool`
-/// and `script`.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Later {
-    /// "CTRL + ALT + space"
-    pub key: Option<String>,
-    /// Never `script`: Handy hands the text to a script as an argument, and
-    /// Yappr doesn't. The same script would get nothing.
-    pub insert: Option<&'static str>,
-    pub typing_tool: Option<&'static str>,
-    pub script: Option<String>,
 }
 
 fn word(value: &Value) -> Option<&str> {
@@ -140,7 +126,6 @@ pub fn translate(path: &Path, catalog: &Catalog) -> Option<Translated> {
     let old = read(path)?;
     let mut new = Translated {
         model: word(&old.selected_model).and_then(|m| find_model(catalog, m)),
-        later: later(&old),
         ..Default::default()
     };
     translate_languages(&old, &mut new);
@@ -190,7 +175,21 @@ pub fn translate(path: &Path, catalog: &Catalog) -> Option<Translated> {
     }
     new.insert = match word(&old.paste_method) {
         Some("direct") => Some(Insert::Type),
-        Some("ctrl_v" | "ctrl_shift_v" | "shift_insert") => Some(Insert::Paste),
+        Some("ctrl_v") => Some(Insert::CtrlV),
+        Some("ctrl_shift_v") => Some(Insert::CtrlShiftV),
+        Some("shift_insert") => Some(Insert::ShiftInsert),
+        Some("none") => Some(Insert::None),
+        // A script isn't switched on. Handy hands it the text as an argument,
+        // and Yappr doesn't, so the same script would get nothing.
+        _ => None,
+    };
+    // "auto" is the usual one and says nothing.
+    new.typing_tool = match word(&old.typing_tool) {
+        Some("wtype") => Some(TypingTool::Wtype),
+        Some("kwtype") => Some(TypingTool::Kwtype),
+        Some("dotool") => Some(TypingTool::Dotool),
+        Some("ydotool") => Some(TypingTool::Ydotool),
+        Some("xdotool") => Some(TypingTool::Xdotool),
         _ => None,
     };
     new.left = left(&old, &new);
@@ -248,41 +247,9 @@ fn find_model(catalog: &Catalog, selected: &str) -> Option<String> {
         .map(|m| m.id.clone())
 }
 
-/// The values for settings that other versions have. Once this one has them,
-/// [`Translated::apply`] can copy them over, and what [`left_for_later`] says
-/// about them has to go.
-fn later(old: &Stored) -> Later {
-    Later {
-        key: old
-            .bindings
-            .get("transcribe")
-            .and_then(|b| b.get("current_binding"))
-            .and_then(word)
-            .and_then(hyprland_key),
-        insert: match word(&old.paste_method) {
-            Some("direct") => Some("type"),
-            Some("ctrl_v") => Some("ctrl_v"),
-            Some("ctrl_shift_v") => Some("ctrl_shift_v"),
-            Some("shift_insert") => Some("shift_insert"),
-            Some("none") => Some("none"),
-            _ => None,
-        },
-        typing_tool: match word(&old.typing_tool) {
-            Some("auto") => Some("auto"),
-            Some("wtype") => Some("wtype"),
-            Some("kwtype") => Some("kwtype"),
-            Some("dotool") => Some("dotool"),
-            Some("ydotool") => Some("ydotool"),
-            Some("xdotool") => Some("xdotool"),
-            _ => None,
-        },
-        script: word(&old.external_script_path).map(str::to_owned),
-    }
-}
-
 /// "ctrl+alt+space" becomes "CTRL + ALT + space". `None` for what Hyprland
 /// can't bind, such as Fn or modifiers alone.
-pub fn hyprland_key(handy: &str) -> Option<String> {
+fn hyprland_key(handy: &str) -> Option<String> {
     const MODIFIERS: [&str; 4] = ["SUPER", "CTRL", "ALT", "SHIFT"];
     let mut held = [false; 4];
     let mut key = None;
@@ -373,12 +340,29 @@ fn key_name(handy: &str) -> Option<String> {
 
 /// Only things the user had switched on. Nobody misses the others.
 fn left(old: &Stored, new: &Translated) -> Vec<String> {
-    let mut left = left_for_later(old, &new.later);
+    let mut left = Vec::new();
+    let key = old
+        .bindings
+        .get("transcribe")
+        .and_then(|b| b.get("current_binding"))
+        .and_then(word)
+        .and_then(hyprland_key);
+    if let Some(key) = key {
+        let key = Combination::parse(&key).map_or(key, |k| k.friendly());
+        left.push(format!(
+            "{key} still belongs to Handy. Yappr has a key of its own."
+        ));
+    }
     let mut say = |applies: bool, words: &str| {
         if applies {
             left.push(words.to_owned());
         }
     };
+    say(
+        word(&old.paste_method) == Some("external_script"),
+        "Your script isn’t in use. Handy gives it the text in a way that other programs can \
+         read. Yappr sends it to the script’s standard input instead.",
+    );
     say(
         word(&old.shortcut_activation) == Some("hold_or_toggle"),
         "In Handy, one key could be held or tapped. Yappr now expects you to hold it.",
@@ -389,7 +373,7 @@ fn left(old: &Stored, new: &Translated) -> Vec<String> {
     );
     say(
         is_on(&old.mute_while_recording),
-        "Yappr doesn’t mute other sounds while you speak.",
+        "Yappr doesn’t mute other sounds while you speak, but it can pause music and videos.",
     );
     say(
         is_on(&old.auto_submit),
@@ -404,7 +388,8 @@ fn left(old: &Stored, new: &Translated) -> Vec<String> {
         "Yappr doesn’t translate into English.",
     );
     say(
-        word(&old.clipboard_handling) == Some("copy_to_clipboard"),
+        word(&old.clipboard_handling) == Some("copy_to_clipboard")
+            && new.insert != Some(Insert::None),
         "Yappr doesn’t leave your text on the clipboard.",
     );
     say(
@@ -430,33 +415,6 @@ fn left(old: &Stored, new: &Translated) -> Vec<String> {
             "Yappr doesn’t correct words this short: {}.",
             short.join(", ")
         ));
-    }
-    left
-}
-
-/// About the values in [`Later`].
-fn left_for_later(old: &Stored, later: &Later) -> Vec<String> {
-    let mut left = Vec::new();
-    if let Some(key) = &later.key {
-        left.push(format!(
-            "{key} still belongs to Handy. Yappr has a key of its own."
-        ));
-    }
-    if word(&old.paste_method) == Some("none") {
-        left.push("Yappr always puts your text at the cursor.".into());
-    }
-    if word(&old.paste_method) == Some("external_script") {
-        left.push(
-            "Your script isn’t in use. Handy gives it the text in a way that other \
-             programs can read, and Yappr doesn’t do that."
-                .into(),
-        );
-    }
-    if let Some(tool) = later
-        .typing_tool
-        .filter(|t| !matches!(*t, "auto" | "wtype"))
-    {
-        left.push(format!("Yappr types with wtype, not with {tool}."));
     }
     left
 }
@@ -498,6 +456,7 @@ impl Translated {
         put(&mut s.dictation.press, &self.press);
         put(&mut s.dictation.keep_history, &self.keep_history);
         put(&mut s.dictation.insert, &self.insert);
+        put(&mut s.dictation.typing_tool, &self.typing_tool);
     }
 
     /// What [`Self::apply`] changes, for people.
@@ -520,7 +479,8 @@ impl Translated {
         say(!self.words.is_empty(), &own);
         say(self.max_error_ratio.is_some(), "how words are corrected");
         say(self.press.is_some(), "holding or pressing the key");
-        say(self.insert.is_some(), "typing or pasting");
+        say(self.insert.is_some(), "how text gets into apps");
+        say(self.typing_tool.is_some(), "the tool that presses the keys");
         say(self.overlay == Some(true), "the overlay");
         say(self.overlay == Some(false), "no overlay");
         say(self.keep_history == Some(false), "no history");
@@ -598,12 +558,14 @@ mod tests {
         assert_eq!(s.dictation.unload_model_after_seconds, 900);
         assert!(s.dictation.overlay && !s.dictation.keep_history);
         assert_eq!(s.dictation.press, Press::Once);
-        assert_eq!(s.dictation.insert, Insert::Paste);
-        assert_eq!(s.dictation.key, "F8", "that's for later");
+        assert_eq!(s.dictation.insert, Insert::CtrlShiftV);
+        assert_eq!(s.dictation.typing_tool, TypingTool::Ydotool);
+        assert_eq!(s.dictation.key, "F8", "Handy still uses its own");
         let left = new.left.join("\n");
-        for words in ["AI", "mute", "short: GUI.", "ydotool", "CTRL + SHIFT + D"] {
+        for words in ["AI", "mute", "short: GUI.", "Ctrl + Shift + D"] {
             assert!(left.contains(words), "{words} in {left}");
         }
+        assert!(!left.contains("wtype"), "{left}");
     }
 
     /// Written by 0.9 and before.
@@ -752,35 +714,42 @@ mod tests {
     }
 
     #[test]
-    fn values_for_later_have_the_agreed_spelling() {
-        assert_eq!(
-            from(current()).later,
-            Later {
-                key: Some("CTRL + SHIFT + D".into()),
-                insert: Some("ctrl_shift_v"),
-                typing_tool: Some("ydotool"),
-                script: None,
-            }
-        );
+    fn every_way_of_inserting_comes_along() {
         for (handy, ours) in [
-            ("direct", "type"),
-            ("ctrl_v", "ctrl_v"),
-            ("shift_insert", "shift_insert"),
-            ("none", "none"),
+            ("direct", Insert::Type),
+            ("ctrl_v", Insert::CtrlV),
+            ("ctrl_shift_v", Insert::CtrlShiftV),
+            ("shift_insert", Insert::ShiftInsert),
+            ("none", Insert::None),
         ] {
-            let later = from(json!({ "paste_method": handy })).later;
-            assert_eq!(later.insert, Some(ours));
+            let new = from(json!({ "paste_method": handy }));
+            assert_eq!(new.insert, Some(ours), "{handy}");
+            assert!(new.left.is_empty(), "{:?}", new.left);
         }
+        for (handy, ours) in [
+            ("wtype", TypingTool::Wtype),
+            ("kwtype", TypingTool::Kwtype),
+            ("dotool", TypingTool::Dotool),
+            ("ydotool", TypingTool::Ydotool),
+            ("xdotool", TypingTool::Xdotool),
+        ] {
+            let new = from(json!({ "typing_tool": handy }));
+            let mut s = Settings::default();
+            new.apply(&[], &mut s);
+            assert_eq!(s.dictation.typing_tool, ours);
+            assert!(new.left.is_empty(), "{:?}", new.left);
+        }
+        // Nobody picked that one, so a tool chosen in Yappr stays.
+        assert_eq!(from(json!({ "typing_tool": "auto" })).typing_tool, None);
     }
 
     /// Handy passes the text as an argument, which others can read.
     #[test]
-    fn a_script_comes_along_but_is_not_switched_on() {
+    fn a_script_is_mentioned_but_not_switched_on() {
         let new = from(json!({
             "paste_method": "external_script", "external_script_path": "/home/me/type.sh",
         }));
-        assert_eq!(new.later.script.as_deref(), Some("/home/me/type.sh"));
-        assert_eq!((new.later.insert, new.insert), (None, None));
+        assert_eq!(new.insert, None);
         assert!(new.left.iter().any(|l| l.contains("script isn’t in use")));
     }
 }

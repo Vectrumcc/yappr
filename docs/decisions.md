@@ -102,13 +102,16 @@ They are in the git history before 1.0. `data/` is untouched.
 - **The clipboard isn't put back after pasting there.** GNOME never says whether a
   paste worked, for example with a keyboard layout that has no V. So the text can
   still be found.
+- **Keys you chose yourself** are pressed with the same keyboard. For Shift+Insert
+  the text is put into the selection as well, as on other desktops.
 - If something is selected, Yappr pastes, because AT-SPI would insert next to the
   selection instead of replacing it. If two apps say they have the keyboard,
   neither gets the text through AT-SPI.
 - **Accessibility isn't turned on by Yappr.** It shows the line that does it. While
   it's off, Yappr doesn't look at other apps at all.
 - **The key belongs to GNOME** once it has been granted, and can only be changed
-  there. Yappr asks for it when you click, never by itself.
+  there. Yappr asks for it when you click, never by itself. The key that cancels
+  comes with it.
 - **No pill.** A normal window on GNOME can take the keyboard, and the text would
   end up in it. Problems become notifications.
 - The keyboard's session is opened for each paste and closed after it, or GNOME
@@ -187,6 +190,8 @@ They are in the git history before 1.0. `data/` is untouched.
 - **A script isn't switched on.** Handy gives it the text as an argument, which
   every other program can read. Yappr would send it through the input, and the
   same script would get nothing.
+- The way of inserting and the tool come along as they are. "Auto" says nothing,
+  so a tool chosen in Yappr stays.
 - Handy's key isn't used, since both apps would react to it.
 - Handy's settings contain keys for AI services. They are skipped while reading,
   and the file's text is overwritten in memory afterwards.

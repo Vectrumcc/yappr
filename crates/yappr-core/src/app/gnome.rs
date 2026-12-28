@@ -7,7 +7,7 @@ use crate::{
         self, News, Shortcut, State, Typing,
         memory::Memory,
         notify,
-        shortcut::{Key, Order, Pressed},
+        shortcut::{Key, Order, Pressed, Wanted},
     },
     insert::Environment,
     ipc::{Answer, Command},
@@ -51,10 +51,16 @@ impl Hub {
         let (tx, orders) = unbounded_channel();
         gnome.orders = Some(tx);
         let (environment, memory) = (gnome.environment.clone(), gnome.memory.clone());
-        let key = self.view.settings.dictation.key.clone();
+        let dictation = &self.view.settings.dictation;
+        let talk = dictation.combination().to_string();
+        let cancel = dictation.cancel_combination().to_string();
         let events = self.events.clone();
         spawn("shortcut", move || {
-            gnome::shortcut::listen(&environment, &memory, &key, ask, orders, &|news| {
+            let wanted = Wanted {
+                talk: &talk,
+                cancel: &cancel,
+            };
+            gnome::shortcut::listen(&environment, &memory, wanted, ask, orders, &|news| {
                 let _ = events.send(Event::Gnome(news));
             });
         });

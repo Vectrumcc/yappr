@@ -45,6 +45,13 @@ pub struct Pressed {
     pub down: bool,
 }
 
+/// The keys to ask GNOME for, in Hyprland's spelling.
+#[derive(Debug, Clone, Copy)]
+pub struct Wanted<'a> {
+    pub talk: &'a str,
+    pub cancel: &'a str,
+}
+
 /// What the running shortcut can be told.
 #[derive(Debug)]
 pub enum Order {
@@ -71,14 +78,6 @@ pub fn trigger(key: &str) -> Option<String> {
         trigger.push('+');
     }
     Some(trigger + &name)
-}
-
-/// The same with Shift, for cancelling.
-fn cancel_trigger(key: &str) -> Option<String> {
-    let has_shift = key
-        .split('+')
-        .any(|p| p.trim().eq_ignore_ascii_case("shift"));
-    (!has_shift).then(|| trigger(&format!("SHIFT + {key}")))?
 }
 
 /// Hyprland doesn't mind how a key is written, but the portal does.
@@ -184,7 +183,7 @@ enum End {
 pub fn listen(
     environment: &Environment,
     memory: &Memory,
-    key: &str,
+    wanted: Wanted<'_>,
     ask: bool,
     mut orders: UnboundedReceiver<Order>,
     tell: &dyn Fn(News),
@@ -209,7 +208,7 @@ pub fn listen(
         let mut tries = 0;
         loop {
             let started = Instant::now();
-            match hold(environment, memory, key, &mut orders, tell).await {
+            match hold(environment, memory, wanted, &mut orders, tell).await {
                 Ok(End::Over) => return,
                 Ok(End::Gone) => log::info!("the key is gone; asking GNOME for it again"),
                 Err(No::Failed(e)) if memory.get().shortcut => {
@@ -238,7 +237,7 @@ pub fn listen(
 async fn hold(
     environment: &Environment,
     memory: &Memory,
-    key: &str,
+    wanted: Wanted<'_>,
     orders: &mut UnboundedReceiver<Order>,
     tell: &dyn Fn(News),
 ) -> Result<End, No> {
@@ -252,7 +251,7 @@ async fn hold(
         return Ok(End::Over);
     };
     let session = portal.create_session(INTERFACE).await?;
-    let result = listen_in(&portal, &session, version, memory, key, orders, tell).await;
+    let result = listen_in(&portal, &session, version, memory, wanted, orders, tell).await;
     portal.close_session(&session).await;
     result
 }
@@ -262,21 +261,24 @@ async fn listen_in(
     session: &Object,
     version: u32,
     memory: &Memory,
-    key: &str,
+    wanted: Wanted<'_>,
     orders: &mut UnboundedReceiver<Order>,
     tell: &dyn Fn(News),
 ) -> Result<End, No> {
     // Listening comes first, or a quick press would be missed.
     let mut signals = signals(&portal.bus, session).await?;
     let on = |shortcuts: &[(String, Option<String>)]| {
-        let talk = shortcuts.iter().find(|(id, _)| id == TALK);
-        let words = talk.and_then(|(_, words)| words.as_deref());
+        let given = |name: &str, suggested: &str| {
+            let (_, words) = shortcuts.iter().find(|(id, _)| id == name)?;
+            key_in(words.as_deref()?, suggested)
+        };
         Shortcut::On {
-            key: words.and_then(|w| key_in(w, key)),
+            key: given(TALK, wanted.talk),
+            cancel: given(CANCEL, wanted.cancel),
             can_change: version >= 2,
         }
     };
-    let shortcuts = bind(portal, session, key).await?;
+    let shortcuts = bind(portal, session, wanted).await?;
     memory.change(|k| k.shortcut = true);
     tell(News::Shortcut(on(&shortcuts)));
 
@@ -312,7 +314,7 @@ async fn listen_in(
 async fn bind(
     portal: &Portal,
     session: &Object,
-    key: &str,
+    keys: Wanted<'_>,
 ) -> Result<Vec<(String, Option<String>)>, No> {
     let describe = |words: &'static str, trigger: Option<String>| {
         let mut about = Options::from([("description", words.into())]);
@@ -322,10 +324,10 @@ async fn bind(
         about
     };
     let wanted = vec![
-        (TALK, describe("Talk", trigger(key))),
+        (TALK, describe("Talk", trigger(keys.talk))),
         (
             CANCEL,
-            describe("Throw the recording away", cancel_trigger(key)),
+            describe("Throw the recording away", trigger(keys.cancel)),
         ),
     ];
     let request = token();
@@ -473,15 +475,6 @@ mod tests {
         for odd in ["", "SUPER +", "code:202", "mouse:275", "HYPER + a", "ü"] {
             assert_eq!(trigger(odd), None, "{odd}");
         }
-    }
-
-    #[test]
-    fn cancelling_adds_shift_unless_it_is_taken() {
-        assert_eq!(cancel_trigger("F8").as_deref(), Some("SHIFT+F8"));
-        let with_super = cancel_trigger("SUPER + space");
-        assert_eq!(with_super.as_deref(), Some("SHIFT+LOGO+space"));
-        assert_eq!(cancel_trigger("SHIFT + F8"), None);
-        assert_eq!(cancel_trigger("code:202"), None);
     }
 
     #[test]

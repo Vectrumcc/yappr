@@ -165,6 +165,16 @@ impl View {
         }
     }
 
+    /// The key that cancels. GNOME may have given another one here as well.
+    pub fn cancel_key(&self) -> String {
+        match self.gnome.as_ref().map(|g| &g.shortcut) {
+            Some(gnome::Shortcut::On {
+                cancel: Some(key), ..
+            }) => key.clone(),
+            _ => self.settings.dictation.cancel_combination().to_string(),
+        }
+    }
+
     /// How the key works. A shortcut added to GNOME by hand can't tell when
     /// it's let go.
     pub fn press(&self) -> Press {

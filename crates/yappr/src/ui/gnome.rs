@@ -213,12 +213,27 @@ impl Main {
                 },
             ));
         let cancel = parts::row(t)
+            .pr(px(14.))
             .child(parts::two_lines(
-                "Cancel",
-                "Shift and the key throws the recording away",
+                "Key to cancel",
+                "Throws the recording away",
                 t,
             ))
             .children(works(k.cancel > 0));
+        // GNOME is asked for both at once, and from then on it owns them.
+        let cancel = if gnome.shortcut == Shortcut::Off {
+            cancel.child(
+                parts::dropdown("cancel-key", self.cancel_key(), true, t)
+                    .relative()
+                    .w(px(280.))
+                    .child(self.spots.mark("cancel-key"))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.open_cancel_keys("cancel-key", window, cx);
+                    })),
+            )
+        } else {
+            cancel.child(words(self.cancel_key()))
+        };
         let manual = |this: &Self, cx: &mut Context<Self>| {
             let part = |title: &'static str, note: &'static str, on: bool| {
                 parts::section(title, Some(note.into()), t)

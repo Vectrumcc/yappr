@@ -34,6 +34,9 @@ automatic tests.
 - [ ] The same in Firefox, in an Electron app and in a terminal.
 - [ ] The first paste asks once, and not again after restarting Yappr.
 - [ ] Say no to it. The text is on the clipboard and a notification says so.
+- [ ] Choose Shift+Insert. It pastes in Text Editor and in a terminal.
+- [ ] Before "Ask GNOME", choose another key to cancel. GNOME's question shows it,
+      and it throws a recording away.
 - [ ] Log out and in. The key works without a question.
 - [ ] With Orca on, Tab through Settings. Every button says its name.
 

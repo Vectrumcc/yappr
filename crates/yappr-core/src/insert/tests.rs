@@ -453,6 +453,25 @@ fn shift_insert_uses_the_selection_too() {
 }
 
 #[test]
+fn shift_insert_fills_the_selection_on_gnome_too() {
+    // Nobody answers on this bus, so the text waits where it was put.
+    let mut p = Pretend::new(&[
+        ("WAYLAND_DISPLAY", "pretend"),
+        ("XDG_CURRENT_DESKTOP", "GNOME"),
+        ("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nowhere"),
+    ]);
+    let auto = TypingTool::Auto;
+    assert_eq!(p.insert(Insert::CtrlV, auto, "one"), Outcome::Copied);
+    assert_eq!(p.read("clipboard"), "one");
+    assert!(!p.file("selection").exists(), "only Shift+Insert does");
+    assert_eq!(p.insert(Insert::ShiftInsert, auto, "two"), Outcome::Copied);
+    assert_eq!(
+        (p.read("clipboard"), p.read("selection")),
+        ("two".into(), "two".into())
+    );
+}
+
+#[test]
 fn x11_uses_its_own_programs() {
     let mut p = Pretend::new(X11);
     p.tool("wtype", "");

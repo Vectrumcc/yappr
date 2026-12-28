@@ -8,7 +8,7 @@ use super::{
     memory::Memory,
     portal::{No, Options, Portal, token},
 };
-use crate::insert::Environment;
+use crate::insert::{Environment, tools::Keys};
 use std::time::Duration;
 use zbus5::zvariant::{ObjectPath, Value};
 
@@ -26,6 +26,7 @@ const UNTIL_REVOKED: u32 = 2;
 const CONTROL: i32 = 0xffe3;
 const SHIFT: i32 = 0xffe1;
 const V: i32 = 0x76;
+const INSERT: i32 = 0xff63;
 
 pub struct Keyboard {
     portal: Portal,
@@ -76,12 +77,11 @@ impl Keyboard {
         self.portal.close_session(&self.session).await;
     }
 
-    /// Presses Ctrl+V, or Ctrl+Shift+V for terminals.
-    pub async fn paste(&self, terminal: bool) -> Tried {
-        let held: &[i32] = if terminal {
-            &[CONTROL, SHIFT]
-        } else {
-            &[CONTROL]
+    pub async fn paste(&self, keys: Keys) -> Tried {
+        let (held, last): (&[i32], i32) = match keys {
+            Keys::CtrlV => (&[CONTROL], V),
+            Keys::CtrlShiftV => (&[CONTROL, SHIFT], V),
+            Keys::ShiftInsert => (&[SHIFT], INSERT),
         };
         let mut down = Vec::new();
         let mut result = Tried::Done;
@@ -93,14 +93,14 @@ impl Keyboard {
             }
         }
         if result == Tried::Done {
-            result = match self.key(V, true).await {
+            result = match self.key(last, true).await {
                 Ok(()) => Tried::Done,
                 Err(e) if bus::did_nothing(&e) => {
                     Tried::Nothing(format!("the key was refused: {}", bus::kind(&e)))
                 }
                 Err(e) => Tried::Unsure(format!("the key got lost: {}", bus::kind(&e))),
             };
-            down.push(V);
+            down.push(last);
         }
         // Whatever happened, no key may stay down.
         for key in down.into_iter().rev() {

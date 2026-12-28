@@ -72,11 +72,18 @@ fn choose(dictation: &mut Dictation, purpose: Purpose, keys: &Combination) {
     }
 }
 
+fn friendly(key: &str) -> String {
+    Combination::parse(key).map_or_else(|_| key.to_owned(), |k| k.friendly())
+}
+
 impl Main {
     /// The key to talk with, for people. GNOME may have given Yappr another one.
     pub fn key(&self) -> String {
-        let key = self.view.key();
-        Combination::parse(key).map_or_else(|_| key.to_owned(), |k| k.friendly())
+        friendly(self.view.key())
+    }
+
+    pub fn cancel_key(&self) -> String {
+        friendly(&self.view.cancel_key())
     }
 
     /// The usual keys, and a way to any other.

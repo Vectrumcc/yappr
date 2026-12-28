@@ -475,14 +475,8 @@ impl Clipboard for Pasting<'_> {
     }
 
     fn paste(&self) -> Result<(), String> {
-        let keys = self.keys.unwrap_or_else(|| {
-            // Terminals use Ctrl+V for something else.
-            if self.desktop.terminal_is_focused() {
-                Keys::CtrlShiftV
-            } else {
-                Keys::CtrlV
-            }
-        });
+        let keys = self.keys;
+        let keys = keys.unwrap_or_else(|| Keys::usual(self.desktop.terminal_is_focused()));
         self.desktop.press(keys, self.tool)
     }
 
@@ -539,11 +533,17 @@ impl Inserter for Desktop {
 
     fn insert(&mut self, text: &str, way: &Way) -> Outcome {
         let tool = way.tool;
+        let keys = Keys::chosen(way.insert);
         let needs_keys = !matches!(way.insert, Insert::Script | Insert::None);
         // GNOME has ways of its own, unless someone chose a tool.
         if needs_keys && tool == TypingTool::Auto && desktop::is_gnome(&self.environment) {
             let mut gnome = std::mem::take(&mut self.gnome);
-            let copy = |text: &str| self.copy(text);
+            let pasting = Pasting {
+                desktop: self,
+                keys,
+                tool,
+            };
+            let copy = |text: &str| pasting.copy(text);
             let outcome = gnome.insert(&self.environment, text, way.insert, &copy);
             self.gnome = gnome;
             return outcome;
@@ -553,10 +553,9 @@ impl Inserter for Desktop {
                 Ok(Typed::Impossible) => self.paste(text, None, tool),
                 result => self.or_copy(result.map(drop), text),
             },
-            Insert::Paste => self.paste(text, None, tool),
-            Insert::CtrlV => self.paste(text, Some(Keys::CtrlV), tool),
-            Insert::CtrlShiftV => self.paste(text, Some(Keys::CtrlShiftV), tool),
-            Insert::ShiftInsert => self.paste(text, Some(Keys::ShiftInsert), tool),
+            Insert::Paste | Insert::CtrlV | Insert::CtrlShiftV | Insert::ShiftInsert => {
+                self.paste(text, keys, tool)
+            }
             Insert::Script => self.or_copy(self.run_script(way.script.as_deref(), text), text),
             Insert::None => match self.copy(text) {
                 Ok(()) => Outcome::OnClipboard,

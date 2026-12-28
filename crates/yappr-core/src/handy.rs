@@ -5,7 +5,7 @@
 
 mod settings;
 
-pub use settings::{Later, Translated, hyprland_key};
+pub use settings::Translated;
 
 use crate::{
     catalog::{Catalog, File, Model},

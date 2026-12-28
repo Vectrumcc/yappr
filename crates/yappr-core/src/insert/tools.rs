@@ -3,7 +3,7 @@
 //! What was said only ever goes to their stdin. A tool that can't take it
 //! that way, or would leave out half of it, isn't used for typing.
 
-use crate::settings::TypingTool;
+use crate::settings::{Insert, TypingTool};
 
 /// One run of a tool.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,6 +42,27 @@ pub enum Keys {
     CtrlV,
     CtrlShiftV,
     ShiftInsert,
+}
+
+impl Keys {
+    /// The ones the user chose. `None` leaves it to the focused app.
+    pub fn chosen(way: Insert) -> Option<Self> {
+        match way {
+            Insert::CtrlV => Some(Self::CtrlV),
+            Insert::CtrlShiftV => Some(Self::CtrlShiftV),
+            Insert::ShiftInsert => Some(Self::ShiftInsert),
+            Insert::Type | Insert::Paste | Insert::Script | Insert::None => None,
+        }
+    }
+
+    /// Terminals use Ctrl+V for something else.
+    pub fn usual(terminal: bool) -> Self {
+        if terminal {
+            Self::CtrlShiftV
+        } else {
+            Self::CtrlV
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

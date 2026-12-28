@@ -388,7 +388,6 @@ impl Main {
                     .child(self.spots.mark("key"))
                     .on_click(cx.listener(|this, _, window, cx| this.open_keys("key", window, cx))),
             );
-        let cancel = v.settings.dictation.cancel_combination().friendly();
         let cancel = parts::row(t)
             .pr(px(14.))
             .child(parts::two_lines(
@@ -397,7 +396,7 @@ impl Main {
                 t,
             ))
             .child(
-                parts::dropdown("cancel-key", cancel, true, t)
+                parts::dropdown("cancel-key", self.cancel_key(), true, t)
                     .relative()
                     .w(px(280.))
                     .child(self.spots.mark("cancel-key"))

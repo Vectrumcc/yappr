@@ -140,7 +140,8 @@ settings itself. You need `wl-clipboard`, but not `wtype`.
 
 **The key.** With GNOME 48 or newer, click "Ask GNOME" during setup or in
 Settings under Shortcuts. GNOME then asks you, and you can pick another key
-there. Holding it to talk works. Older versions can't tell when a key is let go:
+there. The same question covers the key that cancels. Holding the key to talk
+works. Older versions can't tell when a key is let go:
 in GNOME's Settings, open Keyboard, then Custom Shortcuts, and add one that runs
 `yappr toggle`.
 
@@ -155,7 +156,9 @@ Reopen your apps afterwards. In terminals, and in apps that can't be reached thi
 way, Yappr pastes. GNOME asks you once whether it may. If you say no, the text
 waits on the clipboard. "Allow" in Settings asks again.
 
-After pasting, the text stays on the clipboard. There is no pill. GNOME shows
+If you choose keys, a [tool](#getting-text-into-apps) or a script in Settings,
+Yappr uses that instead of the text field. After pasting, the text stays on the
+clipboard. There is no pill. GNOME shows
 its own microphone sign while Yappr listens, and problems appear as
 notifications.
 
@@ -319,7 +322,8 @@ copies take no extra space. Models in Handy's older formats don't work in Yappr.
 
 Your languages, microphone, words, way of inserting and a few more settings come
 along. Afterwards Yappr says what did and what didn't. Your key doesn't: as long
-as Handy uses it, Yappr needs another one. In Settings, a copy of the old settings
+as Handy uses it, Yappr needs another one. Neither does a script, because Handy
+gives it the text in another way. In Settings, a copy of the old settings
 is kept beside the file. It ends in `.before-handy`.
 
 Handy's own files are never changed, and it keeps working.

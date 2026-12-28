@@ -48,6 +48,8 @@ pub enum Shortcut {
         /// understood. It may be another one than Yappr suggested.
         key: Option<String>,
         /// Whether GNOME shows a window for changing it.
+        /// The same for the one that cancels.
+        cancel: Option<String>,
         can_change: bool,
     },
 }

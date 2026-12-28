@@ -7,7 +7,7 @@
 
 use super::{fields::Focus, keyboard::Keyboard, memory::Memory};
 use crate::{
-    insert::{Environment, Outcome},
+    insert::{Environment, Outcome, tools::Keys},
     settings::Insert,
 };
 use async_io::block_on;
@@ -99,11 +99,7 @@ impl Gnome {
             environment,
             memory: &self.memory,
             keyboard: self.keyboard.take(),
-            terminal: match how {
-                Insert::CtrlV => Some(false),
-                Insert::CtrlShiftV => Some(true),
-                _ => None,
-            },
+            keys: Keys::chosen(how),
             copy,
         };
         let outcome = insert(&mut ways, text, how);
@@ -123,9 +119,9 @@ struct Real<'a> {
     environment: &'a Environment,
     memory: &'a Memory,
     keyboard: Option<Keyboard>,
-    /// `None` until someone looked. Known from the start if the user chose
-    /// the keys.
-    terminal: Option<bool>,
+    /// What the focused app pastes with. `None` until someone looked, unless
+    /// the user chose the keys.
+    keys: Option<Keys>,
     copy: &'a dyn Fn(&str) -> Result<(), String>,
 }
 
@@ -134,11 +130,11 @@ impl Ways for Real<'_> {
         block_on(async {
             match Focus::find(self.environment).await {
                 Ok(focus) => {
-                    self.terminal = Some(focus.terminal);
+                    self.keys = Some(Keys::usual(focus.terminal));
                     focus.insert(text).await
                 }
                 Err(e) => {
-                    self.terminal = Some(false);
+                    self.keys = Some(Keys::usual(false));
                     Tried::Nothing(e)
                 }
             }
@@ -150,10 +146,10 @@ impl Ways for Real<'_> {
             return Err("the user doesn't want that".into());
         }
         block_on(async {
-            if self.terminal.is_none() {
+            if self.keys.is_none() {
                 // Before a question takes the keyboard away from the app.
                 let focus = Focus::find(self.environment).await;
-                self.terminal = Some(focus.is_ok_and(|f| f.terminal));
+                self.keys = Some(Keys::usual(focus.is_ok_and(|f| f.terminal)));
             }
             if let Some(keyboard) = self.keyboard.take()
                 && keyboard.is_open().await
@@ -175,7 +171,7 @@ impl Ways for Real<'_> {
             return Tried::Nothing("there is no keyboard".into());
         };
         std::thread::sleep(BEFORE_PASTE);
-        block_on(keyboard.paste(self.terminal.unwrap_or(false)))
+        block_on(keyboard.paste(self.keys.unwrap_or(Keys::usual(false))))
     }
 }
 
