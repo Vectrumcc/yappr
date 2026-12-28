@@ -27,7 +27,10 @@ pub struct Settings {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Dictation {
+    /// In Hyprland's spelling, such as "SUPER + CTRL + space".
     pub key: String,
+    /// `None` is Shift and the key.
+    pub cancel_key: Option<String>,
     pub press: Press,
     /// `None` is the system's default microphone.
     pub microphone: Option<String>,
@@ -92,6 +95,7 @@ impl Default for Dictation {
     fn default() -> Self {
         Self {
             key: "F8".into(),
+            cancel_key: None,
             press: Press::Hold,
             microphone: None,
             microphone_name: None,
@@ -145,6 +149,7 @@ impl Settings {
         let mut settings: Self = toml::from_str(text)?;
         let d = &mut settings.dictation;
         d.max_seconds = d.max_seconds.clamp(5, 1800);
+        d.tidy_keys();
         Ok(settings)
     }
 
@@ -360,7 +365,22 @@ to = "GUI"
         .unwrap();
         assert_eq!(settings.languages, ["de"]);
         assert_eq!(settings.dictation.key, "F7");
+        assert_eq!(settings.dictation.cancel_key, None);
         assert_eq!(settings.dictation.max_seconds, 300);
+    }
+
+    #[test]
+    fn keys_written_by_hand_are_spelled_like_everyone_expects() {
+        let keys = |key: &str, cancel: &str| {
+            let text = format!("[dictation]\nkey = '{key}'\ncancel_key = '{cancel}'\n");
+            let d = Settings::parse(&text).unwrap().dictation;
+            (d.key, d.cancel_key)
+        };
+        assert_eq!(
+            keys("ctrl+super+Space", "Super + Esc"),
+            ("SUPER + CTRL + space".into(), Some("SUPER + Escape".into()))
+        );
+        assert_eq!(keys("banana", "banana"), ("F8".into(), None));
     }
 
     #[test]
@@ -368,6 +388,8 @@ to = "GUI"
         let mut settings = Settings::default();
         settings.computers.transcribe_on = Some("abc".into());
         settings.dictation.press = Press::Once;
+        settings.dictation.key = "SUPER + CTRL + space".into();
+        settings.dictation.cancel_key = Some("SUPER + Escape".into());
         settings.vocabulary.replacements.push(Replacement {
             from: "a \"b\"".into(),
             to: "ü\n".into(),

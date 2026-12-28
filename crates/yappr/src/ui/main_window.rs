@@ -8,6 +8,7 @@ use super::{
     menu::{Dialog, Item, Menu, Next, Place, Previous, Toast},
     models::ModelsPage,
     parts::{self, Icon, bold, face, icon},
+    picker::Picker,
     setup::Setup,
     theme::{DISPLAY, TEXT, Theme, theme},
 };
@@ -23,7 +24,7 @@ use yappr_core::{
     player::Player,
     recorder::Device,
     settings::{Press, Settings},
-    shortcuts,
+    shortcuts::Omarchy,
     view::{Phase, View},
 };
 
@@ -89,6 +90,7 @@ pub struct Main {
     pub spots: Spots,
     pub menu: Option<Menu>,
     pub dialog: Option<Dialog>,
+    pub picker: Option<Picker>,
     pub toast: Option<Toast>,
     pub big: Entity<Display>,
     pub link: Entity<Display>,
@@ -105,7 +107,7 @@ pub struct Main {
     pub setup: Option<Setup>,
     pub scroll: ScrollHandle,
     pub microphones: Vec<Device>,
-    pub omarchy: bool,
+    pub omarchy: Omarchy,
     listening: bool,
     /// Pairing codes count down.
     _clock: Task<()>,
@@ -192,9 +194,7 @@ impl Main {
             }
         });
         cx.spawn(async move |this, cx| {
-            let looking = cx
-                .background_executor()
-                .spawn(async { shortcuts::has_omarchy_helpers() });
+            let looking = cx.background_executor().spawn(async { Omarchy::find() });
             let omarchy = looking.await;
             let _ = this.update(cx, |this, cx| {
                 this.omarchy = omarchy;
@@ -216,6 +216,7 @@ impl Main {
             spots: Spots::default(),
             menu: None,
             dialog: None,
+            picker: None,
             toast: None,
             player: Player::default(),
             playing: None,
@@ -225,7 +226,7 @@ impl Main {
             setup,
             scroll: ScrollHandle::new(),
             microphones: Vec::new(),
-            omarchy: false,
+            omarchy: Omarchy::default(),
             listening: false,
             _clock: clock,
         };
@@ -301,7 +302,7 @@ impl Main {
 
     /// "Hold F8" or "Press F8".
     pub fn key_words(&self) -> String {
-        let key = &self.view.settings.dictation.key;
+        let key = self.key();
         match self.view.settings.dictation.press {
             Press::Hold => format!("Hold {key}"),
             Press::Once => format!("Press {key}"),
@@ -641,6 +642,7 @@ impl Render for Main {
             .child(content)
             .children(self.render_menu(window, cx))
             .children(self.render_dialog(cx))
+            .children(self.render_picker(window, cx))
             .children(self.render_toast(cx))
     }
 }
