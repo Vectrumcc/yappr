@@ -175,6 +175,15 @@ impl History {
         Ok(found)
     }
 
+    /// A complete copy of the list, without the recordings.
+    pub fn copy_to(&self, file: &std::path::Path) -> Result<()> {
+        self.db
+            .execute("VACUUM INTO ?1", [file.to_string_lossy()])
+            .context("the history can't be backed up")?;
+        fs::set_permissions(file, fs::Permissions::from_mode(0o600))?;
+        Ok(())
+    }
+
     pub fn count(&self) -> Result<usize> {
         let count: i64 = self
             .db

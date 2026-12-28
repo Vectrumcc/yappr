@@ -12,6 +12,7 @@ use crate::{
     settings::Settings,
     worker::Problem,
 };
+use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
 /// A short line in the overlay.
@@ -87,7 +88,7 @@ pub enum Stage {
     Failed,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Updating {
     /// `None` is this computer.
     pub id: Option<String>,
@@ -96,7 +97,7 @@ pub struct Updating {
     pub step: Step,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Step {
     Next,
     Working(u32),
@@ -145,6 +146,8 @@ pub struct View {
     pub old_app: bool,
     pub updates: Updates,
     pub quitting: bool,
+    /// Quitting only to come back as another version.
+    pub restarting: bool,
 }
 
 impl View {

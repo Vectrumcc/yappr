@@ -10,7 +10,7 @@ pub fn write(view: &View) -> String {
         let _ = writeln!(out, "{name}: {value}");
     };
     let s = &view.settings;
-    line("Yappr", crate::VERSION.to_owned());
+    line("Yappr", crate::version().to_owned());
     line(
         "Desktop",
         std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_else(|_| "unknown".into()),

@@ -20,5 +20,11 @@ gpui-kit = { version = "1.1.0", default-features = false, features = ["gpui-pre"
 # Direct only so that build.rs is told where the native libraries are.
 transcribe-cpp = { version = "0.6.0", default-features = false, features = ["dynamic-backends"] }
 
+[dev-dependencies]
+flate2 = "1"
+minisign = "0.11"
+serde_json.workspace = true
+tar = { version = "0.4", default-features = false }
+
 [lints]
 workspace = true

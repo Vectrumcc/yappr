@@ -49,6 +49,7 @@ yappr pair CODE          use the computer this code comes from
 yappr clients            the computers that may use this one
   list
   revoke NAME            stop letting one in
+yappr update             install a new version that is ready
 yappr quit               stop Yappr
 ";
 
@@ -74,6 +75,7 @@ fn dispatch(args: &[&str]) -> Result<()> {
         ["toggle" | "--toggle"] => tell(&Command::Toggle),
         ["cancel" | "--cancel"] => tell(&Command::Cancel),
         ["status"] => tell(&Command::Status),
+        ["update"] => tell(&Command::Update),
         ["quit"] => tell(&Command::Quit),
         ["transcribe", file] => transcribe(Path::new(file), None),
         ["transcribe", file, "--model", id] | ["transcribe", "--model", id, file] => {
@@ -121,7 +123,7 @@ fn dispatch(args: &[&str]) -> Result<()> {
             Ok(())
         }
         ["--version" | "-V" | "version"] => {
-            say!("yappr {}", yappr_core::VERSION);
+            say!("yappr {}", yappr_core::version());
             Ok(())
         }
         _ => bail!("that isn't a command; see: yappr help"),

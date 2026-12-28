@@ -96,6 +96,32 @@ pub fn fetch(
     stop: &Stop,
     progress: &mut dyn FnMut(u64),
 ) -> Result<(), DownloadError> {
+    let checksum = Some(file.sha256.as_str());
+    fetch_file(agent, url, file.size, checksum, target, stop, progress)
+}
+
+/// The same for a file whose checksum isn't known. The caller has to check
+/// it in another way.
+pub fn fetch_unchecked(
+    agent: &ureq::Agent,
+    url: &str,
+    size: u64,
+    target: &Path,
+    stop: &Stop,
+    progress: &mut dyn FnMut(u64),
+) -> Result<(), DownloadError> {
+    fetch_file(agent, url, size, None, target, stop, progress)
+}
+
+fn fetch_file(
+    agent: &ureq::Agent,
+    url: &str,
+    size: u64,
+    checksum: Option<&str>,
+    target: &Path,
+    stop: &Stop,
+    progress: &mut dyn FnMut(u64),
+) -> Result<(), DownloadError> {
     let part = part_path(target);
     let mut out = fs::OpenOptions::new()
         .read(true)
@@ -105,8 +131,8 @@ pub fn fetch(
         .mode(0o600)
         .open(&part)?;
     let mut hash = Sha256::new();
-    let mut have = hash_existing(&mut out, file.size, &mut hash, stop)?;
-    let needed = file.size - have;
+    let mut have = hash_existing(&mut out, size, &mut hash, stop)?;
+    let needed = size - have;
     if needed > 0
         && free_space(target.parent().unwrap_or(target))
             < needed.saturating_add(RESERVE.min(needed))
@@ -115,10 +141,10 @@ pub fn fetch(
     }
     progress(have);
     let mut failures = 0;
-    while have < file.size {
+    while have < size {
         let before = have;
         let result = receive(
-            agent, url, file.size, &mut have, &mut out, &mut hash, stop, progress,
+            agent, url, size, &mut have, &mut out, &mut hash, stop, progress,
         );
         match result {
             Ok(()) => {}
@@ -141,7 +167,8 @@ pub fn fetch(
     }
     out.sync_all()?;
     drop(out);
-    if hex(&hash.finalize()) != file.sha256.to_lowercase() {
+    let arrived = hex(&hash.finalize());
+    if checksum.is_some_and(|c| c.to_lowercase() != arrived) {
         // Continuing from this could never succeed.
         fs::remove_file(&part)?;
         return Err(DownloadError::Damaged);

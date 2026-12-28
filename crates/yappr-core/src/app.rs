@@ -1,6 +1,8 @@
 //! The process in the background. One thread owns every decision; slow work
 //! happens on others, which report back through the same queue.
 
+mod updates;
+
 use crate::{
     catalog::{LanguagePlan, catalog},
     clock::ago,
@@ -14,7 +16,7 @@ use crate::{
     net::{
         client::{self, PairError, Remote},
         identity::{Clients, Identity, Server as Paired, Servers, now},
-        protocol::{About, Download, DownloadProblem, Manage, Status, Update, UpdateProblem},
+        protocol::{About, Download, DownloadProblem, Manage, Status, UpdateProblem},
         server::{Host, Server},
     },
     paths::Paths,
@@ -22,11 +24,13 @@ use crate::{
     recording::Recording,
     service,
     settings::{self, Insert, Origin, Settings},
+    update::Updater,
     view::{self, Keys, Notice, View, explain},
     vocab,
     worker::{Answer, Engine, Job, Problem, Request, Speeds, Transcriber, Worker},
 };
 use anyhow::{Context, Result};
+use semver::Version;
 use std::{
     collections::{HashMap, HashSet},
     sync::{
@@ -47,6 +51,8 @@ pub struct Parts {
     /// `None` is the real speech engine.
     pub engine: Option<Box<dyn Engine>>,
     pub model_host: String,
+    /// `None` if something else takes care of new versions.
+    pub updater: Option<Updater>,
 }
 
 type Change = Box<dyn FnOnce(&mut Settings) + Send>;
@@ -106,6 +112,8 @@ pub enum Do {
     /// Updates everything that still needs it.
     Update,
     UpdateLater,
+    /// The window system is up, or there is none.
+    Ready,
     Dismiss,
     Quit,
 }
@@ -139,6 +147,10 @@ enum Event {
     },
     Machine(crate::recommend::Machine),
     Measured,
+    /// The newest version there is.
+    Released(Result<Option<Version>, UpdateProblem>),
+    Getting(u32),
+    Got(Version, Result<(), UpdateProblem>),
     RemotesChanged,
     ClientsChanged,
     Managed(Manage),
@@ -250,6 +262,7 @@ impl App {
             old_app: false,
             updates: Default::default(),
             quitting: false,
+            restarting: false,
             settings,
         };
         let outside = Arc::new(Outside {
@@ -263,6 +276,7 @@ impl App {
             history: history.clone(),
             levels,
         };
+        let updating = updates::Updating::load(parts.updater, &parts.paths);
         let mut hub = Hub {
             paths: parts.paths,
             dictation: Dictation::new(),
@@ -284,7 +298,7 @@ impl App {
             status: watch::channel(Status::default()).0,
             runtime,
             history,
-            updating: Update::None,
+            updating,
             listening: false,
             trying: false,
             notice_until: None,
@@ -500,8 +514,7 @@ struct Hub {
     status: watch::Sender<Status>,
     runtime: tokio::runtime::Runtime,
     history: Arc<Mutex<History>>,
-    /// What this computer tells the ones it serves about its own update.
-    updating: Update,
+    updating: updates::Updating,
     listening: bool,
     trying: bool,
     notice_until: Option<Instant>,
@@ -547,6 +560,7 @@ impl Hub {
             };
             let _ = events.send(Event::Machine(machine));
         });
+        self.begin_updates();
         self.publish();
     }
 
@@ -575,6 +589,7 @@ impl Hub {
             .values()
             .filter_map(|j| j.limit)
             .chain(self.notice_until)
+            .chain(self.updating.next_look())
             .min()
     }
 
@@ -595,6 +610,7 @@ impl Hub {
             }
             self.input(Input::LimitReached(id));
         }
+        self.look_at_updates();
     }
 
     /// Shows the world what changed.
@@ -613,12 +629,12 @@ impl Hub {
         }
         let v = &self.view;
         let status = Status {
-            version: crate::VERSION.to_owned(),
+            version: crate::version().to_owned(),
             machine: v.machine.clone().unwrap_or_default(),
             models: v.installed.clone(),
             model: v.settings.model.clone(),
             downloads: v.downloads.clone(),
-            update: self.updating.clone(),
+            update: self.updating.tell(),
         };
         self.status.send_if_modified(|s| {
             let changed = *s != status;
@@ -661,6 +677,9 @@ impl Hub {
                     machine.measured = self.speeds.best();
                 }
             }
+            Event::Released(result) => self.released(result),
+            Event::Getting(percent) => self.updating.getting(percent),
+            Event::Got(version, result) => self.got(&version, result),
             Event::RemotesChanged => self.list_remotes(),
             Event::ClientsChanged => self.list_clients(),
             Event::Managed(what) => self.managed(what),
@@ -739,7 +758,11 @@ impl Hub {
             Do::Desktop(environment) => {
                 let _ = self.inserter.send(Put::Desktop(environment));
             }
-            Do::Update | Do::UpdateLater => {}
+            Do::Update => {
+                let _ = self.update_everything();
+            }
+            Do::UpdateLater => self.updating.later(),
+            Do::Ready => self.updating.ready(),
             Do::Dismiss => self.dismiss(),
             Do::Quit => self.quit(),
         }
@@ -1443,12 +1466,7 @@ impl Hub {
                     log::warn!("{e:#}");
                 }
             }
-            Manage::Update { version } => {
-                self.updating = Update::Failed {
-                    version,
-                    problem: UpdateProblem::NotPossible,
-                };
-            }
+            Manage::Update { version } => self.update_to(&version),
             Manage::Unknown => {}
         }
     }
@@ -1580,6 +1598,10 @@ impl Hub {
                     )),
                 }
             }
+            Command::Update => match self.update_everything() {
+                Ok(version) => answer.ok(format!("Updating to Yappr {version}")),
+                Err(why) => answer.error(why),
+            },
             Command::Quit => {
                 answer.ok("");
                 self.quit();
@@ -1595,7 +1617,7 @@ impl Hub {
             view::Phase::Transcribing => "transcribing",
             view::Phase::Inserting => "inserting",
         };
-        let mut lines = vec![format!("Yappr {}: {phase}", crate::VERSION)];
+        let mut lines = vec![format!("Yappr {}: {phase}", crate::version())];
         lines.push(match v.chosen() {
             Some(r) => {
                 let link = match r.link {
@@ -1618,6 +1640,7 @@ impl Hub {
         } else if v.settings.computers.share {
             lines.push(format!("Shared with {} paired", v.clients.len()));
         }
+        lines.extend(self.describe_updates());
         if v.old_app {
             lines.push("The old Yappr is still running. Quit it from its tray icon.".into());
         }

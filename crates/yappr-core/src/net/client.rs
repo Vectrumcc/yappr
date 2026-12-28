@@ -433,7 +433,7 @@ async fn introduce(
             .map_err(|_| PairError::Unreachable)?;
     let hello = ToServer::Hello {
         protocol: PROTOCOL,
-        version: crate::VERSION.to_owned(),
+        version: crate::version().to_owned(),
     };
     send(&mut socket, &hello).await.map_err(lost)?;
     let ToClient::Hello { protocol, version } = receive(&mut socket).await.map_err(lost)? else {

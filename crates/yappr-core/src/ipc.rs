@@ -46,6 +46,7 @@ pub enum Command {
     Join {
         code: String,
     },
+    Update,
     Quit,
 }
 

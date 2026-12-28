@@ -27,10 +27,18 @@ pub fn run(window: bool) -> Result<()> {
             "yappr: the old Yappr is still running and will react to the same key. Quit it from its tray icon."
         );
     }
-    let app = App::start(fakes::parts(paths))?;
+    let parts = fakes::parts(paths);
+    let installed = parts.updater.as_ref().map(|u| u.installed.clone());
+    let app = App::start(parts)?;
     let commands = app.clone();
     std::thread::spawn(move || listener.serve(|c, a| commands.command(c, a)));
-    if ui::run(app, window) {
+    let end = ui::run(app.clone(), window);
+    if app.view().restarting
+        && let Some(installed) = installed
+    {
+        return Err(installed.restart(end.with_window).into());
+    }
+    if end.wanted {
         return Ok(());
     }
     // The desktop went away and took the window system with it. Starting

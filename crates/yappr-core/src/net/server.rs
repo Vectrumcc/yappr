@@ -78,6 +78,8 @@ struct Shared {
     /// Open connections by client.
     connected: Mutex<HashMap<u64, (String, Arc<Notify>)>>,
     failures: Mutex<Vec<(IpAddr, Instant)>>,
+    /// Held by every connection that sends audio or waits for its text.
+    working: Arc<()>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -118,6 +120,7 @@ impl Server {
             code: Mutex::default(),
             connected: Mutex::default(),
             failures: Mutex::default(),
+            working: Arc::default(),
         });
         let accepting = tokio::spawn(accept(listener, acceptor, shared.clone()));
         Ok(Self { shared, accepting })
@@ -125,6 +128,11 @@ impl Server {
 
     pub fn port(&self) -> u16 {
         self.shared.port
+    }
+
+    /// Whether a client is in the middle of a dictation.
+    pub fn is_busy(&self) -> bool {
+        Arc::strong_count(&self.shared.working) > 1
     }
 
     /// The current pairing code and the time it has left. Makes a new one if
@@ -269,6 +277,7 @@ async fn connection(
         client,
         recordings: HashMap::new(),
         jobs: HashMap::new(),
+        working: None,
     };
     let result = session.run(socket, &bye).await;
     // Nobody is left to read the text.
@@ -283,7 +292,7 @@ async fn sign_in(socket: &mut Socket, ip: IpAddr, shared: &Shared) -> Result<Str
     };
     let hello = ToClient::Hello {
         protocol: PROTOCOL,
-        version: crate::VERSION.to_owned(),
+        version: crate::version().to_owned(),
     };
     send(socket, &hello).await?;
     if let Err(reason) = compatible(protocol) {
@@ -375,6 +384,7 @@ struct Session {
     client: String,
     recordings: HashMap<u64, Incoming>,
     jobs: HashMap<u64, CancelToken>,
+    working: Option<Arc<()>>,
 }
 
 impl Session {
@@ -384,6 +394,8 @@ impl Session {
         let first = status.borrow_and_update().clone();
         send(&mut socket, &ToClient::Status(Box::new(first))).await?;
         loop {
+            let idle = self.recordings.is_empty() && self.jobs.is_empty();
+            self.working = (!idle).then(|| self.shared.working.clone());
             tokio::select! {
                 () = bye.notified() => {
                     let _ = send(&mut socket, &ToClient::Refused { reason: Refusal::NotPaired }).await;

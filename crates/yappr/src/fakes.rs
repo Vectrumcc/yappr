@@ -8,6 +8,8 @@
 //! - `YAPPR_TEST_NAME=laptop` is what the computer calls itself.
 //! - `YAPPR_TEST_MODEL_HOST` downloads models from somewhere else. Their
 //!   checksums still have to match.
+//!
+//! Debug builds also have some for updates, see `pretended_updater`.
 
 use std::{env, fs, io::Write, path::PathBuf, time::Duration};
 use yappr_core::{
@@ -18,6 +20,7 @@ use yappr_core::{
     paths::Paths,
     recorder::{FileMicrophone, Microphone, SystemMicrophone},
     settings::Insert,
+    update::{Times, Updater, install::Installed, release::Source},
     worker::{Engine, fake::Fixed},
 };
 
@@ -39,6 +42,45 @@ impl Inserter for File {
 
 pub fn model_host() -> String {
     env::var("YAPPR_TEST_MODEL_HOST").unwrap_or_else(|_| MODEL_HOST.to_owned())
+}
+
+/// Only a version that the install script put in its place updates itself.
+fn updater(paths: &Paths) -> Option<Updater> {
+    #[cfg(debug_assertions)]
+    if let Some(updater) = pretended_updater(paths) {
+        return Some(updater);
+    }
+    let program = env::current_exe().ok()?;
+    Some(Updater {
+        installed: Installed::find(paths, program.parent()?)?,
+        source: Source::official()?,
+        times: Times::default(),
+    })
+}
+
+/// Another key and another place for releases. Finished builds don't have
+/// this, so nobody can talk them into anything.
+#[cfg(debug_assertions)]
+fn pretended_updater(paths: &Paths) -> Option<Updater> {
+    let seconds = |name: &str, default: Duration| {
+        env::var(name)
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .map_or(default, Duration::from_secs_f64)
+    };
+    let usual = Times::default();
+    let key = env::var("YAPPR_TEST_UPDATE_KEY").ok()?;
+    let releases = env::var("YAPPR_TEST_RELEASES").ok()?;
+    Some(Updater {
+        installed: Installed::find(paths, &PathBuf::from(env::var_os("YAPPR_TEST_FOLDER")?))?,
+        source: Source::new(&releases, &key)?,
+        times: Times {
+            between_checks: seconds("YAPPR_TEST_CHECK_SECONDS", usual.between_checks),
+            idle: seconds("YAPPR_TEST_IDLE_SECONDS", usual.idle),
+            countdown: seconds("YAPPR_TEST_COUNTDOWN_SECONDS", usual.countdown),
+            patience: seconds("YAPPR_TEST_PATIENCE_SECONDS", usual.patience),
+        },
+    })
 }
 
 pub fn parts(paths: Paths) -> Parts {
@@ -66,6 +108,7 @@ pub fn parts(paths: Paths) -> Parts {
         };
         about.name = name;
     }
+    let updater = updater(&paths);
     Parts {
         about,
         paths,
@@ -73,5 +116,6 @@ pub fn parts(paths: Paths) -> Parts {
         inserter,
         engine,
         model_host: model_host(),
+        updater,
     }
 }

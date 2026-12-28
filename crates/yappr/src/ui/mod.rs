@@ -19,7 +19,14 @@ mod updates;
 use crate::session;
 use futures::{StreamExt, channel::mpsc};
 use gpui_kit::*;
-use std::{ffi::OsString, sync::Arc, time::Duration};
+use std::{
+    ffi::OsString,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 use yappr_core::{
     app::{App as Core, Do},
     insert::Environment,
@@ -43,9 +50,18 @@ struct Running {
 
 impl Global for Running {}
 
-/// Runs until the app quits. Returns `false` if it ended for another reason,
-/// such as the desktop going away.
-pub fn run(core: Core, window: bool) -> bool {
+pub struct End {
+    /// `false` if it ended for another reason than quitting, such as the
+    /// desktop going away.
+    pub wanted: bool,
+    /// The window was open until then.
+    pub with_window: bool,
+}
+
+/// Runs until the app quits.
+pub fn run(core: Core, window: bool) -> End {
+    let with_window = Arc::new(AtomicBool::new(false));
+    let was_open = with_window.clone();
     let (tx, mut changes) = mpsc::unbounded();
     core.watch(move || {
         let _ = tx.unbounded_send(());
@@ -84,6 +100,9 @@ pub fn run(core: Core, window: bool) -> bool {
                             live.view = live.core.view();
                             cx.notify();
                         });
+                        let open = cx.global::<Running>().window;
+                        let open = open.is_some_and(|w| w.update(cx, |_, _, _| ()).is_ok());
+                        with_window.store(open, Ordering::Relaxed);
                         changed(cx);
                     });
                 }
@@ -91,7 +110,10 @@ pub fn run(core: Core, window: bool) -> bool {
             .detach();
             cx.spawn(async move |cx| connect(cx).await).detach();
         });
-    done.view().quitting
+    End {
+        wanted: done.view().quitting,
+        with_window: was_open.load(Ordering::Relaxed),
+    }
 }
 
 /// Waits for a desktop to appear and moves in.
@@ -112,6 +134,7 @@ async fn connect(cx: &mut AsyncApp) {
                         let core = cx.global::<Running>().live.read(cx).core.clone();
                         core.act(Do::Desktop(environment));
                         changed(cx);
+                        core.act(Do::Ready);
                     });
                     return;
                 }
@@ -121,6 +144,10 @@ async fn connect(cx: &mut AsyncApp) {
         if !waiting {
             waiting = true;
             log::info!("there is no desktop yet; sharing works, and the rest starts with it");
+            cx.update(|cx| {
+                let live = cx.global::<Running>().live.clone();
+                live.read(cx).core.act(Do::Ready);
+            });
         }
         cx.background_executor().timer(Duration::from_secs(2)).await;
     }

@@ -5,6 +5,7 @@ use std::{
     fs,
     io::Read,
     net::TcpListener,
+    os::unix::process::CommandExt,
     path::{Path, PathBuf},
     process::{Child, Command, Output, Stdio},
     sync::atomic::{AtomicU32, Ordering},
@@ -23,6 +24,8 @@ pub struct Computer {
     pub root: PathBuf,
     env: Vec<(String, String)>,
     process: Option<Child>,
+    /// The launcher, for a computer that Yappr was installed on.
+    program: PathBuf,
 }
 
 pub fn speech(name: &str) -> PathBuf {
@@ -36,6 +39,20 @@ pub fn real_models() -> PathBuf {
     std::env::var_os("YAPPR_TEST_MODELS")
         .expect("set YAPPR_TEST_MODELS to a folder with whisper-tiny.en-Q8_0.gguf")
         .into()
+}
+
+/// A script that runs this program as if it was `version`.
+pub fn pretend(version: &str) -> String {
+    format!(
+        "#!/bin/sh\nexport YAPPR_TEST_VERSION={version} YAPPR_TEST_FOLDER=\"${{0%/*}}\"\nexec {} \"$@\"\n",
+        env!("CARGO_BIN_EXE_yappr")
+    )
+}
+
+pub fn write_program(file: &Path, text: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    fs::write(file, text).unwrap();
+    fs::set_permissions(file, fs::Permissions::from_mode(0o755)).unwrap();
 }
 
 pub fn free_port() -> u16 {
@@ -100,6 +117,7 @@ impl Computer {
             root,
             env,
             process: None,
+            program: env!("CARGO_BIN_EXE_yappr").into(),
         };
         computer.settings(&format!(
             "setup_done = true\nlanguages = [\"en\"]\nmodel = \"{MODEL}\"\n"
@@ -131,6 +149,19 @@ impl Computer {
         self.with_real_engine()
     }
 
+    /// Installs this program under another version, as the install script
+    /// would.
+    pub fn install(&mut self, version: &str) {
+        let app = self.paths().data.join("app");
+        let folder = app.join("versions").join(version);
+        fs::create_dir_all(&folder).unwrap();
+        write_program(&folder.join("yappr"), &pretend(version));
+        std::os::unix::fs::symlink(format!("versions/{version}"), app.join("current")).unwrap();
+        let launcher = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packaging/launcher.sh");
+        fs::copy(launcher, app.join("launcher")).unwrap();
+        self.program = app.join("launcher");
+    }
+
     pub fn set(&mut self, key: &str, value: impl Into<String>) {
         self.env.retain(|(k, _)| k != key);
         self.env.push((key.into(), value.into()));
@@ -158,7 +189,7 @@ impl Computer {
     }
 
     fn command(&self, args: &[&str]) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_yappr"));
+        let mut command = Command::new(&self.program);
         command.args(args).env_clear().envs(self.env.clone());
         command
     }
@@ -174,6 +205,7 @@ impl Computer {
             .stdin(Stdio::null())
             .stdout(log.try_clone().unwrap())
             .stderr(log)
+            .process_group(0)
             .spawn()
             .unwrap();
         self.process = Some(process);
@@ -186,7 +218,10 @@ impl Computer {
     /// The power goes out.
     pub fn kill(&mut self) {
         if let Some(mut process) = self.process.take() {
-            process.kill().unwrap();
+            // With everything it started.
+            let group = format!("-{}", process.id());
+            let killed = Command::new("kill").args(["-KILL", "--", &group]).status();
+            assert!(killed.unwrap().success());
             process.wait().unwrap();
         }
     }

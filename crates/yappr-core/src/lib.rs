@@ -25,9 +25,21 @@ pub mod settings;
 pub mod setup;
 pub mod shortcuts;
 pub mod subprocess;
+pub mod update;
 pub mod view;
 pub mod vocab;
 pub mod worker;
 
-/// This version of Yappr.
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// This version of Yappr. Tests of the updater can pretend to be another one,
+/// but not in a finished build.
+pub fn version() -> &'static str {
+    #[cfg(debug_assertions)]
+    {
+        static PRETENDED: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+        let pretended = PRETENDED.get_or_init(|| std::env::var("YAPPR_TEST_VERSION").ok());
+        if let Some(version) = pretended {
+            return version;
+        }
+    }
+    env!("CARGO_PKG_VERSION")
+}

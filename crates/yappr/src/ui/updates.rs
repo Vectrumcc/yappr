@@ -67,10 +67,13 @@ impl Main {
             Stage::Running { name, .. } => (format!("Updating {name}"), t.ink, t.raised),
             Stage::Restarting { seconds } => (format!("Restart in {seconds} s"), t.ink, t.raised),
             Stage::Finished => {
-                let who = match updates.computers.len() {
-                    0 | 1 => "Now",
-                    2 => "Both",
-                    _ => "All",
+                // One that is off gets it later.
+                let done = updates.computers.iter();
+                let done = done.filter(|c| c.step == Step::Updated).count();
+                let who = match done {
+                    2 if updates.computers.len() == 2 => "Both",
+                    3.. if updates.computers.len() == done => "All",
+                    _ => "Now",
                 };
                 (format!("{who} on Yappr {version}"), t.live, t.live_soft)
             }

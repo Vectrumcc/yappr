@@ -434,7 +434,7 @@ impl Main {
                 .child(parts::two_lines(title, below, t))
                 .child(icon(Icon::Forward, 22.).text_color(t.ink_3))
         };
-        let version = short_version(yappr_core::VERSION);
+        let version = short_version(yappr_core::version());
         let body = div()
             .flex()
             .flex_col()
