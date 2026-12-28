@@ -19,6 +19,7 @@ layer-shell and virtual-keyboard support, such as Sway, should work too.
 - [Install](#install)
 - [First start](#first-start)
 - [The key](#the-key)
+- [Getting text into apps](#getting-text-into-apps)
 - [Choosing a model](#choosing-a-model)
 - [Using a second computer](#using-a-second-computer)
 - [Updates](#updates)
@@ -117,6 +118,46 @@ If you'd rather press once to start and once to stop, bind `yappr toggle`.
 While you speak, a small black pill at the bottom of the screen shows that
 Yappr is listening. It never takes the keyboard. Anything shorter than 0.3
 seconds is ignored, and a recording ends by itself after 5 minutes.
+
+## Getting text into apps
+
+Yappr types the text. If an app doesn't get along with that, choose another way
+in Settings under "Put text into apps by":
+
+| | |
+|---|---|
+| Typing | Presses the keys, letter by letter |
+| Pasting | Ctrl+Shift+V in terminals and Ctrl+V everywhere else |
+| Pasting with Ctrl+V, Ctrl+Shift+V or Shift+Insert | Always these keys |
+| My own script | Your script gets the text |
+| Clipboard only | You paste it yourself |
+
+After pasting, your old clipboard comes back. If something doesn't work, the
+text is on the clipboard.
+
+**The tool.** Small programs press the keys: `wtype`, `kwtype`, `dotool`,
+`ydotool` or `xdotool`. "Automatic" picks one that is installed and works on
+your desktop, which is `wtype` on Hyprland and Sway. Some have limits:
+
+- `wtype` doesn't work on KDE and GNOME.
+- `kwtype` only works on KDE, and types only if its version has `--stdin`.
+- `dotool` needs your keyboard layout, such as `DOTOOL_XKB_LAYOUT=de`.
+- `ydotool` needs `ydotoold` running and a US keyboard layout. Text with other
+  characters than those is pasted.
+- `xdotool` only reaches X11 apps.
+
+**A script of your own.** It gets the text on its standard input, not as an
+argument like in Handy, because every program on your computer can read
+arguments. It has 30 seconds. If it ends with an error, the text goes to the
+clipboard. This one adds everything you say to a file:
+
+```bash
+#!/bin/sh
+text=$(cat)
+printf '%s\n' "$text" >> ~/notes.txt
+```
+
+Make it executable with `chmod +x`, then write its path into Settings.
 
 ## Choosing a model
 
@@ -218,8 +259,8 @@ Edit it in the [settings file](#settings-file).
 Your old model files stay in `~/.local/share/yappr/models`. The new Yappr can't
 use them, so you can delete those folders to save space.
 
-The AI clean-up, the tray icon, themes, per-app styles, the OpenClaw connection,
-and inserting through `ydotool`, `libei` or a script are gone.
+The AI clean-up, the tray icon, themes, per-app styles, the OpenClaw connection
+and inserting through `libei` are gone.
 [docs/decisions.md](docs/decisions.md) has the full list.
 
 ## Commands
@@ -287,10 +328,12 @@ Hyprland doesn't find the command. Write the full path into the binding, such
 as `/home/you/.local/bin/yappr`.
 
 **The pill says "Copied instead".** The text couldn't be typed, so it's on your
-clipboard. Check that `wtype` is installed.
+clipboard. Check that `wtype` is installed, or the
+[tool](#getting-text-into-apps) you chose. With a script, check that it runs in a
+terminal.
 
 **Characters go missing in one app.** Choose "Pasting" instead of "Typing" in
-Settings.
+Settings, or another tool.
 
 **It hears nothing.** Choose another microphone in Settings. The dots there move
 when it hears you.
