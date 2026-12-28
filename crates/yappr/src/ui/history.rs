@@ -4,7 +4,7 @@
 use super::{
     main_window::Main,
     menu::{Choice, Item, Place, act},
-    parts::{self, Face, Fit, Icon, Look, bold, button, face, field, heading, icon, text},
+    parts::{self, Face, Fit, Icon, Look, button, face, field, heading, icon, text},
     theme::{TEXT, Theme, theme},
 };
 use component::input::{Input, InputEvent, InputState};
@@ -283,7 +283,7 @@ impl Main {
                 let choices = vec![
                     Choice {
                         label: "Cancel",
-                        look: Look::Soft,
+                        look: Look::Plain,
                         act: act(|_, _, _| {}),
                     },
                     Choice {
@@ -363,7 +363,7 @@ impl Main {
                 .flex()
                 .flex_col()
                 .child(bar)
-                .child(nothing(Face::Calm, "Nothing here yet", below, t))
+                .child(nothing("Nothing here yet", 30., below, t))
                 .into_any_element();
         }
         let main = cx.entity();
@@ -413,7 +413,13 @@ impl Main {
             return div().into_any_element();
         };
         let entry = match row {
-            Row::Day(day) => return parts::section(day.clone(), None, &t).into_any_element(),
+            Row::Day(day) => {
+                let above = if n == 0 { 14. } else { 12. };
+                return div()
+                    .pt(px(above))
+                    .child(parts::section(day.clone(), None, &t).pb(px(11.)))
+                    .into_any_element();
+            }
             Row::Entry(n) => &self.history.found[*n],
         };
         let id = entry.id;
@@ -424,8 +430,8 @@ impl Main {
             clock::time(entry.created)
         };
         let words = match &entry.text {
-            Some(words) => bold(self.near_match(words, cx), 15.),
-            None => bold(format!("Not transcribed, {}", describe_problem(entry)), 15.)
+            Some(words) => text(self.near_match(words, cx), 15.),
+            None => text(format!("Not transcribed, {}", describe_problem(entry)), 15.)
                 .text_color(t.danger),
         };
         let open = self.history.selected == Some(id);
@@ -503,7 +509,7 @@ impl Main {
                     .child(
                         div()
                             .font_family(TEXT)
-                            .font_weight(FontWeight::BOLD)
+                            .font_weight(FontWeight::SEMIBOLD)
                             .text_size(px(24.))
                             .line_height(px(33.))
                             .text_color(t.ink)
@@ -553,7 +559,7 @@ impl Main {
                                 div()
                                     .flex_1()
                                     .min_w_0()
-                                    .child(heading(capital_name(&describe_problem(entry), v), 24.))
+                                    .child(heading(capital_name(&describe_problem(entry), v), 26.))
                                     .child(
                                         text(
                                             "Your recording is safe. It stays here until it’s transcribed or you delete it.",
@@ -587,6 +593,7 @@ impl Main {
             .flex()
             .flex_col()
             .p(px(30.))
+            .pb(px(22.))
             .rounded(px(32.))
             .bg(t.raised)
             .children(failed)
@@ -657,7 +664,7 @@ fn matches(words: &str, search: &str) -> Vec<std::ops::Range<usize>> {
     found
 }
 
-pub fn nothing(which: Face, title: &'static str, below: String, t: &Theme) -> Div {
+pub fn nothing(title: &'static str, size: f32, below: String, t: &Theme) -> Div {
     div()
         .flex_1()
         .flex()
@@ -665,11 +672,11 @@ pub fn nothing(which: Face, title: &'static str, below: String, t: &Theme) -> Di
         .items_center()
         .justify_center()
         .pb(px(60.))
-        .child(face(which, 96.))
-        .child(heading(title, 28.).mt(px(26.)).text_color(t.ink))
+        .child(face(Face::Calm, 96.))
+        .child(heading(title, size).mt(px(24.)).text_color(t.ink))
         .child(
             text(below, 15.)
-                .mt(px(8.))
+                .mt(px(6.))
                 .w(px(290.))
                 .text_center()
                 .text_color(t.ink_2),

@@ -143,6 +143,9 @@ impl Main {
         let key = &s.dictation.key;
         let hover = t.selected;
         let shortcut = parts::with_ring(parts::row(t).id("shortcut"), t)
+            .pl(px(18.))
+            .pr(px(18.))
+            .py(px(7.))
             .cursor_pointer()
             .hover(move |s| s.bg(hover))
             .child(parts::two_lines(
@@ -150,7 +153,7 @@ impl Main {
                 format!("{} to talk", self.key_words()),
                 t,
             ))
-            .child(icon(Icon::Forward, 22.).text_color(t.ink_2))
+            .child(icon(Icon::Forward, 22.).text_color(t.ink_3))
             .on_click(cx.listener(|this, _, _, cx| this.go(Page::Shortcuts, cx)));
         let microphone = parts::row(t)
             .pr(px(14.))
@@ -211,7 +214,7 @@ impl Main {
                 .flex()
                 .flex_col()
                 .gap(px(6.))
-                .pb(px(10.))
+                .pb(px(14.))
                 .children(rows)
         };
         let body = div()
@@ -287,12 +290,12 @@ impl Main {
         let choices = vec![
             Choice {
                 label: "Cancel",
-                look: Look::Soft,
+                look: Look::Plain,
                 act: act(|_, _, _| {}),
             },
             Choice {
                 label: "Quit",
-                look: Look::Danger,
+                look: Look::Main,
                 act: act(|this, _, _| this.core.act(Do::Quit)),
             },
         ];
@@ -318,7 +321,7 @@ impl Main {
                     return;
                 }
                 let choices = vec![
-                    Choice { label: "Cancel", look: Look::Soft, act: act(|_, _, _| {}) },
+                    Choice { label: "Cancel", look: Look::Plain, act: act(|_, _, _| {}) },
                     Choice {
                         label: "Delete them",
                         look: Look::Danger,
@@ -371,7 +374,7 @@ impl Main {
         let k = v.keys;
         let part = |title: &'static str, note: &'static str, on: bool| {
             parts::section(title, Some(note.into()), t)
-                .mt(px(8.))
+                .mt(px(14.))
                 .child(div().flex_1())
                 .children(works(on))
         };
@@ -401,11 +404,11 @@ impl Main {
             .child(self.code_line("cancel", &lines.cancel, false, t, cx))
             .child(
                 div()
-                    .mt(px(24.))
+                    .mt(px(26.))
                     .p(px(24.))
                     .rounded(px(32.))
                     .bg(t.raised)
-                    .child(heading("Where the lines go", 16.).font_weight(FontWeight::MEDIUM))
+                    .child(heading("Where the lines go", 17.).font_weight(FontWeight::MEDIUM))
                     .child(
                         text(
                             "At the end of ~/.config/hypr/bindings.lua. Save it and the key works right away. Yappr never changes that file itself.",
@@ -423,10 +426,13 @@ impl Main {
         let hover = t.selected;
         let link = |id: &'static str, title: &'static str, below: &'static str| {
             parts::with_ring(parts::row(t).id(id), t)
+                .pl(px(18.))
+                .pr(px(18.))
+                .py(px(7.))
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover))
                 .child(parts::two_lines(title, below, t))
-                .child(icon(Icon::Forward, 22.).text_color(t.ink_2))
+                .child(icon(Icon::Forward, 22.).text_color(t.ink_3))
         };
         let version = short_version(yappr_core::VERSION);
         let body = div()
@@ -438,7 +444,7 @@ impl Main {
                     .items_center()
                     .gap(px(22.))
                     .p(px(30.))
-                    .mb(px(6.))
+                    .mb(px(12.))
                     .rounded(px(40.))
                     .bg(t.field)
                     .child(face(Face::Logo, 84.))
@@ -458,7 +464,7 @@ impl Main {
                     .flex()
                     .flex_col()
                     .gap(px(6.))
-                    .pb(px(10.))
+                    .pb(px(14.))
                     .child(
                         parts::row(t)
                             .pr(px(14.))

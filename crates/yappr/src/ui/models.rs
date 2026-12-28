@@ -161,7 +161,7 @@ impl Main {
                             .flex()
                             .flex_col()
                             .gap(px(6.))
-                            .pb(px(10.))
+                            .pb(px(14.))
                             .children(rows),
                     );
             }
@@ -198,7 +198,7 @@ impl Main {
                         .flex()
                         .flex_col()
                         .gap(px(6.))
-                        .pb(px(10.))
+                        .pb(px(14.))
                         .children(rows),
                 );
         }
@@ -229,7 +229,7 @@ impl Main {
                 div()
                     .flex()
                     .gap(px(8.))
-                    .pb(px(8.))
+                    .pb(px(10.))
                     .child(
                         field(t)
                             .flex_1()
@@ -322,7 +322,7 @@ impl Main {
         let choices = vec![
             Choice {
                 label: "Cancel",
-                look: Look::Soft,
+                look: Look::Plain,
                 act: act(|_, _, _| {}),
             },
             Choice {
@@ -548,7 +548,7 @@ impl Main {
         let choices = vec![
             Choice {
                 label: "Cancel",
-                look: Look::Soft,
+                look: Look::Plain,
                 act: act(|_, _, _| {}),
             },
             Choice {

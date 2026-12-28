@@ -294,6 +294,32 @@ impl Main {
         cx.notify();
     }
 
+    /// Tab stays inside a menu or a dialog for as long as it's open.
+    pub fn tab(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(menu) = &mut self.menu {
+            menu.step(if forward { 1 } else { -1 }, cx);
+            cx.notify();
+            return;
+        }
+        let step = |window: &mut Window, cx: &mut Context<Self>| {
+            if forward {
+                window.focus_next(cx);
+            } else {
+                window.focus_prev(cx);
+            }
+        };
+        step(window, cx);
+        if let Some(dialog) = &self.dialog {
+            // At most once around everything there is.
+            for _ in 0..200 {
+                if dialog.focus.contains_focused(window, cx) && !dialog.focus.is_focused(window) {
+                    break;
+                }
+                step(window, cx);
+            }
+        }
+    }
+
     pub fn close(&mut self, _: &Close, window: &mut Window, cx: &mut Context<Self>) {
         if self.menu.is_some() {
             self.close_menu(window, cx);
@@ -484,7 +510,7 @@ impl Main {
             .p(px(30.))
             .rounded(px(32.))
             .bg(t.raised)
-            .child(heading(dialog.title.clone(), 24.).text_color(t.ink))
+            .child(heading(dialog.title.clone(), 26.).text_color(t.ink))
             .child(
                 text(dialog.body.clone(), 15.)
                     .mt(px(8.))

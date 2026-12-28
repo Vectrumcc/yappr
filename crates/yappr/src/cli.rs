@@ -17,6 +17,15 @@ use yappr_core::{
     worker::{Engine as _, Problem, Speeds},
 };
 
+/// Prints a line. Whoever reads may stop early, as `head` does.
+macro_rules! say {
+    ($($words:tt)*) => {
+        if writeln!(std::io::stdout(), $($words)*).is_err() {
+            std::process::exit(0);
+        }
+    };
+}
+
 const HELP: &str = "\
 Yappr turns what you say into text, on this computer or another one of yours.
 
@@ -74,9 +83,9 @@ fn dispatch(args: &[&str]) -> Result<()> {
             if ask(&Command::Models)?.is_none() {
                 let store = store(&Paths::from_env()?);
                 let installed = store.installed(catalog());
-                installed.iter().for_each(|m| println!("{}", m.id));
+                installed.iter().for_each(|m| say!("{}", m.id));
                 if installed.is_empty() {
-                    println!("No models are installed.");
+                    say!("No models are installed.");
                 }
             }
             Ok(())
@@ -93,7 +102,7 @@ fn dispatch(args: &[&str]) -> Result<()> {
                     ""
                 };
                 let size = catalog::size(m.file().size);
-                println!("{:<42} {}, {languages}, {size}{limited}", m.id, m.name);
+                say!("{:<42} {}, {languages}, {size}{limited}", m.id, m.name);
             }
             Ok(())
         }
@@ -108,11 +117,11 @@ fn dispatch(args: &[&str]) -> Result<()> {
             client: model(client),
         }),
         ["help" | "--help" | "-h"] => {
-            print!("{HELP}");
+            say!("{}", HELP.trim_end());
             Ok(())
         }
         ["--version" | "-V" | "version"] => {
-            println!("yappr {}", yappr_core::VERSION);
+            say!("yappr {}", yappr_core::VERSION);
             Ok(())
         }
         _ => bail!("that isn't a command; see: yappr help"),
@@ -133,7 +142,7 @@ fn ask(command: &Command) -> Result<Option<()>> {
     }
     Ok(answer?.map(|text| {
         if !text.is_empty() {
-            println!("{text}");
+            say!("{text}");
         }
     }))
 }
@@ -208,7 +217,7 @@ fn transcribe(file: &Path, model: Option<&str>) -> Result<()> {
         })?;
     log::debug!("took {:.2} s", started.elapsed().as_secs_f64());
     match text {
-        Some(text) => println!("{text}"),
+        Some(text) => say!("{text}"),
         None => eprintln!("Nobody speaks in this file."),
     }
     Ok(())

@@ -158,9 +158,41 @@ fn colour(rgb: [f32; 3], a: f32) -> Hsla {
     .into()
 }
 
-fn paint(window: &mut Window, middle: Point<Pixels>, radius: f32, colour: Hsla) {
-    let bounds = Bounds::centered_at(middle, size(px(radius * 2.), px(radius * 2.)));
-    window.paint_quad(fill(bounds, colour).corner_radii(px(radius)));
+/// The dots of one picture, drawn as smooth circles. Ordinary rounded boxes
+/// would jump from one whole pixel to the next while they grow.
+#[derive(Default)]
+struct Dots(Vec<(Hsla, PathBuilder)>);
+
+impl Dots {
+    fn add(&mut self, middle: Point<Pixels>, radius: f32, colour: Hsla) {
+        let at = |turn: f32, far: f32| {
+            let angle = turn * std::f32::consts::TAU;
+            middle + point(px(angle.cos() * far), px(angle.sin() * far))
+        };
+        let start = at(0., radius);
+        let place = self.0.iter().position(|(c, _)| *c == colour);
+        let place = place.unwrap_or_else(|| {
+            self.0.push((colour, PathBuilder::fill()));
+            self.0.len() - 1
+        });
+        let path = &mut self.0[place].1;
+        path.move_to(start);
+        // Eight curves are a circle to the eye.
+        let outside = radius / (std::f32::consts::PI / 8.).cos();
+        for n in 1..=8 {
+            let turn = n as f32 / 8.;
+            path.curve_to(at(turn, radius), at(turn - 1. / 16., outside));
+        }
+        path.close();
+    }
+
+    fn paint(self, window: &mut Window) {
+        for (colour, path) in self.0 {
+            if let Ok(path) = path.build() {
+                window.paint_path(path, colour);
+            }
+        }
+    }
 }
 
 impl Render for Display {
@@ -172,6 +204,7 @@ impl Render for Display {
         canvas(
             |_, _, _| {},
             move |bounds, (), window, _| {
+                let mut dots = Dots::default();
                 for (y, row) in grid.iter().enumerate() {
                     for (
                         x,
@@ -183,14 +216,10 @@ impl Render for Display {
                     ) in row.iter().enumerate()
                     {
                         let at = point(px((x as f32 + 0.5) * pitch), px((y as f32 + 0.5) * pitch));
-                        paint(
-                            window,
-                            bounds.origin + at,
-                            radius * pitch,
-                            colour(*rgb, *alpha),
-                        );
+                        dots.add(bounds.origin + at, radius * pitch, colour(*rgb, *alpha));
                     }
                 }
+                dots.paint(window);
             },
         )
         .flex_none()
@@ -264,12 +293,14 @@ impl Render for SmallDisplay {
         canvas(
             |_, _, _| {},
             move |bounds, (), window, _| {
+                let mut dots = Dots::default();
                 for (y, row) in grid.iter().enumerate() {
                     for (x, radius) in row.iter().enumerate().filter(|(_, r)| **r > 0.02) {
                         let at = point(px((x as f32 + 0.5) * pitch), px((y as f32 + 0.5) * pitch));
-                        paint(window, bounds.origin + at, radius * pitch, colour(ink, 1.));
+                        dots.add(bounds.origin + at, radius * pitch, colour(ink, 1.));
                     }
                 }
+                dots.paint(window);
             },
         )
         .flex_none()

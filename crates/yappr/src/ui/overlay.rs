@@ -6,7 +6,7 @@ use super::{
     dot_view::SmallDisplay,
     dots::Small,
     parts::{self, Fit, Look, button},
-    theme::{DISPLAY, theme},
+    theme::{TEXT, theme},
 };
 use gpui_kit::{
     layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions},
@@ -186,15 +186,15 @@ impl Render for Overlay {
                 .flex()
                 .flex_none()
                 .items_center()
-                .gap(px(12.))
+                .gap(px(14.))
                 .h(px(HEIGHT))
                 .px(px(20.))
                 .rounded_full()
                 .bg(t.pill)
                 .text_color(t.on_pill)
-                .font_family(DISPLAY)
-                .font_weight(FontWeight::MEDIUM)
-                .text_size(px(16.))
+                .font_family(TEXT)
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_size(px(15.))
                 .line_height(relative(1.))
                 .whitespace_nowrap()
                 // Clicks beside the pill go to whatever is below.
@@ -208,7 +208,7 @@ impl Render for Overlay {
                 )
                 .children(self.content.dots.map(|_| self.dots.clone()))
                 .children(self.content.line.clone())
-                .children(retry.map(|b| div().mr(px(-10.)).child(b))),
+                .children(retry.map(|b| div().mr(px(-13.)).child(b))),
         )
     }
 }

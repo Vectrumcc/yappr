@@ -205,7 +205,7 @@ impl Main {
         let mut this = Self {
             big: cx.new(|cx| Display::new(Scene::Idle, 16., levels.clone(), cx)),
             link: cx.new(|cx| Display::new(Scene::Link, 6.65, levels.clone(), cx)),
-            failed: cx.new(|cx| Display::new(Scene::Failed, 9., levels.clone(), cx)),
+            failed: cx.new(|cx| Display::new(Scene::Failed, 7., levels.clone(), cx)),
             meter: cx.new(|cx| SmallDisplay::new(Small::Voice, false, 5., levels, cx)),
             history: HistoryPage::new(window, cx),
             models: ModelsPage::new(window, cx),
@@ -339,7 +339,7 @@ impl Main {
                     .mb(px(20.))
                     .pl(px(22.))
                     .child(face(parts::Face::Logo, 42.))
-                    .child(parts::heading("Yappr", 22.).text_color(t.ink)),
+                    .child(parts::heading("Yappr", 24.).text_color(t.ink)),
             )
             .child(
                 div()
@@ -426,7 +426,7 @@ impl Main {
                         div()
                             .font_family(DISPLAY)
                             .font_weight(FontWeight::MEDIUM)
-                            .text_size(px(16.))
+                            .text_size(px(17.))
                             .line_height(relative(1.))
                             .child(name),
                     )
@@ -551,12 +551,12 @@ impl Main {
                     .cursor_pointer()
                     .hover(move |s| s.text_color(over))
                     .text_color(t.ink_3)
-                    .child(parts::heading(name, 24.).font_weight(FontWeight::MEDIUM))
+                    .child(parts::heading(name, 26.).font_weight(FontWeight::MEDIUM))
                     .on_click(cx.listener(move |this, _, _, cx| this.go(parent, cx))),
             )
             .child(icon(Icon::Forward, 24.).text_color(t.ink_3))
         };
-        bar.child(parts::heading(words, 24.).text_color(t.ink))
+        bar.child(parts::heading(words, 26.).text_color(t.ink))
             .child(div().flex_1())
     }
 
@@ -625,8 +625,8 @@ impl Render for Main {
             .key_context("Yappr")
             .track_focus(&self.focus)
             .on_action(cx.listener(Self::close))
-            .on_action(|_: &Next, window: &mut Window, cx: &mut App| window.focus_next(cx))
-            .on_action(|_: &Previous, window: &mut Window, cx: &mut App| window.focus_prev(cx))
+            .on_action(cx.listener(|this, _: &Next, window, cx| this.tab(true, window, cx)))
+            .on_action(cx.listener(|this, _: &Previous, window, cx| this.tab(false, window, cx)))
             .relative()
             .size_full()
             .bg(if self.setup.is_some() {

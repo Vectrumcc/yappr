@@ -26,7 +26,7 @@ fn round(symbol: Icon, size: f32, background: Hsla, ink: Hsla) -> Div {
         .rounded_full()
         .bg(background)
         .text_color(ink)
-        .child(icon(symbol, size * 0.44))
+        .child(icon(symbol, if size < 50. { 22. } else { size * 0.44 }))
 }
 
 /// A pair of computers with the dots between them.
@@ -37,7 +37,11 @@ pub fn big_circle(symbol: Icon, colour: Hsla, t: &Theme) -> Div {
 impl Main {
     pub fn pair(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let code = self.code.read(cx).value().trim().to_owned();
-        if code.is_empty() || self.pairing {
+        if code.is_empty() {
+            self.code.update(cx, |code, cx| code.focus(window, cx));
+            return;
+        }
+        if self.pairing {
             return;
         }
         self.pairing = true;
@@ -94,7 +98,7 @@ impl Main {
                 .map(|r| self.remote_row(r, t, cx))
                 .collect();
             body = body
-                .child(parts::section("Transcribe on", None, t).mt(px(6.)))
+                .child(parts::section("Transcribe on", None, t).mt(px(12.)))
                 .child(
                     div()
                         .flex()
@@ -122,24 +126,26 @@ impl Main {
         }
         if !sharing_first {
             body = body
-                .child(parts::section(
-                    "Add a computer",
-                    Some("On the other one, open Computers and copy its code".into()),
-                    t,
-                ))
+                .child(
+                    parts::section(
+                        "Add a computer",
+                        Some("On the other one, open Computers and copy its code".into()),
+                        t,
+                    )
+                    .mt(px(16.)),
+                )
                 .child(self.code_field("Pair", t, cx))
                 .children(
                     self.code_problem
                         .map(|p| text(p, 13.).px(px(20.)).pt(px(8.)).text_color(t.danger)),
                 )
-                .child(self.sharing(t, cx).mt(px(6.)));
+                .child(self.sharing(t, cx).mt(px(14.)));
         }
         self.scrolling(self.title("Computers", t, cx), body)
     }
 
     pub fn code_field(&self, label: &'static str, t: &Theme, cx: &mut Context<Self>) -> Div {
         let wrong = self.code_problem.is_some();
-        let empty = self.code.read(cx).value().trim().is_empty();
         div()
             .flex()
             .gap(px(8.))
@@ -150,12 +156,9 @@ impl Main {
                     .child(Input::new(&self.code).appearance(false)),
             )
             .child(
-                parts::faded(
-                    button("pair", Look::Soft, Fit::Large, t),
-                    empty || self.pairing,
-                )
-                .child(if self.pairing { "Connecting" } else { label })
-                .on_click(cx.listener(|this, _, window, cx| this.pair(window, cx))),
+                parts::faded(button("pair", Look::Soft, Fit::Large, t), self.pairing)
+                    .child(if self.pairing { "Connecting" } else { label })
+                    .on_click(cx.listener(|this, _, window, cx| this.pair(window, cx))),
             )
     }
 
@@ -267,7 +270,7 @@ impl Main {
             .child(round(
                 Icon::for_kind(remote.about.kind),
                 38.,
-                t.selected,
+                t.accent_soft,
                 t.accent_ink,
             ))
             .child(parts::two_lines(name, below, t))
@@ -300,7 +303,7 @@ impl Main {
         let choices = vec![
             Choice {
                 label: "Cancel",
-                look: Look::Soft,
+                look: Look::Plain,
                 act: act(|_, _, _| {}),
             },
             Choice {
@@ -350,7 +353,7 @@ impl Main {
             .child(round(
                 Icon::for_kind(v.about.kind),
                 38.,
-                t.selected,
+                t.accent_soft,
                 t.accent_ink,
             ))
             .child(parts::two_lines(name, below, t))
@@ -401,7 +404,7 @@ impl Main {
             .when(on, |s| {
                 s.children(self.share_card(t, cx))
                     .when(!clients.is_empty(), |s| {
-                        s.child(parts::section("Paired", None, t).mt(px(10.)))
+                        s.child(parts::section("Paired", None, t).mt(px(14.)))
                             .child(div().flex().flex_col().gap(px(6.)).children(clients))
                     })
             })
@@ -423,7 +426,7 @@ impl Main {
                         .flex()
                         .items_center()
                         .justify_between()
-                        .child(heading("Pair a computer", 24.).text_color(t.ink))
+                        .child(heading("Pair a computer", 26.).text_color(t.ink))
                         .child(self.time_left(left, t)),
                 )
                 .child(
@@ -526,7 +529,7 @@ impl Main {
             .child(round(
                 Icon::for_kind(client.about.kind),
                 38.,
-                t.selected,
+                t.accent_soft,
                 t.accent_ink,
             ))
             .child(parts::two_lines(
@@ -547,7 +550,7 @@ impl Main {
                     let choices = vec![
                         Choice {
                             label: "Cancel",
-                            look: Look::Soft,
+                            look: Look::Plain,
                             act: act(|_, _, _| {}),
                         },
                         Choice {

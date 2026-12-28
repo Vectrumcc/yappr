@@ -1,7 +1,7 @@
 //! The first page: how to talk, the dots, and what was said today.
 
 use super::{
-    history::describe_problem,
+    history::{describe_problem, nothing},
     main_window::{Main, Page},
     menu::Place,
     parts::{self, Face, Icon, face, heading, icon_button, text},
@@ -58,25 +58,28 @@ impl Main {
             )
             .children(self.stepping_in_card(t))
             .when(first_day, |s| {
-                s.child(card(
-                    Face::Calm,
-                    "Works in every app",
-                    "Try it in a chat, an email or a terminal. What you say shows up here too."
-                        .into(),
-                    t,
-                ))
+                s.child(
+                    nothing(
+                        "Works in every app",
+                        24.,
+                        "Try it in a chat, an email or a terminal. What you say shows up here too."
+                            .into(),
+                        t,
+                    )
+                    .pt(px(96.)),
+                )
             })
             .when(!rows.is_empty(), |s| {
-                s.child(parts::section("Today", None, t).mt(px(14.)))
+                s.child(parts::section("Today", None, t).mt(px(24.)).pb(px(14.)))
                     .child(div().flex().flex_col().gap(px(6.)).children(rows))
             });
         let bar = div()
             .flex_none()
             .pt(px(24.))
-            .pb(px(18.))
+            .pb(px(19.))
             .px(px(20.))
             .child(heading(title, 36.).text_color(t.ink))
-            .child(text(below, 15.).text_color(t.ink_2).mt(px(4.)));
+            .child(text(below, 15.).text_color(t.ink_2).mt(px(6.)));
         self.scrolling(bar, body)
     }
 
@@ -180,25 +183,12 @@ impl Main {
     }
 }
 
-pub fn card(which: Face, title: &str, below: String, t: &Theme) -> Div {
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(px(18.))
-        .mt(px(14.))
-        .px(px(20.))
-        .py(px(16.))
-        .rounded(px(32.))
-        .bg(t.raised)
-        .child(face(which, 56.))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(2.))
-                .min_w_0()
-                .child(heading(title.to_owned(), 16.).text_color(t.ink))
-                .child(text(below, 14.).text_color(t.ink_2)),
-        )
+/// Something to know right now.
+fn card(which: Face, title: &str, below: String, t: &Theme) -> Div {
+    parts::row(t)
+        .gap(px(14.))
+        .mt(px(6.))
+        .pl(px(12.))
+        .child(face(which, 38.))
+        .child(parts::two_lines(title.to_owned(), below, t))
 }

@@ -135,8 +135,8 @@ pub fn with_ring(element: Stateful<Div>, t: &Theme) -> Stateful<Div> {
 pub fn button(id: impl Into<ElementId>, look: Look, fit: Fit, t: &Theme) -> Stateful<Div> {
     let (height, side, letters, gap) = match fit {
         Fit::Huge => (56., 26., 16., 10.),
-        Fit::Large => (42., 18., 16., 10.),
-        Fit::Small => (34., 13., 15., 8.),
+        Fit::Large => (42., 16., 16., 8.),
+        Fit::Small => (34., 12., 15., 7.),
     };
     let (background, ink, over) = match look {
         Look::Main => (t.ink, t.canvas, t.ink.opacity(0.88)),
@@ -253,7 +253,7 @@ pub fn row(t: &Theme) -> Div {
         .min_h(px(58.))
         .pl(px(20.))
         .pr(px(18.))
-        .py(px(8.))
+        .py(px(9.))
         .rounded(px(24.))
         .bg(t.raised)
 }
@@ -284,11 +284,11 @@ pub fn section(title: impl Into<SharedString>, note: Option<SharedString>, t: &T
         .flex_none()
         .items_end()
         .gap(px(10.))
-        .h(px(40.))
-        .pb(px(8.))
+        .h(px(36.))
+        .pb(px(7.))
         .px(px(20.))
         .child(
-            heading(title, 16.)
+            heading(title, 17.)
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(t.ink),
         )
@@ -301,7 +301,8 @@ pub fn field(t: &Theme) -> Div {
         .flex()
         .items_center()
         .h(px(42.))
-        .px(px(18.))
+        // The input inside adds the other ten.
+        .px(px(8.))
         .rounded_full()
         .bg(t.field)
         .border_2()
@@ -414,7 +415,7 @@ pub fn segments<const N: usize>(
             .flex()
             .items_center()
             .h(px(34.))
-            .px(px(15.))
+            .px(px(14.))
             .rounded_full()
             .cursor_pointer()
             .font_family(DISPLAY)
