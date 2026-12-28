@@ -64,16 +64,28 @@ pub struct View {
     pub status: Status,
 }
 
-#[derive(Debug, thiserror::Error, PartialEq, Eq, Clone, Copy)]
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum PairError {
-    #[error("that isn't a pairing code")]
     NotACode,
-    #[error("the other computer doesn't answer")]
     Unreachable,
-    #[error("another computer answered")]
+    /// Someone else answered at that address.
     WrongCertificate,
-    #[error("the other computer refused: {0:?}")]
     Refused(Refusal),
+}
+
+impl PairError {
+    pub fn explain(self) -> &'static str {
+        match self {
+            Self::NotACode => "That isn’t a code. Copy all of it on the other computer.",
+            Self::Unreachable => {
+                "The other computer doesn’t answer. Is Yappr running there, on the same network?"
+            }
+            Self::WrongCertificate => {
+                "A different computer answered. Copy a new code on the other one."
+            }
+            Self::Refused(refusal) => refusal.explain(),
+        }
+    }
 }
 
 enum Order {

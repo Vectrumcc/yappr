@@ -1,7 +1,7 @@
 //! The first-run questions, one per screen.
 
 use super::{
-    computers::{big_circle, explain_pairing},
+    computers::big_circle,
     dot_view::Display,
     dots::Scene,
     main_window::Main,
@@ -1675,7 +1675,7 @@ fn code_words(error: PairError) -> (&'static str, &'static str) {
             "That code has expired",
             "Codes work once, for 10 minutes. Copy a new one on the other computer.",
         ),
-        other => ("That didn’t work", explain_pairing(other)),
+        other => ("That didn’t work", other.explain()),
     }
 }
 

@@ -11,42 +11,10 @@ use gpui_kit::{prelude::*, *};
 use yappr_core::{
     app::Do,
     clock,
-    net::{
-        client::{Link, PairError},
-        protocol::Refusal,
-    },
+    net::client::{Link, PairError},
     settings::Settings,
     view::{Client, Remote},
 };
-
-/// What went wrong with a pairing code, and what to do.
-pub fn explain_pairing(error: PairError) -> &'static str {
-    match error {
-        PairError::NotACode => "That isn’t a code. Copy all of it on the other computer.",
-        PairError::Unreachable => {
-            "The other computer doesn’t answer. Is Yappr running there, on the same network?"
-        }
-        PairError::WrongCertificate => {
-            "A different computer answered. Copy a new code on the other one."
-        }
-        PairError::Refused(refusal) => explain_refusal(refusal),
-    }
-}
-
-fn explain_refusal(refusal: Refusal) -> &'static str {
-    match refusal {
-        Refusal::YouAreTooOld => "This computer needs a newer Yappr first.",
-        Refusal::IAmTooOld => "The other computer needs a newer Yappr first.",
-        Refusal::BadCode => {
-            "That code has expired. Codes work once, for 10 minutes. Copy a new one."
-        }
-        Refusal::NotPaired => {
-            "It doesn’t know this computer any more. Pair it again with a new code."
-        }
-        Refusal::TooManyAttempts => "Too many wrong codes. Wait 5 minutes and try again.",
-        Refusal::Other => "The other computer said no. Copy a new code there and try again.",
-    }
-}
 
 fn round(symbol: Icon, size: f32, background: Hsla, ink: Hsla) -> Div {
     div()
@@ -92,8 +60,8 @@ impl Main {
                         this.paired_in_setup(cx);
                     }
                     Err(e) => {
-                        log::info!("pairing didn't work: {e}");
-                        this.code_problem = Some(explain_pairing(e));
+                        log::info!("pairing didn't work: {e:?}");
+                        this.code_problem = Some(e.explain());
                         this.code_failed_in_setup(e, cx);
                     }
                 }
@@ -266,7 +234,7 @@ impl Main {
             ),
             Link::Refused(refusal) => (
                 Some(parts::tag("not connected", t.danger, t.danger_soft)),
-                explain_refusal(refusal),
+                refusal.explain(),
             ),
             Link::WrongCertificate => (
                 Some(parts::tag("not connected", t.danger, t.danger_soft)),

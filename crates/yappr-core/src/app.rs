@@ -13,7 +13,7 @@ use crate::{
     machine,
     net::{
         client::{self, PairError, Remote},
-        identity::{Clients, Identity, Server as Paired, Servers, about_this_computer, now},
+        identity::{Clients, Identity, Server as Paired, Servers, now},
         protocol::{About, Download, DownloadProblem, Manage, Status, Update, UpdateProblem},
         server::{Host, Server},
     },
@@ -39,6 +39,8 @@ use tokio::sync::watch;
 
 /// The parts that need real hardware, so tests can bring their own.
 pub struct Parts {
+    /// How this computer introduces itself.
+    pub about: About,
     pub paths: Paths,
     pub microphone: Box<dyn Microphone>,
     pub inserter: Box<dyn Inserter>,
@@ -230,7 +232,7 @@ impl App {
         let inserter = insert_thread(parts.inserter, events.clone());
 
         let view = View {
-            about: about_this_computer(),
+            about: parts.about,
             phase: view::Phase::Idle,
             notice: None,
             installed: Vec::new(),
@@ -1131,10 +1133,6 @@ impl Hub {
             .into_iter()
             .map(|m| m.id.clone())
             .collect();
-        if !self.real {
-            // Pretend engines have a pretend model.
-            self.view.installed.extend(self.view.settings.model.clone());
-        }
         if let Some(machine) = &mut self.view.machine {
             machine.disk = download::free_space(self.store.dir());
         }
@@ -1535,7 +1533,7 @@ impl Hub {
                     code,
                     Box::new(move |result| match result {
                         Ok(()) => answer.ok("Connected. This computer now uses the other one."),
-                        Err(e) => answer.error(e.to_string()),
+                        Err(e) => answer.error(e.explain()),
                     }),
                 );
             }

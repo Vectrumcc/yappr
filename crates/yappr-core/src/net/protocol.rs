@@ -169,6 +169,24 @@ pub enum Refusal {
     Other,
 }
 
+impl Refusal {
+    /// For the person at the computer that was refused.
+    pub fn explain(self) -> &'static str {
+        match self {
+            Self::YouAreTooOld => "This computer needs a newer Yappr first.",
+            Self::IAmTooOld => "The other computer needs a newer Yappr first.",
+            Self::BadCode => {
+                "That code has expired. Codes work once, for 10 minutes. Copy a new one."
+            }
+            Self::NotPaired => {
+                "It doesn’t know this computer any more. Pair it again with a new code."
+            }
+            Self::TooManyAttempts => "Too many wrong codes. Wait 5 minutes and try again.",
+            Self::Other => "The other computer said no. Copy a new code there and try again.",
+        }
+    }
+}
+
 /// What a server shows its clients about itself.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]

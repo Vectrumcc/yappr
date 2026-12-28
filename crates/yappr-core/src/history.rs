@@ -78,6 +78,15 @@ impl History {
         Ok(history)
     }
 
+    /// Reads along while Yappr itself has the history open.
+    pub fn look(paths: &Paths) -> Result<Self> {
+        let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY;
+        Ok(Self {
+            db: Connection::open_with_flags(paths.database(), flags)?,
+            recordings: paths.recordings(),
+        })
+    }
+
     fn recording_path(&self, id: i64) -> PathBuf {
         self.recordings.join(format!("{id}.wav"))
     }
@@ -105,16 +114,17 @@ impl History {
         text: Option<&str>,
         problem: Option<&str>,
     ) -> Result<i64> {
+        let change = self.db.unchecked_transaction()?;
         self.db.execute(
-            "INSERT INTO dictation (created, seconds, text, problem) VALUES (?, ?, ?, ?)",
+            "INSERT INTO dictation (created, seconds, text, problem, recording)
+             VALUES (?, ?, ?, ?, 1)",
             params![created, audio::seconds(pcm.len()), text, problem],
         )?;
         let id = self.db.last_insert_rowid();
         let path = self.recording_path(id);
         audio::write_wav(&path, pcm)?;
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
-        self.db
-            .execute("UPDATE dictation SET recording = 1 WHERE id = ?", [id])?;
+        change.commit()?;
         Ok(id)
     }
 

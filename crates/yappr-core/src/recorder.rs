@@ -1,7 +1,7 @@
 //! The microphone.
 
 use crate::audio;
-use anyhow::Result;
+use anyhow::{Context, Result};
 use std::{
     collections::VecDeque,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
@@ -103,6 +103,8 @@ impl Microphone for SystemMicrophone {
 #[derive(Default)]
 pub struct FileMicrophone {
     path: std::path::PathBuf,
+    /// Read in advance, so that recording starts at once.
+    pcm: Option<Arc<Vec<f32>>>,
     running: Option<(
         Arc<std::sync::atomic::AtomicBool>,
         std::thread::JoinHandle<()>,
@@ -111,8 +113,10 @@ pub struct FileMicrophone {
 
 impl FileMicrophone {
     pub fn new(path: std::path::PathBuf) -> Self {
+        let pcm = audio::read_wav(&path).ok().map(Arc::new);
         Self {
             path,
+            pcm,
             running: None,
         }
     }
@@ -122,7 +126,7 @@ impl Microphone for FileMicrophone {
     fn start(&mut self, _: Option<&str>, mut on_audio: OnAudio, on_lost: OnLost) -> Result<()> {
         use std::sync::atomic::{AtomicBool, Ordering};
         self.stop();
-        let pcm = audio::read_wav(&self.path)?;
+        let pcm = self.pcm.clone().context("there is no such recording")?;
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = stop.clone();
         // A file named "...-unplugged.wav" ends like a pulled cable.

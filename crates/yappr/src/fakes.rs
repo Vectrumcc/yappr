@@ -3,7 +3,9 @@
 //!
 //! - `YAPPR_TEST_MICROPHONE=speech.wav` plays a file instead of listening.
 //! - `YAPPR_TEST_OUTPUT=typed.txt` appends to a file instead of typing.
-//! - `YAPPR_TEST_ENGINE=words` always understands the same words.
+//! - `YAPPR_TEST_ENGINE=words` always understands the same words, after
+//!   `YAPPR_TEST_ENGINE_SECONDS`.
+//! - `YAPPR_TEST_NAME=laptop` is what the computer calls itself.
 //! - `YAPPR_TEST_MODEL_HOST` downloads models from somewhere else. Their
 //!   checksums still have to match.
 
@@ -12,6 +14,7 @@ use yappr_core::{
     app::Parts,
     download::MODEL_HOST,
     insert::{Desktop, Inserter, Outcome},
+    net::{identity::about_this_computer, protocol::Kind},
     paths::Paths,
     recorder::{FileMicrophone, Microphone, SystemMicrophone},
     settings::Insert,
@@ -47,10 +50,24 @@ pub fn parts(paths: Paths) -> Parts {
         Some(file) => Box::new(File(file.into())),
         None => Box::new(Desktop::default()),
     };
+    let takes = env::var("YAPPR_TEST_ENGINE_SECONDS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .map_or(Duration::from_millis(50), Duration::from_secs_f64);
     let engine = env::var("YAPPR_TEST_ENGINE")
         .ok()
-        .map(|words| Box::new(Fixed::new(&words, Duration::from_millis(50))) as Box<dyn Engine>);
+        .map(|words| Box::new(Fixed::new(&words, takes)) as Box<dyn Engine>);
+    let mut about = about_this_computer();
+    if let Ok(name) = env::var("YAPPR_TEST_NAME") {
+        about.kind = if name.contains("laptop") {
+            Kind::Laptop
+        } else {
+            Kind::Computer
+        };
+        about.name = name;
+    }
     Parts {
+        about,
         paths,
         microphone,
         inserter,
