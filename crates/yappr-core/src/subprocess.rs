@@ -1,8 +1,11 @@
 //! Running small helper programs without ever hanging on them.
 
 use std::{
+    ffi::OsStr,
     io::{self, Read, Write},
-    process::{Command, ExitStatus, Stdio},
+    os::unix::{fs::PermissionsExt, process::CommandExt},
+    path::Path,
+    process::{Child, Command, ExitStatus, Stdio},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -41,13 +44,8 @@ pub fn run(mut command: Command, stdin: Option<&[u8]>, timeout: Duration) -> io:
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
-    if let (Some(bytes), Some(mut pipe)) = (stdin, child.stdin.take()) {
-        let bytes = bytes.to_vec();
-        // On a thread: a program that doesn't read must not block us. One
-        // that exits early breaks the pipe, and its status says why.
-        std::thread::spawn(move || {
-            let _ = pipe.write_all(&bytes);
-        });
+    if let Some(bytes) = stdin {
+        feed(&mut child, bytes);
     }
     let stdout = child.stdout.take().map(collect);
     let stderr = child.stderr.take().map(collect);
@@ -87,6 +85,48 @@ pub fn run(mut command: Command, stdin: Option<&[u8]>, timeout: Duration) -> io:
     }
 }
 
+/// Runs a script the user wrote.
+///
+/// Nobody reads what it prints: that could be what was said, and a program it
+/// leaves behind may hold its output open. After `timeout` everything the
+/// script started is stopped along with it.
+pub fn run_script(mut command: Command, stdin: &[u8], timeout: Duration) -> io::Result<ExitStatus> {
+    let started = Instant::now();
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .spawn()?;
+    feed(&mut child, stdin);
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(status);
+        }
+        if started.elapsed() >= timeout {
+            // It hasn't been waited for, so the number is still its own.
+            unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
+            let _ = child.wait();
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "it didn't finish in time",
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// On a thread: a program that doesn't read must not block us. One that exits
+/// early breaks the pipe, and its status says why.
+fn feed(child: &mut Child, bytes: &[u8]) {
+    if let Some(mut pipe) = child.stdin.take() {
+        let bytes = bytes.to_vec();
+        std::thread::spawn(move || {
+            let _ = pipe.write_all(&bytes);
+        });
+    }
+}
+
 type Collected = Option<Arc<Mutex<Vec<u8>>>>;
 
 /// The thread that fills it lets go of it at the end.
@@ -116,13 +156,16 @@ fn collect(mut pipe: impl Read + Send + 'static) -> Arc<Mutex<Vec<u8>>> {
 
 /// Whether `program` is somewhere in `PATH`.
 pub fn is_installed(program: &str) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    std::env::var_os("PATH").is_some_and(|path| {
-        std::env::split_paths(&path).any(|dir| {
-            std::fs::metadata(dir.join(program))
-                .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-        })
-    })
+    std::env::var_os("PATH").is_some_and(|path| is_in(program, &path))
+}
+
+/// The same for another `PATH` than our own.
+pub fn is_in(program: &str, path: &OsStr) -> bool {
+    std::env::split_paths(path).any(|dir| is_executable(&dir.join(program)))
+}
+
+pub fn is_executable(file: &Path) -> bool {
+    std::fs::metadata(file).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
 }
 
 #[cfg(test)]
@@ -198,5 +241,28 @@ mod tests {
     fn installed_programs_are_found() {
         assert!(is_installed("sh"));
         assert!(!is_installed("yappr-no-such-program"));
+    }
+
+    #[test]
+    fn a_script_can_leave_something_behind() {
+        let started = Instant::now();
+        let status = run_script(sh("sleep 5 & exit 0"), b"", Duration::from_secs(4));
+        assert!(status.unwrap().success());
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn a_hanging_script_is_stopped_with_everything_it_started() {
+        let temp = crate::paths::testing::Temp::new();
+        let late = temp.0.join("late");
+        let mut command = sh("(sleep 1; echo late > \"$LATE\") & wait");
+        command.env("LATE", &late);
+        let result = run_script(command, b"", Duration::from_millis(100));
+        assert_eq!(
+            result.err().map(|e| e.kind()),
+            Some(io::ErrorKind::TimedOut)
+        );
+        std::thread::sleep(Duration::from_millis(1300));
+        assert!(!late.exists());
     }
 }

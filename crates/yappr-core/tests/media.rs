@@ -8,13 +8,13 @@ use std::{
 };
 use yappr_core::{
     app::{App, Do, Parts},
-    insert::{Inserter, Outcome},
+    handy::Places,
+    insert::{Inserter, Outcome, Way},
     ipc::{self, Command as Key, Listener},
     media::{Id, News, Players, Status, Tell},
     net::identity::about_this_computer,
     paths::Paths,
     recorder::FileMicrophone,
-    settings::Insert,
     worker::fake::Fixed,
 };
 
@@ -59,7 +59,7 @@ impl Music {
 struct Nowhere;
 
 impl Inserter for Nowhere {
-    fn insert(&mut self, _: &str, _: Insert) -> Outcome {
+    fn insert(&mut self, _: &str, _: &Way) -> Outcome {
         Outcome::Inserted
     }
 }
@@ -96,6 +96,7 @@ fn turning_it_off_or_losing_the_desktop_brings_the_music_back_at_once() {
         engine: Some(Box::new(Fixed::new("Words.", Duration::ZERO))),
         model_host: "http://127.0.0.1:9".into(),
         updater: None,
+        handy: Places::from_env(),
     })
     .unwrap();
     let listener = Listener::bind(&paths).unwrap().unwrap();

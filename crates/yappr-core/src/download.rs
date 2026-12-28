@@ -86,7 +86,7 @@ pub fn free_space(path: &Path) -> u64 {
 /// How often a broken connection is picked up again before giving up.
 const ATTEMPTS: u32 = 5;
 /// Space left over for everything else on the computer.
-const RESERVE: u64 = 200 << 20;
+pub(crate) const RESERVE: u64 = 200 << 20;
 
 /// Downloads `url` to `target`, which appears only once size and checksum
 /// match. What an interrupted download already has is kept for next time.
@@ -288,13 +288,33 @@ impl Store {
         &self.dir
     }
 
-    pub fn path(&self, model: &Model) -> PathBuf {
-        self.dir.join(&model.file().filename)
+    /// Every size of a model that works, first the one that is downloaded. The
+    /// others can come from Handy.
+    pub fn files(model: &Model) -> impl Iterator<Item = &File> {
+        let usual = model.file();
+        let others = model.files.values();
+        std::iter::once(usual)
+            .chain(others.filter(|f| f.filename != usual.filename && !f.filename.contains('/')))
     }
 
-    /// Only checked downloads get their final name, so its size is enough.
+    /// Only checked files get their final name, so its size is enough.
+    fn has(&self, file: &File) -> bool {
+        fs::metadata(self.dir.join(&file.filename)).is_ok_and(|m| m.len() == file.size)
+    }
+
+    /// The file that is here, or else the one to download.
+    pub fn file<'a>(&self, model: &'a Model) -> &'a File {
+        Self::files(model)
+            .find(|f| self.has(f))
+            .unwrap_or_else(|| model.file())
+    }
+
+    pub fn path(&self, model: &Model) -> PathBuf {
+        self.dir.join(&self.file(model).filename)
+    }
+
     pub fn is_installed(&self, model: &Model) -> bool {
-        fs::metadata(self.path(model)).is_ok_and(|m| m.len() == model.file().size)
+        Self::files(model).any(|f| self.has(f))
     }
 
     pub fn installed(&self, catalog: &'static Catalog) -> Vec<&'static Model> {
@@ -320,10 +340,13 @@ impl Store {
 
     /// Deletes a model, or what an interrupted download left.
     pub fn delete(&self, model: &Model) -> io::Result<()> {
-        for path in [self.path(model), part_path(&self.path(model))] {
-            match fs::remove_file(path) {
-                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
-                _ => {}
+        for file in Self::files(model) {
+            let path = self.dir.join(&file.filename);
+            for path in [part_path(&path), path] {
+                match fs::remove_file(path) {
+                    Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+                    _ => {}
+                }
             }
         }
         Ok(())

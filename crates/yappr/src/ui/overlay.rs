@@ -52,6 +52,7 @@ pub fn content(view: &View) -> Option<Content> {
             (*entry != 0).then_some(*entry),
         ),
         (Some(Notice::Copied), _) => (None, Some("Copied instead".into()), None),
+        (Some(Notice::OnClipboard), _) => (None, Some("Copied".into()), None),
         (Some(Notice::Microphone), _) => {
             (Some(Small::Failed), Some("Mic disconnected".into()), None)
         }
@@ -89,6 +90,11 @@ impl Holder {
         self.opening = Some(cx.spawn(async move |cx| {
             let opened = opened.await;
             cx.update(|cx| {
+                if opened.is_err() {
+                    // Problems are told in another way then.
+                    let live = cx.global::<super::Running>().live.clone();
+                    live.read(cx).core.act(Do::NoPill);
+                }
                 cx.global_mut::<super::Running>().overlay.opened(opened);
                 // Things may have moved on in the meantime.
                 super::changed(cx);

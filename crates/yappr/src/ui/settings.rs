@@ -13,8 +13,7 @@ use yappr_core::{
     app::Do,
     languages::{self, Language},
     recorder, report,
-    settings::Insert,
-    shortcuts::{self, Shortcuts},
+    shortcuts::Shortcuts,
 };
 
 const LICENCES: &str = include_str!("../../../../THIRD_PARTY_NOTICES.md");
@@ -140,7 +139,7 @@ impl Main {
     pub fn render_settings(&mut self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let v = self.view.clone();
         let s = &v.settings;
-        let key = &s.dictation.key;
+        let key = self.key();
         let hover = t.selected;
         let shortcut = parts::with_ring(parts::row(t).id("shortcut"), t)
             .pl(px(18.))
@@ -190,25 +189,34 @@ impl Main {
                     .child(self.spots.mark("language"))
                     .on_click(cx.listener(|this, _, window, cx| this.open_languages(window, cx))),
             );
-        let main = cx.entity();
-        let insert = parts::row(t)
-            .pr(px(14.))
-            .child(parts::two_lines(
-                "Put text into apps by",
-                "If text goes missing in an app, try the other one",
+        let mut text_rows = self.insert_rows(t, cx);
+        text_rows.extend(self.gnome_rows(t, cx));
+        text_rows.push(
+            self.switch_row(
+                "keep-history",
+                "Keep history",
+                "Only on this computer",
+                s.dictation.keep_history,
                 t,
-            ))
-            .child(parts::segments(
-                "insert",
-                ["Typing", "Pasting"],
-                s.dictation.insert as usize,
-                true,
-                t,
-                move |n, _, cx| {
-                    let to = [Insert::Type, Insert::Paste][n];
-                    main.read(cx).change(move |s| s.dictation.insert = to);
+                cx,
+                |this, on, window, cx| {
+                    if on {
+                        this.change(|s| s.dictation.keep_history = true);
+                    } else {
+                        this.ask_to_stop_history(window, cx);
+                    }
                 },
-            ));
+            )
+            .into_any_element(),
+        );
+        let (overlay, about_overlay) = if v.gnome.is_some() {
+            ("Show messages", "When something goes wrong")
+        } else {
+            (
+                "Show the overlay",
+                "The bubble at the bottom of the screen while you speak",
+            )
+        };
         let group = |rows: Vec<AnyElement>| {
             div()
                 .flex()
@@ -237,31 +245,13 @@ impl Main {
                 .into_any_element(),
             ]))
             .child(parts::section("Text", None, t))
-            .child(group(vec![
-                insert.into_any_element(),
-                self.switch_row(
-                    "keep-history",
-                    "Keep history",
-                    "Only on this computer",
-                    s.dictation.keep_history,
-                    t,
-                    cx,
-                    |this, on, window, cx| {
-                        if on {
-                            this.change(|s| s.dictation.keep_history = true);
-                        } else {
-                            this.ask_to_stop_history(window, cx);
-                        }
-                    },
-                )
-                .into_any_element(),
-            ]))
+            .child(group(text_rows))
             .child(parts::section("App", None, t))
             .child(group(vec![
                 self.switch_row(
                     "overlay",
-                    "Show the overlay",
-                    "The bubble at the bottom of the screen while you speak",
+                    overlay,
+                    about_overlay,
                     s.dictation.overlay,
                     t,
                     cx,
@@ -279,24 +269,29 @@ impl Main {
                 )
                 .into_any_element(),
             ]));
+        let handy = self.handy_rows(t, cx);
+        let body = body.when(!handy.is_empty(), |body| {
+            body.child(parts::section("Handy", None, t))
+                .child(group(handy))
+        });
         let bar = self
             .title("Settings", t, cx)
             .child(
                 button("about", Look::Plain, Fit::Small, t)
-                    .child("About")
+                    .child(parts::label("About"))
                     .on_click(cx.listener(|this, _, _, cx| this.go(Page::About, cx))),
             )
             .child(
                 button("quit", Look::Plain, Fit::Small, t)
                     .child(icon(Icon::Power, 20.))
-                    .child("Quit Yappr")
+                    .child(parts::label("Quit Yappr"))
                     .on_click(cx.listener(|this, _, window, cx| this.ask_to_quit(window, cx))),
             );
         self.scrolling(bar, body)
     }
 
     fn ask_to_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let key = self.view.settings.dictation.key.clone();
+        let key = self.key();
         let choices = vec![
             Choice {
                 label: "Cancel",
@@ -352,24 +347,15 @@ impl Main {
         .detach();
     }
 
-    pub fn open_keys(&mut self, spot: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let now = self.view.settings.dictation.key.clone();
-        let items = shortcuts::KEYS.map(|key| {
-            Item::new(key, move |this, _, _| {
-                this.change(move |s| s.dictation.key = key.to_owned())
-            })
-            .chosen(now == key)
-        });
-        let place = self.spots.below(spot);
-        self.open_menu(place, 180., None, items.into(), window, cx);
-    }
-
     pub fn shortcuts(&self) -> Shortcuts {
-        Shortcuts::new(&self.view.settings.dictation.key, self.omarchy)
+        Shortcuts::new(&self.view.settings.dictation, &self.omarchy)
     }
 
     pub fn render_shortcuts(&mut self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let v = self.view.clone();
+        if let Some(gnome) = &v.gnome {
+            return self.render_gnome_shortcuts(gnome, t, cx);
+        }
         let lines = self.shortcuts();
         let works = |on: bool| {
             on.then(|| {
@@ -396,16 +382,34 @@ impl Main {
                 t,
             ))
             .child(
-                parts::dropdown("key", v.settings.dictation.key.clone(), true, t)
+                parts::dropdown("key", self.key(), true, t)
                     .relative()
-                    .w(px(180.))
+                    .w(px(280.))
                     .child(self.spots.mark("key"))
                     .on_click(cx.listener(|this, _, window, cx| this.open_keys("key", window, cx))),
+            );
+        let cancel = v.settings.dictation.cancel_combination().friendly();
+        let cancel = parts::row(t)
+            .pr(px(14.))
+            .child(parts::two_lines(
+                "Key to cancel",
+                "For when you said something wrong",
+                t,
+            ))
+            .child(
+                parts::dropdown("cancel-key", cancel, true, t)
+                    .relative()
+                    .w(px(280.))
+                    .child(self.spots.mark("cancel-key"))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.open_cancel_keys("cancel-key", window, cx);
+                    })),
             );
         let body = div()
             .flex()
             .flex_col()
             .child(key)
+            .child(cancel.mt(px(6.)))
             .child(part("Hold to talk", "You speak while you hold the key", k.start > 0 && k.stop > 0))
             .child(self.code_line("hold", &lines.hold, false, t, cx))
             .child(part("Press to start, press to stop", "Instead of holding. Good for long texts", k.toggle > 0))
@@ -486,7 +490,7 @@ impl Main {
                             .child(
                                 button("report", Look::Soft, Fit::Small, t)
                                     .child(icon(Icon::Copy, 18.))
-                                    .child("Copy")
+                                    .child(parts::label("Copy"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         let view = this.view.clone();
                                         cx.spawn(async move |this, cx| {

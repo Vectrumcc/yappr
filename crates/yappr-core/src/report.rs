@@ -1,7 +1,13 @@
 //! What to send along when something doesn't work. It says what the app and
 //! the computer are like, never what was said, and no names or addresses.
 
-use crate::{engine, net::client::Link, subprocess::is_installed, view::View};
+use crate::{
+    engine,
+    insert::{installed_tools, tools},
+    net::client::Link,
+    subprocess::is_installed,
+    view::View,
+};
 use std::fmt::Write;
 
 pub fn write(view: &View) -> String {
@@ -56,9 +62,17 @@ pub fn write(view: &View) -> String {
     line(
         "Text",
         format!(
-            "{:?}, wtype {}, wl-copy {}",
+            "{:?} with {:?}, tools {}, wl-copy {}",
             s.dictation.insert,
-            found("wtype"),
+            s.dictation.typing_tool,
+            match installed_tools().as_slice() {
+                [] => "missing".into(),
+                all => all
+                    .iter()
+                    .map(|t| tools::name(*t))
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            },
             found("wl-copy")
         ),
     );
@@ -96,6 +110,9 @@ pub fn write(view: &View) -> String {
         );
     }
     line("Keys", format!("{:?}", view.keys));
+    if let Some(gnome) = &view.gnome {
+        line("GNOME", format!("{gnome:?}"));
+    }
     out
 }
 

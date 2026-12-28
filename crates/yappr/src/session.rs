@@ -10,14 +10,16 @@ use std::{
 };
 use yappr_core::{insert::Environment, subprocess};
 
-const NAMES: [&str; 7] = [
+const NAMES: [&str; 8] = [
     "WAYLAND_DISPLAY",
     "XDG_RUNTIME_DIR",
     "DISPLAY",
+    // For xdotool.
+    "XAUTHORITY",
     "XDG_CURRENT_DESKTOP",
     "HYPRLAND_INSTANCE_SIGNATURE",
     "SWAYSOCK",
-    // Music and videos are reached through this.
+    // GNOME, music and videos are reached over D-Bus.
     "DBUS_SESSION_BUS_ADDRESS",
 ];
 
@@ -99,15 +101,14 @@ mod tests {
     #[test]
     fn systemd_knows_the_session() {
         let found = parse(
-            "HOME=/home/me\nWAYLAND_DISPLAY=wayland-1\nXDG_CURRENT_DESKTOP=\"Hyprland\"\n\
-             DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus\n",
+            "HOME=/home/me\nWAYLAND_DISPLAY=wayland-1\nXDG_CURRENT_DESKTOP=\"Hyprland\"\nDBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1/bus\n",
         );
         assert_eq!(found.len(), 3);
-        assert_eq!(
-            found["DBUS_SESSION_BUS_ADDRESS"],
-            "unix:path=/run/user/1000/bus"
-        );
         assert_eq!(found["WAYLAND_DISPLAY"], "wayland-1");
         assert_eq!(found["XDG_CURRENT_DESKTOP"], "Hyprland");
+        assert_eq!(
+            found["DBUS_SESSION_BUS_ADDRESS"],
+            "unix:path=/run/user/1/bus"
+        );
     }
 }

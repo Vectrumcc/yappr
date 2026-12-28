@@ -334,7 +334,7 @@ impl Main {
         let right = if searching {
             Some(
                 button("clear-search", Look::Plain, Fit::Small, t)
-                    .child("Clear search")
+                    .child(parts::label("Clear search"))
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.history
                             .search
@@ -347,7 +347,7 @@ impl Main {
         } else {
             Some(
                 button("clear-all", Look::Plain, Fit::Small, t)
-                    .child("Clear all")
+                    .child(parts::label("Clear all"))
                     .on_click(cx.listener(|this, _, window, cx| this.clear_all(window, cx))),
             )
         };
@@ -488,7 +488,7 @@ impl Main {
         let play = entry.has_recording.then(|| {
             button("play", Look::Soft, Fit::Large, t)
                 .child(icon(if playing { Icon::Stop } else { Icon::Play }, 20.))
-                .child(if playing { "Stop" } else { "Play" })
+                .child(parts::label(if playing { "Stop" } else { "Play" }))
                 .on_click(cx.listener(move |this, _, _, cx| this.play(id, cx)))
         });
         let buttons = div().flex().flex_wrap().gap(px(8.));
@@ -520,7 +520,7 @@ impl Main {
                             .child(
                                 button("copy", Look::Main, Fit::Large, t)
                                     .child(icon(Icon::Copy, 20.))
-                                    .child("Copy")
+                                    .child(parts::label("Copy"))
                                     .on_click(
                                         cx.listener(move |this, _, _, cx| this.copy_entry(id, cx)),
                                     ),
@@ -531,18 +531,18 @@ impl Main {
             None => {
                 let again = parts::faded(button("retry", Look::Main, Fit::Large, t), retrying)
                     .child(icon(Icon::Retry, 20.))
-                    .child(if retrying {
+                    .child(parts::label(if retrying {
                         "Trying again"
                     } else {
                         "Try again"
-                    })
+                    }))
                     .when(!retrying, |b| {
                         b.on_click(cx.listener(move |this, _, _, cx| this.retry(id, false, cx)))
                     });
                 let here = (v.chosen().is_some() && v.works_alone() && !retrying).then(|| {
                     button("here", Look::Soft, Fit::Large, t)
                         .child(icon(Icon::for_kind(v.about.kind), 20.))
-                        .child(SharedString::from(format!("Use this {}", v.noun())))
+                        .child(parts::label(format!("Use this {}", v.noun())))
                         .on_click(cx.listener(move |this, _, _, cx| this.retry(id, true, cx)))
                 });
                 div()
@@ -608,7 +608,7 @@ impl Main {
             .child(
                 div().flex().flex_none().justify_end().pt(px(14.)).child(
                     button("delete", Look::Danger, Fit::Small, t)
-                        .child("Delete")
+                        .child(parts::label("Delete"))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.delete_entry(id, window, cx)
                         })),

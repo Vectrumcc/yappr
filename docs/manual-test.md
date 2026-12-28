@@ -11,12 +11,31 @@ automatic tests.
       text appears.
 - [ ] Tap the key very briefly, ten times. Nothing gets stuck.
 - [ ] Shift and the key cancels.
+- [ ] Under Shortcuts, choose "Any other keys" and press Super + Ctrl + Space.
+      Use the new lines, and let go of the three keys in different orders. It
+      stops every time, and Space still types a space afterwards.
 - [ ] Dictate into a browser, a terminal and an editor, with umlauts and accents.
+- [ ] Choose each way in Settings under "Put text into apps by" and dictate into
+      a browser and a terminal. The clipboard is the old one afterwards.
 - [ ] While you speak, the pill is visible and the app underneath keeps the
       keyboard.
 - [ ] Unplug a USB microphone while speaking. What you said before arrives.
 - [ ] Switch the theme on Omarchy. The window follows, the pill stays black.
 - [ ] Log out and in with "Start when I log in" on. The key works at once.
+- [ ] With Handy and one of its models on the computer, let the setup bring them.
+      The model works, the microphone is the same, and Handy still starts.
+
+**GNOME**
+
+- [ ] "Ask GNOME" in setup shows GNOME's question. Hold the key, speak, let go:
+      the text appears.
+- [ ] Dictate twice in a row into Text Editor, with umlauts and an emoji. The
+      second text follows the first.
+- [ ] The same in Firefox, in an Electron app and in a terminal.
+- [ ] The first paste asks once, and not again after restarting Yappr.
+- [ ] Say no to it. The text is on the clipboard and a notification says so.
+- [ ] Log out and in. The key works without a question.
+- [ ] With Orca on, Tab through Settings. Every button says its name.
 
 **Desktop with the GTX 1080**
 

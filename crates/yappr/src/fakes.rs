@@ -19,12 +19,13 @@ use std::{env, fs, io::Write, path::PathBuf, time::Duration};
 use yappr_core::{
     app::Parts,
     download::MODEL_HOST,
-    insert::{Desktop, Inserter, Outcome},
+    gnome::memory::Memory,
+    handy::Places,
+    insert::{Desktop, Inserter, Outcome, Way},
     media::{Bus, Id, News, Players, Status, Tell},
     net::{identity::about_this_computer, protocol::Kind},
     paths::Paths,
     recorder::{FileMicrophone, Microphone, SystemMicrophone},
-    settings::Insert,
     update::{Times, Updater, install::Installed, release::Source},
     worker::{Engine, fake::Fixed},
 };
@@ -32,7 +33,7 @@ use yappr_core::{
 struct File(PathBuf);
 
 impl Inserter for File {
-    fn insert(&mut self, text: &str, _: Insert) -> Outcome {
+    fn insert(&mut self, text: &str, _: &Way) -> Outcome {
         let written = fs::OpenOptions::new()
             .create(true)
             .append(true)
@@ -168,7 +169,7 @@ pub fn parts(paths: Paths) -> Parts {
     };
     let inserter: Box<dyn Inserter> = match env::var_os("YAPPR_TEST_OUTPUT") {
         Some(file) => Box::new(File(file.into())),
-        None => Box::new(Desktop::default()),
+        None => Box::new(Desktop::default().remembering(Memory::new(&paths))),
     };
     let players: Box<dyn Players> = match env::var_os("YAPPR_TEST_PLAYERS") {
         Some(folder) => Box::new(Folder {
@@ -202,6 +203,7 @@ pub fn parts(paths: Paths) -> Parts {
         players,
         engine,
         model_host: model_host(),
+        handy: Places::from_env(),
         updater,
     }
 }

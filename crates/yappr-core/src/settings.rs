@@ -27,13 +27,20 @@ pub struct Settings {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Dictation {
+    /// In Hyprland's spelling, such as "SUPER + CTRL + space".
     pub key: String,
+    /// `None` is Shift and the key.
+    pub cancel_key: Option<String>,
     pub press: Press,
     /// `None` is the system's default microphone.
     pub microphone: Option<String>,
     /// What it's called, for when it isn't plugged in.
     pub microphone_name: Option<String>,
     pub insert: Insert,
+    /// What types and presses keys.
+    pub typing_tool: TypingTool,
+    /// The user's own script, for `Insert::Script`.
+    pub script: Option<String>,
     pub keep_history: bool,
     pub overlay: bool,
     /// Pause music and videos during a recording.
@@ -50,10 +57,32 @@ pub enum Press {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "snake_case")]
 pub enum Insert {
     Type,
+    /// With the keys that the focused app pastes with.
     Paste,
+    CtrlV,
+    CtrlShiftV,
+    ShiftInsert,
+    /// A script of the user's own gets the text.
+    Script,
+    /// The text only goes to the clipboard.
+    None,
+}
+
+/// The program that types and presses keys.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TypingTool {
+    /// Whatever works on this desktop.
+    #[default]
+    Auto,
+    Wtype,
+    Kwtype,
+    Dotool,
+    Ydotool,
+    Xdotool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -94,10 +123,13 @@ impl Default for Dictation {
     fn default() -> Self {
         Self {
             key: "F8".into(),
+            cancel_key: None,
             press: Press::Hold,
             microphone: None,
             microphone_name: None,
             insert: Insert::Type,
+            typing_tool: TypingTool::Auto,
+            script: None,
             keep_history: true,
             overlay: true,
             pause_media: false,
@@ -148,6 +180,7 @@ impl Settings {
         let mut settings: Self = toml::from_str(text)?;
         let d = &mut settings.dictation;
         d.max_seconds = d.max_seconds.clamp(5, 1800);
+        d.tidy_keys();
         Ok(settings)
     }
 
@@ -203,7 +236,7 @@ pub fn load(paths: &Paths) -> Result<(Settings, Origin)> {
     Ok((settings, Origin::New))
 }
 
-fn unused_name(path: &Path, suffix: &str) -> std::path::PathBuf {
+pub(crate) fn unused_name(path: &Path, suffix: &str) -> std::path::PathBuf {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     (0..)
         .map(|n| match n {
@@ -363,8 +396,23 @@ to = "GUI"
         .unwrap();
         assert_eq!(settings.languages, ["de"]);
         assert_eq!(settings.dictation.key, "F7");
+        assert_eq!(settings.dictation.cancel_key, None);
         assert_eq!(settings.dictation.max_seconds, 300);
         assert!(!settings.dictation.pause_media);
+    }
+
+    #[test]
+    fn keys_written_by_hand_are_spelled_like_everyone_expects() {
+        let keys = |key: &str, cancel: &str| {
+            let text = format!("[dictation]\nkey = '{key}'\ncancel_key = '{cancel}'\n");
+            let d = Settings::parse(&text).unwrap().dictation;
+            (d.key, d.cancel_key)
+        };
+        assert_eq!(
+            keys("ctrl+super+Space", "Super + Esc"),
+            ("SUPER + CTRL + space".into(), Some("SUPER + Escape".into()))
+        );
+        assert_eq!(keys("banana", "banana"), ("F8".into(), None));
     }
 
     #[test]
@@ -372,11 +420,59 @@ to = "GUI"
         let mut settings = Settings::default();
         settings.computers.transcribe_on = Some("abc".into());
         settings.dictation.press = Press::Once;
+        settings.dictation.key = "SUPER + CTRL + space".into();
+        settings.dictation.cancel_key = Some("SUPER + Escape".into());
         settings.vocabulary.replacements.push(Replacement {
             from: "a \"b\"".into(),
             to: "ü\n".into(),
         });
         let text = toml::to_string_pretty(&settings).unwrap();
         assert_eq!(Settings::parse(&text).unwrap(), settings);
+    }
+
+    #[test]
+    fn ways_to_insert_keep_their_names() {
+        let read = |line: &str| Settings::parse(&format!("[dictation]\n{line}\n")).unwrap();
+        for (name, insert) in [
+            ("type", Insert::Type),
+            ("paste", Insert::Paste),
+            ("ctrl_v", Insert::CtrlV),
+            ("ctrl_shift_v", Insert::CtrlShiftV),
+            ("shift_insert", Insert::ShiftInsert),
+            ("script", Insert::Script),
+            ("none", Insert::None),
+        ] {
+            let mut settings = read(&format!("insert = \"{name}\""));
+            assert_eq!(settings.dictation.insert, insert);
+            settings.dictation.script = Some("~/bin/insert".into());
+            let text = toml::to_string_pretty(&settings).unwrap();
+            assert!(text.contains(&format!("insert = \"{name}\"")), "{text}");
+            assert_eq!(Settings::parse(&text).unwrap(), settings);
+        }
+        for (name, tool) in [
+            ("auto", TypingTool::Auto),
+            ("wtype", TypingTool::Wtype),
+            ("kwtype", TypingTool::Kwtype),
+            ("dotool", TypingTool::Dotool),
+            ("ydotool", TypingTool::Ydotool),
+            ("xdotool", TypingTool::Xdotool),
+        ] {
+            let settings = read(&format!("typing_tool = \"{name}\""));
+            assert_eq!(settings.dictation.typing_tool, tool);
+            let text = toml::to_string_pretty(&settings).unwrap();
+            assert!(
+                text.contains(&format!("typing_tool = \"{name}\"")),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn settings_from_before_there_were_tools_behave_the_same() {
+        let settings = Settings::parse("[dictation]\ninsert = \"paste\"\n").unwrap();
+        assert_eq!(settings.dictation.insert, Insert::Paste);
+        assert_eq!(settings.dictation.typing_tool, TypingTool::Auto);
+        assert_eq!(settings.dictation.script, None);
+        assert_eq!(Settings::default().dictation.insert, Insert::Type);
     }
 }
