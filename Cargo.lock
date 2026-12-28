@@ -8762,6 +8762,7 @@ dependencies = [
  "toml 1.1.4+spec-1.1.0",
  "transcribe-cpp",
  "ureq",
+ "zbus 6.3.0",
 ]
 
 [[package]]

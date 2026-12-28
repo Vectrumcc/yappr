@@ -38,6 +38,11 @@ tokio-tungstenite = { version = "0.30", default-features = false, features = ["h
 toml = "1"
 transcribe-cpp = { version = "0.6.0", default-features = false, features = ["dynamic-backends"] }
 ureq = { version = "3", default-features = false, features = ["platform-verifier", "rustls"] }
+# The version and the small runtime of its own that gpui-kit brings along anyway.
+zbus = { version = "6.3", default-features = false, features = ["default-rt"] }
+
+[dev-dependencies]
+zbus = { version = "6.3", default-features = false, features = ["service"] }
 
 [lints]
 workspace = true
