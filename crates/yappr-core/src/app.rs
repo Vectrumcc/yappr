@@ -1,6 +1,7 @@
 //! The process in the background. One thread owns every decision; slow work
 //! happens on others, which report back through the same queue.
 
+mod gnome;
 mod updates;
 
 use crate::{
@@ -109,6 +110,14 @@ pub enum Do {
     Autostart(bool),
     /// A desktop to type into has appeared or changed.
     Desktop(Environment),
+    /// Asks GNOME for the key, or lets the user change it there.
+    SetUpKey,
+    /// Asks GNOME whether Yappr may press keys.
+    AllowTyping,
+    /// The user may have changed something in GNOME.
+    LookAtGnome,
+    /// The window system can't show the pill.
+    NoPill,
     /// Updates everything that still needs it.
     Update,
     UpdateLater,
@@ -157,6 +166,7 @@ enum Event {
     Paired(Result<Paired, PairError>, PairAnswer),
     Autostart(bool),
     OldApp(bool),
+    Gnome(crate::gnome::News),
 }
 
 type Watcher = Box<dyn Fn() + Send + Sync>;
@@ -260,6 +270,7 @@ impl App {
             tried: None,
             autostart: false,
             old_app: false,
+            gnome: None,
             updates: Default::default(),
             quitting: false,
             restarting: false,
@@ -302,6 +313,7 @@ impl App {
             listening: false,
             trying: false,
             notice_until: None,
+            gnome: None,
             real,
             last_use: Instant::now(),
             events,
@@ -518,6 +530,7 @@ struct Hub {
     listening: bool,
     trying: bool,
     notice_until: Option<Instant>,
+    gnome: Option<gnome::Gnome>,
     /// Whether the real speech engine is in use.
     real: bool,
     last_use: Instant,
@@ -691,6 +704,7 @@ impl Hub {
                 }
                 self.view.old_app = running;
             }
+            Event::Gnome(news) => self.gnome_said(news),
         }
     }
 
@@ -756,8 +770,13 @@ impl Hub {
                 });
             }
             Do::Desktop(environment) => {
+                self.desktop_appeared(&environment);
                 let _ = self.inserter.send(Put::Desktop(environment));
             }
+            Do::SetUpKey => self.set_up_key(),
+            Do::AllowTyping => self.allow_typing(),
+            Do::LookAtGnome => self.look_at_gnome(),
+            Do::NoPill => self.no_pill(),
             Do::Update => {
                 let _ = self.update_everything();
             }
@@ -804,6 +823,7 @@ impl Hub {
     }
 
     fn note(&mut self, notice: Notice, time: Option<Duration>) {
+        self.notify(&notice);
         self.view.notice = Some(notice);
         self.notice_until = time.map(|t| Instant::now() + t);
     }
@@ -1004,6 +1024,8 @@ impl Hub {
 
     fn inserted(&mut self, id: Id, outcome: Outcome) {
         self.last_use = Instant::now();
+        // The first text may have led to a question.
+        self.look_at_gnome();
         match outcome {
             Outcome::Inserted => {}
             Outcome::Copied => self.note(Notice::Copied, Some(NOTICE)),

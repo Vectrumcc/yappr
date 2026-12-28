@@ -96,6 +96,9 @@ pub fn write(view: &View) -> String {
         );
     }
     line("Keys", format!("{:?}", view.keys));
+    if let Some(gnome) = &view.gnome {
+        line("GNOME", format!("{gnome:?}"));
+    }
     out
 }
 

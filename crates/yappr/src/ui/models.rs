@@ -291,7 +291,7 @@ impl Main {
                 Fit::Small,
                 t,
             )
-            .child("Use")
+            .child(parts::label("Use"))
             .on_click(cx.listener(move |this, _, _, _| {
                 this.manage(&place, Manage::Use { model: id.clone() })
             }))
@@ -471,7 +471,7 @@ impl Main {
                         Fit::Small,
                         t,
                     )
-                    .child("Cancel")
+                    .child(parts::label("Cancel"))
                     .on_click(cx.listener(move |this, _, _, _| {
                         this.manage(
                             &place,
@@ -489,11 +489,11 @@ impl Main {
                     .relative()
                     .child(self.spots.mark(spot.clone()))
                     .child(icon(Icon::Download, 18.))
-                    .child(if failed.is_some() {
+                    .child(parts::label(if failed.is_some() {
                         "Try again"
                     } else {
                         "Download"
-                    })
+                    }))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         if model.non_commercial() {
                             this.warn_about_licence(model, spot.clone(), window, cx);

@@ -15,6 +15,8 @@ thiserror.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 log.workspace = true
+# With async-io, as the window already uses it. GNOME is reached over D-Bus.
+async-io = "2"
 bs58 = { version = "0.5", features = ["check"] }
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 flate2 = "1"
@@ -37,6 +39,7 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["ring"]
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 toml = "1"
 transcribe-cpp = { version = "0.6.0", default-features = false, features = ["dynamic-backends"] }
+zbus = { version = "5.19", default-features = false, features = ["async-io"] }
 ureq = { version = "3", default-features = false, features = ["platform-verifier", "rustls"] }
 
 [lints]
