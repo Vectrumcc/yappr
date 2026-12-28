@@ -1716,6 +1716,7 @@ fn wrapped_line(line: &str) -> String {
         None => line.to_owned(),
     };
     line.replace("), { release", "),\n  { release")
+        .replace(", long_press", ",\n    long_press")
         .replace("\", { ", "\",\n  { ")
         .replace(
             ", ignore_mods = true, non_consuming",
