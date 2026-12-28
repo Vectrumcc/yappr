@@ -48,7 +48,8 @@ The first build compiles the engine (18 minutes). Install `ccache` and set
 - `update/`: `release.rs` (signature), `install.rs` (versions on disk),
   `run.rs` (order of an update). `packaging/launcher.sh` belongs to it.
 - `settings.rs` also moves the old app's settings over. `vocab.rs` corrects
-  words. `shortcuts.rs` makes the Hyprland lines.
+  words. `combination.rs` reads and names keys, `shortcuts.rs` makes the
+  Hyprland lines.
 
 `crates/yappr`, the program: `cli.rs`, `background.rs` (start and restart),
 `session.rs` (finds the desktop), `fakes.rs` (what tests replace), and `ui/`
