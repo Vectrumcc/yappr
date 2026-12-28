@@ -39,17 +39,29 @@ You need a 64-bit x86 processor with SSE4.2, which is every one since about
 needed. Installing takes the same steps on every computer. There is no
 separate server version.
 
+Choose one of these. All files are in the
+[releases](https://github.com/johannSo/yappr/releases).
+
+**As a package.** It brings along everything Yappr needs. Download the one for
+your system, then install it from the folder it's in:
+
+| System | Command |
+|---|---|
+| Ubuntu 22.04 or newer | `sudo apt install ./yappr_*_amd64.deb` |
+| Fedora 44 or newer | `sudo dnf install ./yappr-*.x86_64.rpm` |
+| Arch | `sudo pacman -U yappr-*-x86_64.pkg.tar.zst` |
+
+Yappr doesn't update itself then. For a new version, download its package and
+install it the same way.
+
+**From the archive,** which updates itself. It needs glibc 2.39, so Ubuntu 24.04
+or something as new. Install what it needs first, on Arch with:
+
 ```bash
 sudo pacman -S --needed wtype wl-clipboard vulkan-icd-loader alsa-lib libxkbcommon wayland
 ```
 
-For the graphics card, also install its Vulkan driver: `nvidia-utils`,
-`vulkan-intel` or `vulkan-radeon`.
-
-Then choose one of these.
-
-**From a release archive.** Download `yappr-…-x86_64-linux.tar.gz` from the
-[releases](https://github.com/johannSo/yappr/releases), then:
+Download `yappr-…-x86_64-linux.tar.gz`, then:
 
 ```bash
 tar xf yappr-*-x86_64-linux.tar.gz
@@ -59,12 +71,11 @@ tar xf yappr-*-x86_64-linux.tar.gz
 ./yappr-*/install.sh
 ```
 
-Everything goes into your home directory, without root. Yappr can update
-itself when it's installed this way. The same folder has an `uninstall.sh`. It
-keeps your history, settings and models. With `--everything` it deletes those
-as well.
+Everything goes into your home directory, without root. The same folder has an
+`uninstall.sh`. It keeps your history, settings and models. With `--everything`
+it deletes those as well.
 
-**As an Arch package,** built from this repository:
+**As an Arch package of your own,** built from this repository:
 
 ```bash
 git clone https://github.com/johannSo/yappr && cd yappr/packaging
@@ -84,6 +95,10 @@ scripts/package.sh
 ```bash
 dist/yappr-1.0.0/install.sh
 ```
+
+For the graphics card, whichever way you choose, install its Vulkan driver as
+well. On Arch that's `nvidia-utils`, `vulkan-intel` or `vulkan-radeon`. On Ubuntu
+and Fedora, Intel and AMD work right away, and NVIDIA needs its own driver.
 
 ## First start
 
@@ -284,11 +299,12 @@ sidebar then updates your other computers first and this one last. If you
 ignore it, each computer updates when you haven't dictated for half an hour. A
 new version that doesn't start is undone, together with everything it changed.
 
-If a package manager installed Yappr, it stays out of the way and `pacman`
-does this instead.
+If you installed Yappr as a package, it doesn't update itself. Get the new
+package from the [releases](https://github.com/johannSo/yappr/releases) and
+install it over the old one.
 
-There is no signing key in the app yet, so updating itself is off for now.
-[docs/releasing.md](docs/releasing.md) explains how to turn it on.
+Only updates signed with this project's key are installed.
+[docs/releasing.md](docs/releasing.md) explains how that works.
 
 ## Coming from the old Yappr
 

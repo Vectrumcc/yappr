@@ -1,31 +1,60 @@
-# Builds, signs and attaches the archive for a tag such as v1.1.0. The release
-# stays a draft until someone publishes it. docs/releasing.md explains the key.
+# Builds, signs and attaches everything for a tag such as v1.1.0: the archive,
+# and packages for Ubuntu, Fedora and Arch. The release stays a draft until
+# someone publishes it. docs/releasing.md explains the key.
+#
+# Started by hand with a tag, it only makes the packages for that version and
+# puts them into the release that is there already.
 
 name: release
 
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Version that gets new packages, such as v1.0.0
+        required: true
 
 permissions:
   contents: read
 
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+
 jobs:
-  archive:
-    # The archive needs a glibc at least as new as the one it's built with.
+  check:
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
-      - name: Key and version
+        with:
+          ref: refs/tags/${{ env.TAG }}
+      - name: Version
+        id: version
+        run: |
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)"
+          [ "v$version" = "$TAG" ] || { echo "Cargo.toml says $version, the tag $TAG"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Key
+        if: github.event_name == 'push'
         env:
           # Only whether it's there, not the key.
           HAS_KEY: ${{ secrets.MINISIGN_KEY != '' }}
         run: |
           [ "$HAS_KEY" = true ] || { echo "The secret MINISIGN_KEY is missing, see docs/releasing.md"; exit 1; }
           grep -q '^RW' assets/release-key.pub || { echo "assets/release-key.pub has no key, see docs/releasing.md"; exit 1; }
-          version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)"
-          [ "v$version" = "$GITHUB_REF_NAME" ] || { echo "Cargo.toml says $version, the tag $GITHUB_REF_NAME"; exit 1; }
+
+  archive:
+    if: github.event_name == 'push'
+    needs: check
+    # The archive needs a glibc at least as new as the one it's built with.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
       - name: Packages
         run: |
           sudo apt-get update
@@ -45,10 +74,65 @@ jobs:
           path: dist/*.tar.gz
           if-no-files-found: error
 
+  # One build for all three. It has to happen on the oldest system, because the
+  # program also runs on newer ones but not the other way round.
+  packages:
+    needs: check
+    runs-on: ubuntu-24.04
+    container: ubuntu:22.04
+    timeout-minutes: 180
+    steps:
+      # How to make packages, from the branch or tag this workflow is in. An
+      # older version may not know it yet.
+      - uses: actions/checkout@v4
+        with:
+          path: tools
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          path: source
+      - name: Machine
+        run: tools/scripts/build-machine.sh
+      - name: Rust
+        run: |
+          curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - name: Build
+        run: source/scripts/package.sh
+      - name: Packages
+        run: tools/scripts/packages.sh source
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages
+          path: source/dist/packages/*
+          if-no-files-found: error
+
+  try:
+    needs: [check, packages]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        system: ["ubuntu:22.04", "ubuntu:24.04", "ubuntu:26.04", "fedora:44", "fedora:45", "archlinux:latest"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+          path: dist
+      - name: Install, start and remove
+        env:
+          SYSTEM: ${{ matrix.system }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          docker run --rm -v "$PWD/scripts:/scripts:ro" -v "$PWD/dist:/packages:ro" \
+            "$SYSTEM" sh /scripts/try-package.sh /packages "$VERSION"
+
   # On a machine of its own, so that none of the code that is built here, ours
   # or a library's, is ever near the private key.
   sign:
-    needs: archive
+    needs: [archive, try]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -56,8 +140,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: archive
           path: dist
+          merge-multiple: true
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends minisign
       - name: Sign
         env:
@@ -76,7 +160,24 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           version="${GITHUB_REF_NAME#v}"
-          archive="dist/yappr-$version-x86_64-linux.tar.gz"
           gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 ||
             gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Yappr $version" --generate-notes
-          gh release upload "$GITHUB_REF_NAME" "$archive" "$archive.minisig" --clobber
+          gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+
+  # The archive and its signature stay as they are.
+  add:
+    if: github.event_name == 'workflow_dispatch'
+    needs: try
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+          path: dist
+      - name: Attach
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release upload "$TAG" dist/*.deb dist/*.rpm dist/*.pkg.tar.zst --clobber

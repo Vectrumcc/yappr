@@ -1,9 +1,9 @@
 # Releasing a version
 
-GitHub builds and signs the archive when you push a version tag. Yappr
-only installs archives signed with your key, so you have to make one first.
-Until then it doesn't look for updates at all, and the release workflow stops
-before it builds anything.
+GitHub builds the archive and the packages when you push a version tag, and
+signs the archive. Yappr only installs archives signed with your key, so you
+have to make one first. Until then it doesn't look for updates at all, and the
+release workflow stops before it builds anything.
 
 ## Once: make the key
 
@@ -46,12 +46,30 @@ themselves, so commit it before your first release.
 
 3. The workflow in `.github/workflows/release.yml` checks that tag and version
    agree, runs the tests, builds, and makes a **draft** release with
-   `yappr-1.1.0-x86_64-linux.tar.gz` and its `.minisig`.
-4. Try that archive, then publish the draft. Only then do installed copies see
+   `yappr-1.1.0-x86_64-linux.tar.gz`, its `.minisig`, and a package each for
+   Ubuntu, Fedora and Arch. The packages were installed and started on a fresh
+   system of every kind by then.
+4. Try the archive, then publish the draft. Only then do installed copies see
    it.
+
+To make only the packages again, or for a version that is out already, start the
+workflow by hand. The archive and its signature stay as they are:
+
+```bash
+gh workflow run release.yml -f tag=v1.1.0
+```
 
 A version that isn't finished, such as `1.1.0-beta.1`, is never offered as an
 update.
+
+## The packages
+
+All three are made from one build on Ubuntu 22.04, the oldest system they are
+for: a program needs a glibc at least as new as the one it was built with.
+`scripts/build-machine.sh` prepares that system, `scripts/packages.sh` makes the
+packages, `packaging/nfpm.yaml` says what is in them and what they need, and
+`scripts/try-package.sh` tries them. New systems go into the list in the
+workflow. The packages aren't signed.
 
 ## What Yappr checks
 

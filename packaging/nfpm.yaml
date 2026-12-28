@@ -1,0 +1,111 @@
+# The packages for Ubuntu, Fedora and Arch, made by scripts/packages.sh from
+# the same files as the archive. https://nfpm.goreleaser.com explains the format.
+#
+# Versions installed this way are updated by the package manager, not by Yappr.
+name: yappr
+arch: amd64
+platform: linux
+version: ${VERSION}
+version_schema: semver
+release: "1"
+section: utils
+priority: optional
+maintainer: johannSo <johannSo@users.noreply.github.com>
+vendor: johannSo
+homepage: https://github.com/johannSo/yappr
+license: MIT
+description: Push-to-talk dictation for Linux, on one computer or several
+
+contents:
+  - src: yappr
+    dst: /usr/bin/yappr
+    file_info: { mode: 0755 }
+  - src: lib/
+    dst: /usr/lib/yappr
+    type: tree
+  - src: yappr.desktop
+    dst: /usr/share/applications/yappr.desktop
+  - src: yappr.service
+    dst: /usr/lib/systemd/user/yappr.service
+  - src: README.md
+    dst: /usr/share/doc/yappr/README.md
+  - src: THIRD_PARTY_NOTICES.md
+    dst: /usr/share/doc/yappr/THIRD_PARTY_NOTICES.md
+  - src: LICENSE
+    dst: /usr/share/doc/yappr/copyright
+    packager: deb
+  - src: LICENSE
+    dst: /usr/share/licenses/yappr/LICENSE
+    packager: rpm
+    type: license
+  - src: LICENSE
+    dst: /usr/share/licenses/yappr/LICENSE
+    packager: archlinux
+  - src: icons/16.png
+    dst: /usr/share/icons/hicolor/16x16/apps/yappr.png
+  - src: icons/24.png
+    dst: /usr/share/icons/hicolor/24x24/apps/yappr.png
+  - src: icons/32.png
+    dst: /usr/share/icons/hicolor/32x32/apps/yappr.png
+  - src: icons/48.png
+    dst: /usr/share/icons/hicolor/48x48/apps/yappr.png
+  - src: icons/64.png
+    dst: /usr/share/icons/hicolor/64x64/apps/yappr.png
+  - src: icons/128.png
+    dst: /usr/share/icons/hicolor/128x128/apps/yappr.png
+  - src: icons/256.png
+    dst: /usr/share/icons/hicolor/256x256/apps/yappr.png
+  - src: icons/512.png
+    dst: /usr/share/icons/hicolor/512x512/apps/yappr.png
+
+# wayland is loaded at runtime. wl-clipboard and wtype are programs it runs.
+# wtype isn't needed on GNOME and KDE, where other ways do its work.
+overrides:
+  deb:
+    depends:
+      - libc6 (>= 2.35)
+      - libgcc-s1
+      - libstdc++6 (>= 11)
+      # Ubuntu 24.04 gave it a new name.
+      - libasound2t64 | libasound2
+      - libvulkan1
+      - libwayland-client0
+      - libxkbcommon0
+      - hicolor-icon-theme
+      - wl-clipboard
+    recommends:
+      - wtype
+      - mesa-vulkan-drivers
+  rpm:
+    depends:
+      - glibc >= 2.35
+      - libgcc
+      - libstdc++
+      - alsa-lib
+      - vulkan-loader
+      - libwayland-client
+      - libxkbcommon
+      - hicolor-icon-theme
+      - wl-clipboard
+    recommends:
+      - wtype
+      - mesa-vulkan-drivers
+  archlinux:
+    depends:
+      - glibc>=2.35
+      - libgcc
+      - libstdc++
+      - alsa-lib
+      - vulkan-icd-loader
+      - wayland
+      - libxkbcommon
+      - hicolor-icon-theme
+      - wl-clipboard
+      - wtype
+
+deb:
+  compression: xz
+rpm:
+  compression: zstd
+archlinux:
+  packager: johannSo <johannSo@users.noreply.github.com>
