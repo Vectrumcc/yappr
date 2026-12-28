@@ -1,0 +1,48 @@
+# Builds Yappr from the checkout this file is in:
+#
+#   cd packaging && makepkg -si
+#
+# Versions installed this way are updated by pacman, not by Yappr itself.
+pkgname=yappr
+pkgver=1.0.0
+pkgrel=1
+pkgdesc="Push-to-talk dictation for Linux, on one computer or several"
+arch=(x86_64)
+url="https://github.com/johannSo/yappr"
+license=(MIT)
+depends=(alsa-lib fontconfig freetype2 gcc-libs glibc libxcb libxkbcommon libxkbcommon-x11 vulkan-icd-loader wayland wl-clipboard wtype)
+makedepends=(clang cmake rust shaderc spirv-headers vulkan-headers)
+optdepends=('vulkan-driver: transcribe on the graphics card')
+options=(!lto !debug)
+
+_checkout="$startdir/.."
+
+build() {
+    cd "$_checkout"
+    # makepkg's flags are for this kind of processor only in name: they don't
+    # contain -march=native, and the engine picks its fastest part at runtime.
+    export CARGO_TARGET_DIR="$srcdir/target" YAPPR_RELEASE=1
+    cargo build --release --locked --workspace
+}
+
+check() {
+    cd "$_checkout"
+    export CARGO_TARGET_DIR="$srcdir/target"
+    [ "$("$CARGO_TARGET_DIR/release/yappr" --version)" = "yappr $pkgver" ]
+}
+
+package() {
+    cd "$_checkout"
+    export CARGO_TARGET_DIR="$srcdir/target"
+    scripts/stage.sh "$pkgdir/usr/bin" "$pkgdir/usr/lib/yappr"
+    install -Dm644 packaging/yappr.desktop -t "$pkgdir/usr/share/applications"
+    install -Dm644 packaging/yappr.service -t "$pkgdir/usr/lib/systemd/user"
+    install -Dm644 LICENSE THIRD_PARTY_NOTICES.md -t "$pkgdir/usr/share/licenses/yappr"
+    install -Dm644 README.md -t "$pkgdir/usr/share/doc/yappr"
+    local icon size
+    for icon in assets/logo/icon-*.png; do
+        size="${icon##*icon-}"
+        size="${size%.png}"
+        install -Dm644 "$icon" "$pkgdir/usr/share/icons/hicolor/${size}x$size/apps/yappr.png"
+    done
+}

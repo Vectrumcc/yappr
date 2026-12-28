@@ -217,7 +217,7 @@ fn mistakes_are_explained() {
 }
 
 #[test]
-#[ignore = "needs YAPPR_TEST_MODELS, a folder with whisper-tiny.en-Q8_0.gguf"]
+#[ignore = "needs YAPPR_TEST_MODELS, a folder for models"]
 fn a_real_model_understands_real_speech() {
     let mut c = Computer::new("laptop").with_real_model();
     c.start().dictate(4.);
@@ -235,7 +235,7 @@ fn a_real_model_understands_real_speech() {
 }
 
 #[test]
-#[ignore = "needs YAPPR_TEST_MODELS, a folder with whisper-tiny.en-Q8_0.gguf"]
+#[ignore = "needs YAPPR_TEST_MODELS, a folder for models"]
 fn a_model_is_downloaded_checked_used_and_deleted() {
     use std::io::{Read, Write};
     let bytes = fs::read(common::real_models().join("whisper-tiny.en-Q8_0.gguf")).unwrap();

@@ -63,9 +63,6 @@ impl Paths {
         ] {
             private_dir(dir)?;
         }
-        if !self.runtime.exists() {
-            private_dir(&self.runtime)?;
-        }
         Ok(())
     }
 

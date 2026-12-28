@@ -264,7 +264,7 @@ impl Vad {
         let path = cache_dir.join("silero-vad-v6.2.gguf");
         let current = std::fs::metadata(&path).is_ok_and(|m| m.len() == VAD_MODEL.len() as u64);
         if !current {
-            std::fs::create_dir_all(cache_dir)?;
+            crate::paths::private_dir(cache_dir)?;
             let temporary = cache_dir.join(format!(".silero-vad-{}.part", std::process::id()));
             std::fs::write(&temporary, VAD_MODEL)
                 .and_then(|()| std::fs::rename(&temporary, &path))

@@ -218,7 +218,7 @@ fn everyone_can_talk_at_once() {
 }
 
 #[test]
-#[ignore = "needs YAPPR_TEST_MODELS, a folder with whisper-tiny.en-Q8_0.gguf"]
+#[ignore = "needs YAPPR_TEST_MODELS, a folder for models"]
 fn real_speech_is_understood_on_the_other_computer() {
     let mut desktop = Computer::new("desktop").with_real_model();
     desktop.change_settings(&format!(

@@ -144,7 +144,7 @@ impl Settings {
     fn parse(text: &str) -> Result<Self> {
         let mut settings: Self = toml::from_str(text)?;
         let d = &mut settings.dictation;
-        d.max_seconds = d.max_seconds.clamp(5, 3600);
+        d.max_seconds = d.max_seconds.clamp(5, 1800);
         Ok(settings)
     }
 
@@ -227,7 +227,7 @@ fn migrate(old: &str) -> Settings {
         .filter(|name| !name.is_empty() && *name != "default")
         .map(str::to_owned);
     if let Some(seconds) = get("audio", "max_seconds").and_then(toml::Value::as_integer) {
-        new.dictation.max_seconds = seconds.clamp(5, 3600) as u32;
+        new.dictation.max_seconds = seconds.clamp(5, 1800) as u32;
     }
     // Every other method went through the clipboard.
     new.dictation.insert = match get("inject", "backend").and_then(toml::Value::as_str) {

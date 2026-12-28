@@ -1,0 +1,12 @@
+[Unit]
+Description=Yappr dictation
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+ExecStart=/usr/bin/yappr --background
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target

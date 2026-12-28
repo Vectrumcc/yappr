@@ -8,11 +8,15 @@ use std::{
     os::unix::process::CommandExt,
     path::{Path, PathBuf},
     process::{Child, Command, Output, Stdio},
-    sync::atomic::{AtomicU32, Ordering},
+    sync::{
+        OnceLock,
+        atomic::{AtomicU32, Ordering},
+    },
     time::{Duration, Instant},
 };
 use yappr_core::{
     catalog::catalog,
+    download::{MODEL_HOST, Stop, Store, agent},
     history::{Entry, History},
     paths::Paths,
 };
@@ -34,11 +38,25 @@ pub fn speech(name: &str) -> PathBuf {
         .join(name)
 }
 
-/// The folder with a real model, for the tests that need one.
+/// The folder with a real model, for the tests that need one. Downloads it if
+/// it isn't there.
 pub fn real_models() -> PathBuf {
-    std::env::var_os("YAPPR_TEST_MODELS")
-        .expect("set YAPPR_TEST_MODELS to a folder with whisper-tiny.en-Q8_0.gguf")
-        .into()
+    static FOLDER: OnceLock<PathBuf> = OnceLock::new();
+    let folder = FOLDER.get_or_init(|| {
+        let folder = std::env::var_os("YAPPR_TEST_MODELS");
+        let folder = PathBuf::from(folder.expect("set YAPPR_TEST_MODELS to a folder for models"));
+        fs::create_dir_all(&folder).unwrap();
+        Store::new(folder.clone(), MODEL_HOST)
+            .download(
+                &agent(),
+                catalog().get(MODEL).unwrap(),
+                &Stop::default(),
+                &mut |_| {},
+            )
+            .unwrap();
+        folder
+    });
+    folder.clone()
 }
 
 /// A script that runs this program as if it was `version`.

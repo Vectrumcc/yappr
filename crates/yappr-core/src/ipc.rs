@@ -1,7 +1,7 @@
 //! How `yappr start` and friends talk to the process in the background: one
 //! line of JSON each way over a Unix socket only this user can open.
 
-use crate::paths::Paths;
+use crate::paths::{Paths, private_dir};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -72,6 +72,9 @@ pub struct Listener {
 impl Listener {
     /// `None` if Yappr is running already.
     pub fn bind(paths: &Paths) -> Result<Option<Self>> {
+        if !paths.runtime.exists() {
+            private_dir(&paths.runtime)?;
+        }
         let lock = fs::OpenOptions::new()
             .write(true)
             .create(true)
