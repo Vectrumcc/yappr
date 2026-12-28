@@ -142,8 +142,7 @@ impl Portal {
         };
         let answer = answer.ok_or_else(|| No::Failed("the portal went away".into()))??;
         let body = answer.body();
-        let (response, results): (u32, HashMap<String, OwnedValue>) =
-            body.deserialize().map_err(zbus::Error::from)?;
+        let (response, results): (u32, HashMap<String, OwnedValue>) = body.deserialize()?;
         match response {
             0 => Ok(results),
             1 => Err(No::Declined),

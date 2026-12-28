@@ -134,7 +134,7 @@ fn key_in(description: &str, suggested: &str) -> Option<String> {
         (["<alt", "<mod1"], "ALT"),
         (["<shift", "<shft"], "SHIFT"),
     ] {
-        if modifiers.split('>').any(|m| theirs.iter().any(|t| m == *t)) {
+        if modifiers.split('>').any(|m| theirs.contains(&m)) {
             known += 1;
             key += ours;
             key += " + ";

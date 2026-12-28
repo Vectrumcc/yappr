@@ -26,7 +26,7 @@ pub enum Tried {
 /// The ways themselves. A trait because their order is what matters, and that
 /// can be tested without a desktop.
 trait Ways {
-    fn into_field(&mut self, text: &str) -> Tried;
+    fn insert_in_field(&mut self, text: &str) -> Tried;
     /// Makes sure that keys can be pressed. May ask the user.
     fn get_keyboard(&mut self) -> Result<(), String>;
     fn copy(&mut self, text: &str) -> Result<(), String>;
@@ -37,7 +37,7 @@ fn insert(ways: &mut dyn Ways, text: &str, how: Insert) -> Outcome {
     // "Pasting" is for apps where the first way doesn't work well.
     let mut may_paste = true;
     if how == Insert::Type {
-        match ways.into_field(text) {
+        match ways.insert_in_field(text) {
             Tried::Done => return Outcome::Inserted,
             Tried::Nothing(why) => log::debug!("not into the text field: {why}"),
             Tried::Unsure(why) => {
@@ -125,7 +125,7 @@ struct Real<'a> {
 }
 
 impl Ways for Real<'_> {
-    fn into_field(&mut self, text: &str) -> Tried {
+    fn insert_in_field(&mut self, text: &str) -> Tried {
         block_on(async {
             match Focus::find(self.environment).await {
                 Ok(focus) => {
@@ -202,7 +202,7 @@ mod tests {
     }
 
     impl Ways for Fake {
-        fn into_field(&mut self, _: &str) -> Tried {
+        fn insert_in_field(&mut self, _: &str) -> Tried {
             self.steps.push("field");
             self.field.clone()
         }

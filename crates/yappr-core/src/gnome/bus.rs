@@ -130,7 +130,7 @@ impl Bus {
             body,
         );
         let reply = self.limited(call).await?;
-        Ok(reply.body().deserialize::<R>()?)
+        reply.body().deserialize::<R>()
     }
 
     pub async fn get<T>(&self, of: &Object, interface: &str, property: &str) -> zbus::Result<T>
