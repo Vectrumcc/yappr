@@ -70,6 +70,11 @@ pub fn facts(model: &Model) -> String {
     format!("{languages}, {}", size(model.file().size))
 }
 
+/// A model's name, which takes a second line rather than run into the grades.
+pub fn name_line(name: impl Into<SharedString>) -> Div {
+    div().min_w_0().child(name.into())
+}
+
 /// "CC-BY-NC-4.0"
 fn licence_name(licence: &str) -> String {
     licence.to_uppercase()
@@ -272,7 +277,8 @@ impl Main {
             .flex()
             .items_center()
             .gap(px(8.))
-            .child(model_name(id))
+            .min_w_0()
+            .child(name_line(model_name(id)))
             .when(used && show_used, |s| {
                 s.child(parts::tag("in use", t.live, t.live_soft))
             });
@@ -422,19 +428,19 @@ impl Main {
         let lines = match (running, failed) {
             (None, Some((place, problem))) => {
                 let words = explain_download(problem, &self.place_name(place));
-                parts::two_lines(model.name.clone(), "", t).child(
+                parts::two_lines(name_line(model.name.clone()), "", t).child(
                     text(words, 13.)
                         .mt(px(-18.))
                         .line_height(px(18.))
                         .text_color(t.danger),
                 )
             }
-            _ => parts::two_lines(model.name.clone(), below, t),
+            _ => parts::two_lines(name_line(model.name.clone()), below, t),
         };
         // In a small window the progress gets shorter before the name does.
         let row = parts::row(t)
             .pr(px(14.))
-            .child(lines.min_w(px(170.)))
+            .child(lines.min_w(px(190.)))
             .children(grades(
                 &format!("offer-{id}"),
                 Some(model),

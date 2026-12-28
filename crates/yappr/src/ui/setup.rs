@@ -7,7 +7,7 @@ use super::{
     grades::grades,
     main_window::Main,
     menu::Item,
-    models::Where,
+    models::{Where, name_line},
     parts::{self, Face, Fit, Icon, Look, bold, button, face, field, heading, icon, text},
     theme::{DISPLAY, Theme},
 };
@@ -1390,7 +1390,11 @@ impl Main {
                     .w(px(500.))
                     .min_h(px(70.))
                     .cursor_pointer()
-                    .child(parts::two_lines(a.model.name.clone(), describe(a), t))
+                    .child(parts::two_lines(
+                        name_line(a.model.name.clone()),
+                        describe(a),
+                        t,
+                    ))
                     .children(grades(&a.model.id, Some(a.model), spoken, t))
                     .child(radio(on))
                     .on_click(cx.listener(move |this, _, _, cx| {
