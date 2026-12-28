@@ -1,0 +1,108 @@
+//! What to send along when something doesn't work. It says what the app and
+//! the computer are like, never what was said, and no names or addresses.
+
+use crate::{engine, net::client::Link, subprocess::is_installed, view::View};
+use std::fmt::Write;
+
+pub fn write(view: &View) -> String {
+    let mut out = String::new();
+    let mut line = |name: &str, value: String| {
+        let _ = writeln!(out, "{name}: {value}");
+    };
+    let s = &view.settings;
+    line("Yappr", crate::VERSION.to_owned());
+    line(
+        "Desktop",
+        std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_else(|_| "unknown".into()),
+    );
+    line(
+        "Kernel",
+        std::fs::read_to_string("/proc/sys/kernel/osrelease")
+            .unwrap_or_default()
+            .trim()
+            .to_owned(),
+    );
+    for device in engine::describe_devices() {
+        line("Processor", device);
+    }
+    if let Some(m) = &view.machine {
+        line(
+            "Memory",
+            format!(
+                "{} MB for models, {} MB on the graphics card",
+                m.memory >> 20,
+                m.gpu_memory >> 20
+            ),
+        );
+        line("Free space", format!("{} MB", m.disk >> 20));
+        let mut speeds: Vec<_> = m
+            .measured
+            .iter()
+            .map(|(id, s)| format!("{id} {s:.1}x"))
+            .collect();
+        speeds.sort();
+        line("Measured", speeds.join(", "));
+    }
+    line("Models", view.installed.join(", "));
+    line("In use", s.model.clone().unwrap_or_else(|| "none".into()));
+    line(
+        "Languages",
+        format!(
+            "{} ({})",
+            s.languages.join(", "),
+            s.language.as_deref().unwrap_or("detect")
+        ),
+    );
+    line(
+        "Text",
+        format!(
+            "{:?}, wtype {}, wl-copy {}",
+            s.dictation.insert,
+            found("wtype"),
+            found("wl-copy")
+        ),
+    );
+    line(
+        "Microphone",
+        if s.dictation.microphone.is_some() {
+            "chosen"
+        } else {
+            "system default"
+        }
+        .into(),
+    );
+    line(
+        "Sharing",
+        format!("{}, {} paired", s.computers.share, view.clients.len()),
+    );
+    if let Some(problem) = &view.sharing_problem {
+        line("Sharing problem", problem.clone());
+    }
+    for remote in &view.remotes {
+        let link = match remote.link {
+            Link::Connecting => "connecting",
+            Link::Connected => "connected",
+            Link::Off => "off",
+            Link::Refused(_) => "refused",
+            Link::WrongCertificate => "wrong certificate",
+        };
+        line(
+            "Other computer",
+            format!(
+                "{link}, Yappr {}, model {}",
+                remote.status.version,
+                remote.status.model.as_deref().unwrap_or("none")
+            ),
+        );
+    }
+    line("Keys", format!("{:?}", view.keys));
+    out
+}
+
+fn found(program: &str) -> &'static str {
+    if is_installed(program) {
+        "found"
+    } else {
+        "missing"
+    }
+}

@@ -1,0 +1,39 @@
+[package]
+name = "yappr-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = ["vulkan"]
+# On by default. `--no-default-features` gives the CPU-only build.
+vulkan = ["transcribe-cpp/vulkan"]
+
+[dependencies]
+anyhow.workspace = true
+thiserror.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+log.workspace = true
+bs58 = { version = "0.5", features = ["check"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+getrandom = "0.4"
+handy-recorder = "0.1.2"
+hound = "3"
+if-addrs = "0.16"
+libc = "0.2"
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring"] }
+regex = "1"
+rusqlite = { version = "0.44", features = ["bundled"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+sha2 = "0.11"
+strsim = "0.11"
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+toml = "1"
+transcribe-cpp = { version = "0.6.0", default-features = false, features = ["dynamic-backends"] }
+ureq = { version = "3", default-features = false, features = ["platform-verifier", "rustls"] }
+
+[lints]
+workspace = true

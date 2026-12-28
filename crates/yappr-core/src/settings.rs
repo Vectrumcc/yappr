@@ -1,0 +1,378 @@
+//! Everything the user can choose, in one TOML file.
+
+use crate::paths::{Paths, write_private};
+use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
+use std::{fs, path::Path};
+
+#[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    /// Whether the first-run questions have been answered.
+    pub setup_done: bool,
+    /// The languages spoken, best first. Never empty after setup.
+    pub languages: Vec<String>,
+    /// Always this one, instead of detecting which is spoken.
+    pub language: Option<String>,
+    /// The speech model on this computer.
+    pub model: Option<String>,
+    pub dictation: Dictation,
+    pub computers: Computers,
+    pub vocabulary: Vocabulary,
+    /// Where the first-run questions were left.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub setup: Option<crate::setup::Progress>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Dictation {
+    pub key: String,
+    pub press: Press,
+    /// `None` is the system's default microphone.
+    pub microphone: Option<String>,
+    /// What it's called, for when it isn't plugged in.
+    pub microphone_name: Option<String>,
+    pub insert: Insert,
+    pub keep_history: bool,
+    pub overlay: bool,
+    pub max_seconds: u32,
+    pub unload_model_after_seconds: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Press {
+    Hold,
+    Once,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Insert {
+    Type,
+    Paste,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Computers {
+    /// The paired computer that transcribes, or `None` for this one.
+    pub transcribe_on: Option<String>,
+    /// Transcribe here while the other computer can't be reached.
+    pub step_in: bool,
+    /// Let paired computers use this one.
+    pub share: bool,
+    pub port: u16,
+}
+
+pub const DEFAULT_PORT: u16 = 7411;
+
+/// Names and jargon to correct in every transcript.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Vocabulary {
+    pub enabled: bool,
+    /// Matched loosely: a term survives being slightly misheard.
+    pub terms: Vec<String>,
+    /// Matched exactly, for short words that loose matching would confuse.
+    pub replacements: Vec<Replacement>,
+    /// The share of a term that may be wrong and still match.
+    pub max_error_ratio: f64,
+    pub min_term_chars: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Replacement {
+    pub from: String,
+    pub to: String,
+}
+
+impl Default for Dictation {
+    fn default() -> Self {
+        Self {
+            key: "F8".into(),
+            press: Press::Hold,
+            microphone: None,
+            microphone_name: None,
+            insert: Insert::Type,
+            keep_history: true,
+            overlay: true,
+            max_seconds: 300,
+            unload_model_after_seconds: 600,
+        }
+    }
+}
+
+impl Default for Computers {
+    fn default() -> Self {
+        Self {
+            transcribe_on: None,
+            step_in: true,
+            share: false,
+            port: DEFAULT_PORT,
+        }
+    }
+}
+
+impl Default for Vocabulary {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            terms: Vec::new(),
+            replacements: Vec::new(),
+            max_error_ratio: 0.25,
+            min_term_chars: 5,
+        }
+    }
+}
+
+const HEADER: &str =
+    "# Yappr's settings. The app rewrites this file when you change something in it.\n\n";
+
+impl Settings {
+    /// What to listen for. Empty means any language.
+    pub fn listen_for(&self) -> Vec<String> {
+        match &self.language {
+            Some(language) => vec![language.clone()],
+            // Someone who picks "Detect" with one language expects more.
+            None if self.languages.len() == 1 => Vec::new(),
+            None => self.languages.clone(),
+        }
+    }
+
+    fn parse(text: &str) -> Result<Self> {
+        let mut settings: Self = toml::from_str(text)?;
+        let d = &mut settings.dictation;
+        d.max_seconds = d.max_seconds.clamp(5, 3600);
+        Ok(settings)
+    }
+
+    pub fn save(&self, path: &Path) -> Result<()> {
+        write_private(
+            path,
+            (HEADER.to_owned() + &toml::to_string_pretty(self)?).as_bytes(),
+        )
+    }
+}
+
+/// How the settings came to be.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Origin {
+    Loaded,
+    New,
+    /// Taken over from the old Yappr. Its file was backed up under this name.
+    Migrated(std::path::PathBuf),
+    /// The file couldn't be read and was moved here.
+    Damaged(std::path::PathBuf),
+}
+
+/// Loads the settings, taking over the old app's on the first start.
+pub fn load(paths: &Paths) -> Result<(Settings, Origin)> {
+    let path = paths.settings();
+    match fs::read_to_string(&path) {
+        Ok(text) => match Settings::parse(&text) {
+            Ok(settings) => return Ok((settings, Origin::Loaded)),
+            Err(e) => {
+                log::error!("{} can't be read: {e:#}", path.display());
+                let kept = unused_name(&path, "damaged");
+                fs::rename(&path, &kept)?;
+                let settings = Settings::default();
+                settings.save(&path)?;
+                return Ok((settings, Origin::Damaged(kept)));
+            }
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e).with_context(|| format!("can't read {}", path.display())),
+    }
+    for old in paths.old_settings() {
+        let Ok(text) = fs::read_to_string(&old) else {
+            continue;
+        };
+        let settings = migrate(&text);
+        let backup = unused_name(&old, "before-1.0");
+        write_private(&backup, text.as_bytes())?;
+        settings.save(&path)?;
+        return Ok((settings, Origin::Migrated(backup)));
+    }
+    let settings = Settings::default();
+    settings.save(&path)?;
+    Ok((settings, Origin::New))
+}
+
+fn unused_name(path: &Path, suffix: &str) -> std::path::PathBuf {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    (0..)
+        .map(|n| match n {
+            0 => path.with_file_name(format!("{name}.{suffix}")),
+            n => path.with_file_name(format!("{name}.{suffix}-{n}")),
+        })
+        .find(|p| !p.exists())
+        .expect("some name is free")
+}
+
+/// Takes over what still exists in this version: microphone, recording limit,
+/// insertion method and vocabulary. Each is read on its own, so one odd value
+/// doesn't lose the others.
+fn migrate(old: &str) -> Settings {
+    let mut new = Settings::default();
+    let Ok(old) = toml::from_str::<toml::Table>(old) else {
+        log::warn!("the old settings can't be read; starting with the defaults");
+        return new;
+    };
+    let get = |section: &str, key: &str| old.get(section).and_then(|s| s.get(key));
+
+    new.dictation.microphone = get("audio", "device")
+        .and_then(toml::Value::as_str)
+        .filter(|name| !name.is_empty() && *name != "default")
+        .map(str::to_owned);
+    if let Some(seconds) = get("audio", "max_seconds").and_then(toml::Value::as_integer) {
+        new.dictation.max_seconds = seconds.clamp(5, 3600) as u32;
+    }
+    // Every other method went through the clipboard.
+    new.dictation.insert = match get("inject", "backend").and_then(toml::Value::as_str) {
+        None | Some("wtype") => Insert::Type,
+        Some(_) => Insert::Paste,
+    };
+    if let Some(vocabulary) = old.get("vocabulary") {
+        match vocabulary.clone().try_into() {
+            Ok(vocabulary) => new.vocabulary = vocabulary,
+            Err(e) => log::warn!("the old vocabulary can't be read: {e}"),
+        }
+    }
+    new
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::paths::testing::Temp;
+
+    const OLD: &str = r#"
+[audio]
+device = "alsa_input.usb-Blue_Yeti"
+max_seconds = 90
+vad_padding_ms = 200
+
+[asr]
+model = "parakeet-tdt-v3"
+
+[inject]
+backend = "ydotool"
+trailing_space = false
+
+[vocabulary]
+enabled = true
+terms = ["Hyprland", "sanity.ventures"]
+max_error_ratio = 0.3
+min_term_chars = 6
+
+[[vocabulary.replacements]]
+from = "squi"
+to = "GUI"
+"#;
+
+    fn check_migrated(paths: &Paths, old: &Path) {
+        let (settings, origin) = load(paths).unwrap();
+        assert_eq!(
+            settings.dictation.microphone.as_deref(),
+            Some("alsa_input.usb-Blue_Yeti")
+        );
+        assert_eq!(settings.dictation.max_seconds, 90);
+        assert_eq!(settings.dictation.insert, Insert::Paste);
+        assert_eq!(settings.vocabulary.terms, ["Hyprland", "sanity.ventures"]);
+        assert_eq!(settings.vocabulary.replacements[0].to, "GUI");
+        assert_eq!(settings.vocabulary.min_term_chars, 6);
+        assert!(!settings.setup_done);
+        let Origin::Migrated(backup) = origin else {
+            panic!("{origin:?}");
+        };
+        assert_eq!(fs::read_to_string(backup).unwrap(), OLD);
+        assert_eq!(fs::read_to_string(old).unwrap(), OLD);
+        // Only once.
+        assert_eq!(load(paths).unwrap(), (settings, Origin::Loaded));
+    }
+
+    #[test]
+    fn old_settings_are_taken_over_from_the_state_folder() {
+        let temp = Temp::new();
+        let paths = temp.paths();
+        let old = paths.state.join("config.toml");
+        fs::write(&old, OLD).unwrap();
+        // The older place loses.
+        fs::write(
+            paths.config.join("config.toml"),
+            "[audio]\nmax_seconds = 7\n",
+        )
+        .unwrap();
+        check_migrated(&paths, &old);
+    }
+
+    #[test]
+    fn old_settings_are_taken_over_from_the_config_folder() {
+        let temp = Temp::new();
+        let paths = temp.paths();
+        let old = paths.config.join("config.toml");
+        fs::write(&old, OLD).unwrap();
+        check_migrated(&paths, &old);
+    }
+
+    #[test]
+    fn one_odd_old_value_does_not_lose_the_others() {
+        let settings = migrate(
+            "[audio]\ndevice = 5\nmax_seconds = 60\n[inject]\nbackend = \"wtype\"\n\
+             [vocabulary]\nterms = \"oops\"\n",
+        );
+        assert_eq!(settings.dictation.microphone, None);
+        assert_eq!(settings.dictation.max_seconds, 60);
+        assert_eq!(settings.dictation.insert, Insert::Type);
+        assert_eq!(settings.vocabulary, Vocabulary::default());
+        assert_eq!(migrate("not toml ["), Settings::default());
+    }
+
+    #[test]
+    fn a_new_installation_starts_with_the_defaults() {
+        let temp = Temp::new();
+        let paths = temp.paths();
+        let (settings, origin) = load(&paths).unwrap();
+        assert_eq!((settings, origin), (Settings::default(), Origin::New));
+        assert!(paths.settings().exists());
+    }
+
+    #[test]
+    fn a_damaged_file_is_kept_and_replaced() {
+        let temp = Temp::new();
+        let paths = temp.paths();
+        fs::write(paths.settings(), "languages = 3").unwrap();
+        let (settings, origin) = load(&paths).unwrap();
+        assert_eq!(settings, Settings::default());
+        let Origin::Damaged(kept) = origin else {
+            panic!("{origin:?}");
+        };
+        assert_eq!(fs::read_to_string(kept).unwrap(), "languages = 3");
+    }
+
+    #[test]
+    fn settings_from_another_version_still_load() {
+        let settings = Settings::parse(
+            "languages = [\"de\"]\nfrom_the_future = 1\n[dictation]\nkey = \"F7\"\n",
+        )
+        .unwrap();
+        assert_eq!(settings.languages, ["de"]);
+        assert_eq!(settings.dictation.key, "F7");
+        assert_eq!(settings.dictation.max_seconds, 300);
+    }
+
+    #[test]
+    fn settings_survive_a_round_trip() {
+        let mut settings = Settings::default();
+        settings.computers.transcribe_on = Some("abc".into());
+        settings.dictation.press = Press::Once;
+        settings.vocabulary.replacements.push(Replacement {
+            from: "a \"b\"".into(),
+            to: "ü\n".into(),
+        });
+        let text = toml::to_string_pretty(&settings).unwrap();
+        assert_eq!(Settings::parse(&text).unwrap(), settings);
+    }
+}

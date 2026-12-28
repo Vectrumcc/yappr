@@ -1,0 +1,1652 @@
+//! The process in the background. One thread owns every decision; slow work
+//! happens on others, which report back through the same queue.
+
+use crate::{
+    catalog::{LanguagePlan, catalog},
+    clock::ago,
+    dictation::{Action, Id, Input, Machine as Dictation},
+    download::{self, DownloadError, Stop, Store},
+    engine::{CancelToken, LocalEngine, Processor},
+    history::History,
+    insert::{Environment, Inserter, Outcome},
+    ipc::{self, Command},
+    machine,
+    net::{
+        client::{self, PairError, Remote},
+        identity::{Clients, Identity, Server as Paired, Servers, about_this_computer, now},
+        protocol::{About, Download, DownloadProblem, Manage, Status, Update, UpdateProblem},
+        server::{Host, Server},
+    },
+    paths::Paths,
+    recorder::{Levels, Microphone},
+    recording::Recording,
+    service,
+    settings::{self, Insert, Origin, Settings},
+    view::{self, Keys, Notice, View, explain},
+    vocab,
+    worker::{Answer, Engine, Job, Problem, Request, Speeds, Transcriber, Worker},
+};
+use anyhow::{Context, Result};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError, RwLock,
+        mpsc::{Receiver, RecvTimeoutError, Sender, channel},
+    },
+    time::{Duration, Instant},
+};
+use tokio::sync::watch;
+
+/// The parts that need real hardware, so tests can bring their own.
+pub struct Parts {
+    pub paths: Paths,
+    pub microphone: Box<dyn Microphone>,
+    pub inserter: Box<dyn Inserter>,
+    /// `None` is the real speech engine.
+    pub engine: Option<Box<dyn Engine>>,
+    pub model_host: String,
+}
+
+type Change = Box<dyn FnOnce(&mut Settings) + Send>;
+type PairAnswer = Box<dyn FnOnce(Result<(), PairError>) + Send>;
+
+/// What the window asks for.
+pub enum Do {
+    Change(Change),
+    /// Uses it as soon as it's there, if `take` is set.
+    Download {
+        model: String,
+        take: bool,
+    },
+    StopDownload {
+        model: String,
+    },
+    Use {
+        model: String,
+    },
+    Delete {
+        model: String,
+    },
+    /// The same on a paired computer.
+    Manage {
+        computer: String,
+        what: Manage,
+    },
+    Pair {
+        code: String,
+        answer: PairAnswer,
+    },
+    /// Stops using a paired computer.
+    Forget {
+        computer: String,
+    },
+    /// Stops letting one use this computer.
+    Revoke {
+        client: String,
+    },
+    /// Transcribes a failed recording into the history.
+    Retry {
+        entry: i64,
+        here: bool,
+    },
+    /// The same, but the text goes to the cursor.
+    RetryAndInsert {
+        entry: i64,
+    },
+    /// Listens without recording, for the moving dots.
+    Listen(bool),
+    /// Keeps the text in the window instead of typing it.
+    TryOut(bool),
+    HistoryChanged,
+    Autostart(bool),
+    /// A desktop to type into has appeared or changed.
+    Desktop(Environment),
+    /// Updates everything that still needs it.
+    Update,
+    UpdateLater,
+    Dismiss,
+    Quit,
+}
+
+enum Event {
+    Do(Do),
+    Command(Command, ipc::Answer),
+    MicrophoneLost(Id),
+    Captured(Id),
+    Answered {
+        id: Id,
+        local: bool,
+        answer: Answer,
+    },
+    Inserted {
+        id: Id,
+        outcome: Outcome,
+    },
+    Retried {
+        entry: i64,
+        local: bool,
+        answer: Answer,
+    },
+    Progress {
+        model: String,
+        have: u64,
+    },
+    Downloaded {
+        model: String,
+        result: Result<(), DownloadError>,
+    },
+    Machine(crate::recommend::Machine),
+    Measured,
+    RemotesChanged,
+    ClientsChanged,
+    Managed(Manage),
+    Paired(Result<Paired, PairError>, PairAnswer),
+    Autostart(bool),
+    OldApp(bool),
+}
+
+type Watcher = Box<dyn Fn() + Send + Sync>;
+
+struct Outside {
+    view: RwLock<Arc<View>>,
+    watchers: RwLock<Vec<Watcher>>,
+    server: Mutex<Option<Server>>,
+}
+
+/// A handle to the running app.
+#[derive(Clone)]
+pub struct App {
+    events: Sender<Event>,
+    outside: Arc<Outside>,
+    history: Arc<Mutex<History>>,
+    pub levels: Levels,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl App {
+    pub fn start(parts: Parts) -> Result<Self> {
+        parts.paths.create()?;
+        let (settings, origin) = settings::load(&parts.paths)?;
+        match &origin {
+            Origin::Migrated(backup) => {
+                log::info!(
+                    "took over the old settings; they are backed up in {}",
+                    backup.display()
+                );
+            }
+            Origin::Damaged(kept) => {
+                log::warn!("started with new settings; see {}", kept.display())
+            }
+            Origin::Loaded | Origin::New => {}
+        }
+        let history = Arc::new(Mutex::new(History::open(&parts.paths)?));
+        let identity_dir = parts.paths.identity();
+        let identity = Arc::new(Identity::load_or_create(&identity_dir)?);
+        let clients = Arc::new(Clients::load(&identity_dir)?);
+        let servers = Arc::new(Servers::load(&identity_dir)?);
+        let runtime = crate::net::runtime().context("can't start the network threads")?;
+        let (events, inbox) = channel();
+
+        let known = lock(&history)
+            .speeds()?
+            .into_iter()
+            .filter_map(|(model, processor, speed)| {
+                let processor = match processor.as_str() {
+                    "cpu" => Processor::Cpu,
+                    "gpu" => Processor::Gpu,
+                    _ => return None,
+                };
+                Some(((model, processor), speed))
+            })
+            .collect();
+        let (saver, tell) = (history.clone(), events.clone());
+        let speeds = Speeds::new(
+            known,
+            Box::new(move |model, processor, speed| {
+                let processor = match processor {
+                    Processor::Cpu => "cpu",
+                    Processor::Gpu => "gpu",
+                };
+                if let Err(e) = lock(&saver).set_speed(model, processor, speed) {
+                    log::warn!("{e:#}");
+                }
+                let _ = tell.send(Event::Measured);
+            }),
+        );
+        let store = Store::new(parts.paths.models(), &parts.model_host);
+        let real = parts.engine.is_none();
+        let engine = parts.engine.unwrap_or_else(|| {
+            let cache = parts.paths.data.join("vad");
+            Box::new(LocalEngine::new(store.clone(), cache, speeds.clone()))
+        });
+        let unload = Duration::from_secs(settings.dictation.unload_model_after_seconds.max(5));
+        let worker = Worker::start(engine, settings.model.clone(), unload);
+
+        let levels = Levels::default();
+        let microphone = microphone_thread(parts.microphone, levels.clone(), events.clone());
+        let inserter = insert_thread(parts.inserter, events.clone());
+
+        let view = View {
+            about: about_this_computer(),
+            phase: view::Phase::Idle,
+            notice: None,
+            installed: Vec::new(),
+            downloads: Vec::new(),
+            machine: None,
+            remotes: Vec::new(),
+            clients: Vec::new(),
+            sharing_problem: None,
+            history: 0,
+            retrying: HashSet::new(),
+            keys: Keys::default(),
+            show: 0,
+            tried: None,
+            autostart: false,
+            old_app: false,
+            updates: Default::default(),
+            quitting: false,
+            settings,
+        };
+        let outside = Arc::new(Outside {
+            view: RwLock::new(Arc::new(view.clone())),
+            watchers: RwLock::default(),
+            server: Mutex::default(),
+        });
+        let app = Self {
+            events: events.clone(),
+            outside: outside.clone(),
+            history: history.clone(),
+            levels,
+        };
+        let mut hub = Hub {
+            paths: parts.paths,
+            dictation: Dictation::new(),
+            jobs: HashMap::new(),
+            again: None,
+            microphone,
+            inserter,
+            worker,
+            speeds,
+            store,
+            agent: download::agent(),
+            stops: HashMap::new(),
+            followers: Vec::new(),
+            taking: HashSet::new(),
+            remotes: HashMap::new(),
+            identity,
+            clients,
+            servers,
+            status: watch::channel(Status::default()).0,
+            runtime,
+            history,
+            updating: Update::None,
+            listening: false,
+            trying: false,
+            notice_until: None,
+            real,
+            last_use: Instant::now(),
+            events,
+            outside,
+            view,
+        };
+        hub.begin();
+        std::thread::Builder::new()
+            .name("yappr".into())
+            .spawn(move || hub.run(&inbox))?;
+        Ok(app)
+    }
+
+    pub fn act(&self, what: Do) {
+        let _ = self.events.send(Event::Do(what));
+    }
+
+    pub fn change(&self, f: impl FnOnce(&mut Settings) + Send + 'static) {
+        self.act(Do::Change(Box::new(f)));
+    }
+
+    /// A command from the command line.
+    pub fn command(&self, command: Command, answer: ipc::Answer) {
+        let _ = self.events.send(Event::Command(command, answer));
+    }
+
+    pub fn view(&self) -> Arc<View> {
+        self.outside
+            .view
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Calls `f` after every change, from another thread.
+    pub fn watch(&self, f: impl Fn() + Send + Sync + 'static) {
+        self.outside
+            .watchers
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(Box::new(f));
+    }
+
+    /// Reads or changes the history. Never call this where drawing happens.
+    pub fn history<R>(&self, f: impl FnOnce(&History) -> R) -> R {
+        f(&lock(&self.history))
+    }
+
+    /// The current pairing code and how long it still works, while sharing.
+    pub fn code(&self) -> Option<(String, Duration)> {
+        let server = lock(&self.outside.server);
+        server.as_ref().map(|s| {
+            let (code, left) = s.code();
+            (code.to_string(), left)
+        })
+    }
+}
+
+enum Hear {
+    Record {
+        id: Id,
+        device: Option<String>,
+        recording: Arc<Recording>,
+    },
+    /// Only for the moving dots.
+    Meter {
+        device: Option<String>,
+    },
+    Stop {
+        id: Option<Id>,
+    },
+}
+
+fn microphone_thread(
+    mut microphone: Box<dyn Microphone>,
+    levels: Levels,
+    events: Sender<Event>,
+) -> Sender<Hear> {
+    let (tx, rx) = channel();
+    let run = move || {
+        for order in rx {
+            match order {
+                Hear::Record {
+                    id,
+                    device,
+                    recording,
+                } => {
+                    levels.clear();
+                    let (meter, lost) = (levels.clone(), events.clone());
+                    let result = microphone.start(
+                        device.as_deref(),
+                        Box::new(move |pcm| {
+                            meter.push(pcm);
+                            recording.push(pcm);
+                        }),
+                        Box::new(move || {
+                            let _ = lost.send(Event::MicrophoneLost(id));
+                        }),
+                    );
+                    if let Err(e) = result {
+                        log::warn!("the microphone can't be opened: {e:#}");
+                        let _ = events.send(Event::MicrophoneLost(id));
+                    }
+                }
+                Hear::Meter { device } => {
+                    levels.clear();
+                    let meter = levels.clone();
+                    let hear = Box::new(move |pcm: &[f32]| meter.push(pcm));
+                    if let Err(e) = microphone.start(device.as_deref(), hear, Box::new(|| {})) {
+                        log::warn!("the microphone can't be opened: {e:#}");
+                    }
+                }
+                Hear::Stop { id } => {
+                    microphone.stop();
+                    if let Some(id) = id {
+                        let _ = events.send(Event::Captured(id));
+                    }
+                }
+            }
+        }
+        microphone.stop();
+    };
+    spawn("microphone", run);
+    tx
+}
+
+enum Put {
+    Text { id: Id, text: String, how: Insert },
+    Desktop(Environment),
+}
+
+fn insert_thread(mut inserter: Box<dyn Inserter>, events: Sender<Event>) -> Sender<Put> {
+    let (tx, rx) = channel();
+    spawn("insert", move || {
+        for order in rx {
+            match order {
+                Put::Text { id, text, how } => {
+                    let outcome = inserter.insert(&text, how);
+                    let _ = events.send(Event::Inserted { id, outcome });
+                }
+                Put::Desktop(environment) => inserter.set_environment(environment),
+            }
+        }
+    });
+    tx
+}
+
+fn spawn(name: &str, f: impl FnOnce() + Send + 'static) {
+    std::thread::Builder::new()
+        .name(name.into())
+        .spawn(f)
+        .expect("a thread can be started");
+}
+
+/// One dictation while it's on its way.
+struct Current {
+    recording: Arc<Recording>,
+    cancel: CancelToken,
+    started: i64,
+    limit: Option<Instant>,
+    /// Transcribed on this computer.
+    local: bool,
+    problem: Option<String>,
+    /// The entry this came from, when trying again.
+    entry: Option<i64>,
+}
+
+/// Lets clients use this computer.
+struct Door {
+    worker: Worker,
+    events: Mutex<Sender<Event>>,
+}
+
+impl Host for Door {
+    fn transcribe(&self, job: Job) {
+        self.worker.submit(job);
+    }
+    fn prepare(&self) {
+        self.worker.prepare();
+    }
+    fn manage(&self, what: Manage) {
+        let _ = lock(&self.events).send(Event::Managed(what));
+    }
+    fn clients_changed(&self) {
+        let _ = lock(&self.events).send(Event::ClientsChanged);
+    }
+}
+
+struct Hub {
+    paths: Paths,
+    dictation: Dictation,
+    jobs: HashMap<Id, Current>,
+    /// The entry the next `Input::Again` is about.
+    again: Option<i64>,
+    microphone: Sender<Hear>,
+    inserter: Sender<Put>,
+    worker: Worker,
+    speeds: Speeds,
+    store: Store,
+    agent: ureq::Agent,
+    stops: HashMap<String, Stop>,
+    /// Command lines waiting for a download.
+    followers: Vec<(String, ipc::Answer)>,
+    /// Models to use once they're here.
+    taking: HashSet<String>,
+    remotes: HashMap<String, Remote>,
+    identity: Arc<Identity>,
+    clients: Arc<Clients>,
+    servers: Arc<Servers>,
+    status: watch::Sender<Status>,
+    runtime: tokio::runtime::Runtime,
+    history: Arc<Mutex<History>>,
+    /// What this computer tells the ones it serves about its own update.
+    updating: Update,
+    listening: bool,
+    trying: bool,
+    notice_until: Option<Instant>,
+    /// Whether the real speech engine is in use.
+    real: bool,
+    last_use: Instant,
+    events: Sender<Event>,
+    outside: Arc<Outside>,
+    view: View,
+}
+
+const NOTICE: Duration = Duration::from_secs(4);
+/// Long enough to reach for the mouse.
+const NOTICE_WITH_BUTTON: Duration = Duration::from_secs(8);
+
+impl Hub {
+    fn begin(&mut self) {
+        for server in self.servers.list() {
+            self.connect(server);
+        }
+        self.list_models();
+        self.list_clients();
+        if self.view.settings.computers.share {
+            self.share(true);
+        }
+        let (events, models, measured, real) = (
+            self.events.clone(),
+            self.paths.models(),
+            self.speeds.best(),
+            self.real,
+        );
+        let old_socket = self.paths.old_socket();
+        spawn("look around", move || {
+            let _ = events.send(Event::OldApp(
+                std::os::unix::net::UnixStream::connect(old_socket).is_ok(),
+            ));
+            service::replace_old_autostart();
+            let _ = events.send(Event::Autostart(service::is_enabled()));
+            let machine = if real {
+                machine::detect(&models, measured)
+            } else {
+                Default::default()
+            };
+            let _ = events.send(Event::Machine(machine));
+        });
+        self.publish();
+    }
+
+    fn run(mut self, inbox: &Receiver<Event>) {
+        while !self.view.quitting {
+            let event = match self.next_deadline() {
+                None => inbox.recv().map_err(|_| RecvTimeoutError::Disconnected),
+                Some(at) => inbox.recv_timeout(at.saturating_duration_since(Instant::now())),
+            };
+            match event {
+                Ok(event) => self.event(event),
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => break,
+            }
+            self.deadlines();
+            self.publish();
+        }
+        self.worker.quit();
+        *lock(&self.outside.server) = None;
+        self.remotes.clear();
+        self.runtime.shutdown_timeout(Duration::from_secs(2));
+    }
+
+    fn next_deadline(&self) -> Option<Instant> {
+        self.jobs
+            .values()
+            .filter_map(|j| j.limit)
+            .chain(self.notice_until)
+            .min()
+    }
+
+    fn deadlines(&mut self) {
+        let now = Instant::now();
+        if self.notice_until.is_some_and(|t| t <= now) {
+            self.dismiss();
+        }
+        let over: Vec<Id> = self
+            .jobs
+            .iter()
+            .filter(|(_, j)| j.limit.is_some_and(|t| t <= now))
+            .map(|(id, _)| *id)
+            .collect();
+        for id in over {
+            if let Some(job) = self.jobs.get_mut(&id) {
+                job.limit = None;
+            }
+            self.input(Input::LimitReached(id));
+        }
+    }
+
+    /// Shows the world what changed.
+    fn publish(&mut self) {
+        self.view.phase = self.dictation.phase();
+        {
+            let mut shown = self
+                .outside
+                .view
+                .write()
+                .unwrap_or_else(PoisonError::into_inner);
+            if **shown == self.view {
+                return;
+            }
+            *shown = Arc::new(self.view.clone());
+        }
+        let v = &self.view;
+        let status = Status {
+            version: crate::VERSION.to_owned(),
+            machine: v.machine.clone().unwrap_or_default(),
+            models: v.installed.clone(),
+            model: v.settings.model.clone(),
+            downloads: v.downloads.clone(),
+            update: self.updating.clone(),
+        };
+        self.status.send_if_modified(|s| {
+            let changed = *s != status;
+            *s = status;
+            changed
+        });
+        let watchers = self
+            .outside
+            .watchers
+            .read()
+            .unwrap_or_else(PoisonError::into_inner);
+        watchers.iter().for_each(|w| w());
+    }
+
+    fn event(&mut self, event: Event) {
+        match event {
+            Event::Do(what) => self.act(what),
+            Event::Command(command, answer) => self.command(command, answer),
+            Event::MicrophoneLost(id) => self.input(Input::MicrophoneFailed(id)),
+            Event::Captured(id) => {
+                let length = self
+                    .jobs
+                    .get(&id)
+                    .map_or(Duration::ZERO, |j| j.recording.length());
+                self.input(Input::Captured { id, length });
+                self.listen_again();
+            }
+            Event::Answered { id, local, answer } => self.answered(id, local, answer),
+            Event::Inserted { id, outcome } => self.inserted(id, outcome),
+            Event::Retried {
+                entry,
+                local,
+                answer,
+            } => self.retried(entry, local, answer),
+            Event::Progress { model, have } => self.progress(&model, have),
+            Event::Downloaded { model, result } => self.downloaded(&model, result),
+            Event::Machine(machine) => self.view.machine = Some(machine),
+            Event::Measured => {
+                if let Some(machine) = &mut self.view.machine {
+                    machine.measured = self.speeds.best();
+                }
+            }
+            Event::RemotesChanged => self.list_remotes(),
+            Event::ClientsChanged => self.list_clients(),
+            Event::Managed(what) => self.managed(what),
+            Event::Paired(result, answer) => self.paired(result, answer),
+            Event::Autostart(on) => self.view.autostart = on,
+            Event::OldApp(running) => {
+                if running {
+                    log::warn!("the old Yappr is still running; quit it from its tray icon");
+                }
+                self.view.old_app = running;
+            }
+        }
+    }
+
+    fn act(&mut self, what: Do) {
+        match what {
+            Do::Change(change) => self.change(change),
+            Do::Download { model, take } => {
+                if take {
+                    self.taking.insert(model.clone());
+                }
+                self.download(&model);
+            }
+            Do::StopDownload { model } => self.stop_download(&model),
+            Do::Use { model } => self.use_model(&model),
+            Do::Delete { model } => {
+                if let Err(e) = self.delete(&model) {
+                    log::warn!("{e:#}");
+                }
+            }
+            Do::Manage { computer, what } => {
+                if let Some(remote) = self.remotes.get(&computer) {
+                    remote.manage(what);
+                }
+            }
+            Do::Pair { code, answer } => self.pair(code, answer),
+            Do::Forget { computer } => self.forget(&computer),
+            Do::Revoke { client } => {
+                if let Err(e) = self.revoke(&client) {
+                    log::warn!("{e:#}");
+                }
+            }
+            Do::Retry { entry, here } => self.retry(entry, here),
+            Do::RetryAndInsert { entry } => {
+                self.dismiss();
+                self.again = Some(entry);
+                self.input(Input::Again);
+            }
+            Do::Listen(on) => {
+                if self.listening != on {
+                    self.listening = on;
+                    if self.dictation.phase() != view::Phase::Recording {
+                        if on {
+                            self.listen_again();
+                        } else {
+                            let _ = self.microphone.send(Hear::Stop { id: None });
+                        }
+                    }
+                }
+            }
+            Do::TryOut(on) => {
+                self.trying = on;
+                self.view.tried = None;
+            }
+            Do::HistoryChanged => self.view.history += 1,
+            Do::Autostart(on) => {
+                self.view.autostart = on;
+                let events = self.events.clone();
+                spawn("autostart", move || {
+                    if let Err(e) = service::set_enabled(on) {
+                        log::warn!("{e:#}");
+                    }
+                    let _ = events.send(Event::Autostart(service::is_enabled()));
+                });
+            }
+            Do::Desktop(environment) => {
+                let _ = self.inserter.send(Put::Desktop(environment));
+            }
+            Do::Update | Do::UpdateLater => {}
+            Do::Dismiss => self.dismiss(),
+            Do::Quit => self.quit(),
+        }
+    }
+
+    fn quit(&mut self) {
+        let _ = self.microphone.send(Hear::Stop { id: None });
+        self.jobs.values().for_each(|j| j.cancel.cancel());
+        self.stops.values().for_each(Stop::stop);
+        self.view.quitting = true;
+    }
+
+    fn change(&mut self, change: Change) {
+        let before = self.view.settings.clone();
+        change(&mut self.view.settings);
+        let after = self.view.settings.clone();
+        if before == after {
+            return;
+        }
+        self.save();
+        if before.dictation.microphone != after.dictation.microphone {
+            self.listen_again();
+        }
+        if before.computers.share != after.computers.share {
+            self.share(after.computers.share);
+        }
+        if before.model != after.model {
+            self.worker.use_model(after.model.clone());
+        }
+        if before.listen_for() != after.listen_for() {
+            self.get_detector();
+        }
+    }
+
+    fn save(&self) {
+        if let Err(e) = self.view.settings.save(&self.paths.settings()) {
+            log::error!("the settings can't be saved: {e:#}");
+        }
+    }
+
+    fn note(&mut self, notice: Notice, time: Option<Duration>) {
+        self.view.notice = Some(notice);
+        self.notice_until = time.map(|t| Instant::now() + t);
+    }
+
+    fn dismiss(&mut self) {
+        self.view.notice = None;
+        self.notice_until = None;
+    }
+
+    // --- Dictating ---
+
+    fn input(&mut self, input: Input) {
+        let mut inputs = vec![input];
+        while let Some(input) = inputs.pop() {
+            for action in self.dictation.handle(input) {
+                inputs.extend(self.carry_out(action));
+            }
+        }
+    }
+
+    fn carry_out(&mut self, action: Action) -> Option<Input> {
+        match action {
+            Action::Record(id) => {
+                self.dismiss();
+                self.last_use = Instant::now();
+                let recording = Recording::new();
+                let limit = Duration::from_secs(self.view.settings.dictation.max_seconds.into());
+                self.hand_over(id, recording.clone(), Some(Instant::now() + limit), None);
+                let device = self.view.settings.dictation.microphone.clone();
+                let _ = self.microphone.send(Hear::Record {
+                    id,
+                    device,
+                    recording,
+                });
+            }
+            Action::FinishRecording(id) => {
+                if let Some(job) = self.jobs.get_mut(&id) {
+                    job.limit = None;
+                }
+                let _ = self.microphone.send(Hear::Stop { id: Some(id) });
+            }
+            Action::DiscardRecording(id) => {
+                let _ = self.microphone.send(Hear::Stop { id: None });
+                self.drop_job(id);
+                self.listen_again();
+            }
+            Action::Transcribe(id) => {
+                if let Some(entry) = self.again.take() {
+                    let recording = lock(&self.history).recording(entry);
+                    match recording {
+                        Ok(pcm) => self.hand_over(id, Recording::complete(pcm), None, Some(entry)),
+                        Err(e) => {
+                            log::warn!("{e:#}");
+                            return Some(Input::Transcribed { id, text: None });
+                        }
+                    }
+                }
+                if let Some(job) = self.jobs.get(&id) {
+                    job.recording.finish();
+                }
+            }
+            Action::CancelTranscription(id) | Action::Drop(id) => self.drop_job(id),
+            Action::Insert { id, text } => return self.insert(id, text),
+            Action::Fail(id) => self.fail(id),
+            Action::ReportMicrophone(_) => self.note(Notice::Microphone, Some(NOTICE)),
+        }
+        None
+    }
+
+    fn drop_job(&mut self, id: Id) {
+        if let Some(job) = self.jobs.remove(&id) {
+            job.cancel.cancel();
+            // Lets go of whoever still waits for the end.
+            job.recording.finish();
+        }
+        if self.view.notice == Some(Notice::UsingThis) {
+            self.dismiss();
+        }
+    }
+
+    /// Whether this computer should do it, although another one was chosen.
+    fn can_step_in(&self) -> bool {
+        self.view.settings.computers.step_in && self.view.works_alone()
+    }
+
+    /// Gives a recording to whoever transcribes, from its first moment.
+    fn hand_over(
+        &mut self,
+        id: Id,
+        recording: Arc<Recording>,
+        limit: Option<Instant>,
+        entry: Option<i64>,
+    ) {
+        let stepping_in = self.view.is_stepping_in();
+        let local = stepping_in || self.view.chosen().is_none();
+        if stepping_in {
+            self.note(Notice::UsingThis, None);
+        }
+        let job = Current {
+            recording,
+            cancel: CancelToken::new(),
+            started: now(),
+            limit,
+            local,
+            problem: None,
+            entry,
+        };
+        self.request(id, &job, local);
+        self.jobs.insert(id, job);
+    }
+
+    fn request(&self, id: Id, job: &Current, local: bool) {
+        let events = self.events.clone();
+        let request = Request {
+            recording: job.recording.clone(),
+            languages: self.view.settings.listen_for(),
+            cancel: job.cancel.clone(),
+            answer: Box::new(move |answer| {
+                let _ = events.send(Event::Answered { id, local, answer });
+            }),
+        };
+        self.transcriber(local).transcribe(request);
+    }
+
+    fn transcriber(&self, local: bool) -> &dyn Transcriber {
+        let chosen = self.view.settings.computers.transcribe_on.as_ref();
+        match chosen.and_then(|id| self.remotes.get(id)) {
+            Some(remote) if !local => remote,
+            _ => &self.worker,
+        }
+    }
+
+    fn answered(&mut self, id: Id, local: bool, answer: Answer) {
+        let noun = self.view.noun();
+        let remote = self.view.chosen().map(|r| r.about.name.clone());
+        let can_step_in = self.can_step_in();
+        let Some(job) = self.jobs.get_mut(&id) else {
+            return;
+        };
+        if job.local != local {
+            // The other computer after all, but this one is already on it.
+            return;
+        }
+        match answer {
+            Ok(text) => {
+                let text = text.map(|t| vocab::apply(&self.view.settings.vocabulary, &t).text);
+                self.input(Input::Transcribed { id, text });
+            }
+            Err(Problem::Cancelled) => {}
+            Err(problem) if !local && can_step_in && problem != Problem::TooLong => {
+                log::info!("the other computer can't do it ({problem:?}); doing it here");
+                job.local = true;
+                self.note(Notice::UsingThis, None);
+                if let Some(job) = self.jobs.get(&id) {
+                    self.request(id, job, true);
+                }
+            }
+            Err(problem) => {
+                let on = remote.filter(|_| !local);
+                job.problem = Some(explain(&problem, on.as_deref(), noun));
+                self.input(Input::TranscriptionFailed(id));
+            }
+        }
+    }
+
+    fn insert(&mut self, id: Id, text: String) -> Option<Input> {
+        let job = self.jobs.get(&id)?;
+        // Saved first: whatever happens next, the text isn't lost.
+        self.remember(job, &text);
+        self.view.history += 1;
+        if self.trying {
+            self.view.tried = Some(text);
+            self.drop_job(id);
+            return Some(Input::Inserted(id));
+        }
+        let how = self.view.settings.dictation.insert;
+        let _ = self.inserter.send(Put::Text { id, text, how });
+        None
+    }
+
+    fn remember(&self, job: &Current, text: &str) {
+        let keep = self.view.settings.dictation.keep_history;
+        let history = lock(&self.history);
+        let result = match job.entry {
+            Some(entry) => history.resolve(entry, text, keep),
+            None => history
+                .add(job.started, &job.recording.pcm(), text, keep)
+                .map(drop),
+        };
+        if let Err(e) = result {
+            log::error!("the history can't be saved: {e:#}");
+        }
+    }
+
+    fn inserted(&mut self, id: Id, outcome: Outcome) {
+        self.last_use = Instant::now();
+        match outcome {
+            Outcome::Inserted => {}
+            Outcome::Copied => self.note(Notice::Copied, Some(NOTICE)),
+            Outcome::Failed => {
+                let job = self.jobs.get(&id);
+                let entry = job.and_then(|job| {
+                    let keeps = self.view.settings.dictation.keep_history;
+                    let reason = "the text couldn’t be typed or copied";
+                    // Without a history this is the only place left for it.
+                    (!keeps)
+                        .then(|| {
+                            lock(&self.history).add_failed(
+                                job.started,
+                                &job.recording.pcm(),
+                                reason,
+                            )
+                        })
+                        .and_then(Result::ok)
+                });
+                self.view.history += 1;
+                let reason = "Couldn’t type it".to_owned();
+                self.note(
+                    Notice::Failed {
+                        entry: entry.unwrap_or(0),
+                        reason,
+                    },
+                    Some(NOTICE),
+                );
+            }
+        }
+        let using_this = self.view.notice == Some(Notice::UsingThis);
+        self.jobs.remove(&id);
+        if using_this && self.jobs.is_empty() {
+            self.dismiss();
+        }
+        self.input(Input::Inserted(id));
+    }
+
+    fn fail(&mut self, id: Id) {
+        let Some(job) = self.jobs.remove(&id) else {
+            return;
+        };
+        let problem = job.problem.unwrap_or_else(|| "something went wrong".into());
+        let result = {
+            let history = lock(&self.history);
+            match job.entry {
+                Some(entry) => history.set_problem(entry, &problem).map(|()| entry),
+                None => history.add_failed(job.started, &job.recording.pcm(), &problem),
+            }
+        };
+        self.view.history += 1;
+        match result {
+            Ok(entry) => {
+                let off = self
+                    .view
+                    .chosen()
+                    .filter(|r| !job.local && !r.is_connected());
+                let reason = match off {
+                    Some(remote) => format!("{} is off", capital(&remote.about.name)),
+                    None => capital(&problem),
+                };
+                self.note(Notice::Failed { entry, reason }, Some(NOTICE_WITH_BUTTON));
+            }
+            Err(e) => log::error!("the recording can't be saved: {e:#}"),
+        }
+    }
+
+    fn listen_again(&mut self) {
+        if self.listening && self.dictation.phase() != view::Phase::Recording {
+            let device = self.view.settings.dictation.microphone.clone();
+            let _ = self.microphone.send(Hear::Meter { device });
+        }
+    }
+
+    // --- Trying again from the history ---
+
+    fn retry(&mut self, entry: i64, here: bool) {
+        if !self.view.retrying.insert(entry) {
+            return;
+        }
+        let local = here || self.view.chosen().is_none() || self.view.is_stepping_in();
+        self.request_retry(entry, local);
+    }
+
+    fn request_retry(&mut self, entry: i64, local: bool) {
+        let recording = lock(&self.history).recording(entry);
+        let pcm = match recording {
+            Ok(pcm) => pcm,
+            Err(e) => {
+                log::warn!("{e:#}");
+                self.view.retrying.remove(&entry);
+                return;
+            }
+        };
+        let events = self.events.clone();
+        self.transcriber(local).transcribe(Request {
+            recording: Recording::complete(pcm),
+            languages: self.view.settings.listen_for(),
+            cancel: CancelToken::new(),
+            answer: Box::new(move |answer| {
+                let _ = events.send(Event::Retried {
+                    entry,
+                    local,
+                    answer,
+                });
+            }),
+        });
+    }
+
+    fn retried(&mut self, entry: i64, local: bool, answer: Answer) {
+        if let Err(problem) = &answer
+            && !local
+            && self.can_step_in()
+            && *problem != Problem::TooLong
+        {
+            self.request_retry(entry, true);
+            return;
+        }
+        self.view.retrying.remove(&entry);
+        let result = match answer {
+            Ok(text) => {
+                // Someone may have been quiet. Then there is nothing to keep.
+                let text = text.map(|t| vocab::apply(&self.view.settings.vocabulary, &t).text);
+                match text {
+                    Some(text) => {
+                        let keep = self.view.settings.dictation.keep_history;
+                        lock(&self.history).resolve(entry, &text, keep)
+                    }
+                    None => lock(&self.history).set_problem(entry, "nobody spoke"),
+                }
+            }
+            Err(problem) => {
+                let remote = self
+                    .view
+                    .chosen()
+                    .filter(|_| !local)
+                    .map(|r| r.about.name.clone());
+                let text = explain(&problem, remote.as_deref(), self.view.noun());
+                lock(&self.history).set_problem(entry, &text)
+            }
+        };
+        if let Err(e) = result {
+            log::warn!("{e:#}");
+        }
+        self.view.history += 1;
+    }
+
+    // --- Models on this computer ---
+
+    fn list_models(&mut self) {
+        self.view.installed = self
+            .store
+            .installed(catalog())
+            .into_iter()
+            .map(|m| m.id.clone())
+            .collect();
+        if !self.real {
+            // Pretend engines have a pretend model.
+            self.view.installed.extend(self.view.settings.model.clone());
+        }
+        if let Some(machine) = &mut self.view.machine {
+            machine.disk = download::free_space(self.store.dir());
+        }
+    }
+
+    fn download(&mut self, id: &str) {
+        let Some(model) = catalog().get(id) else {
+            return;
+        };
+        if self.stops.contains_key(id) {
+            return;
+        }
+        let mut parts = Vec::new();
+        let detector = catalog().detector();
+        if id != detector.id
+            && model.needs_detector(&self.view.settings.listen_for())
+            && !self.store.is_installed(detector)
+        {
+            parts.push(detector);
+        }
+        parts.push(model);
+        let size = parts.iter().map(|m| m.file().size).sum();
+        self.view.downloads.retain(|d| d.model != id);
+        self.view.downloads.push(Download {
+            model: id.to_owned(),
+            have: 0,
+            size,
+            problem: None,
+        });
+        let stop = Stop::default();
+        self.stops.insert(id.to_owned(), stop.clone());
+        let (events, store, agent, id) = (
+            self.events.clone(),
+            self.store.clone(),
+            self.agent.clone(),
+            id.to_owned(),
+        );
+        spawn("download", move || {
+            let mut before = 0;
+            let mut result = Ok(());
+            for part in parts {
+                let mut told = Instant::now() - Duration::from_secs(1);
+                let mut progress = |have| {
+                    // Four times a second is plenty for a progress bar.
+                    if told.elapsed() > Duration::from_millis(250) {
+                        told = Instant::now();
+                        let (model, have) = (id.clone(), before + have);
+                        let _ = events.send(Event::Progress { model, have });
+                    }
+                };
+                result = store.download(&agent, part, &stop, &mut progress);
+                if result.is_err() {
+                    break;
+                }
+                before += part.file().size;
+            }
+            let _ = events.send(Event::Downloaded { model: id, result });
+        });
+    }
+
+    fn progress(&mut self, id: &str, have: u64) {
+        let Some(download) = self.view.downloads.iter_mut().find(|d| d.model == id) else {
+            return;
+        };
+        let before = download.percent();
+        download.have = have;
+        let percent = download.percent();
+        if percent != before {
+            self.followers.retain_mut(|(model, answer)| {
+                model != id || answer.progress(format!("{percent} %"))
+            });
+        }
+    }
+
+    fn downloaded(&mut self, id: &str, result: Result<(), DownloadError>) {
+        self.stops.remove(id);
+        let followers = std::mem::take(&mut self.followers);
+        let (mine, others) = followers.into_iter().partition(|(model, _)| model == id);
+        self.followers = others;
+        let reply = match &result {
+            Ok(()) => ipc::Reply::Ok(format!("{} is installed", view::model_name(id))),
+            Err(e) => ipc::Reply::Error(e.to_string()),
+        };
+        for (_, answer) in mine {
+            answer.finish(reply.clone());
+        }
+        let problem = match result {
+            Ok(()) => {
+                self.view.downloads.retain(|d| d.model != id);
+                self.list_models();
+                if id != catalog().detector().id {
+                    self.worker.measure(id.to_owned());
+                    let usable = self.view.works_alone();
+                    if self.taking.remove(id) || !usable {
+                        self.use_model(id);
+                    }
+                }
+                return;
+            }
+            Err(DownloadError::Cancelled) => {
+                self.taking.remove(id);
+                self.view.downloads.retain(|d| d.model != id);
+                return;
+            }
+            Err(DownloadError::DiskFull) => DownloadProblem::DiskFull,
+            Err(DownloadError::Connection(e)) => {
+                log::warn!("downloading {id} failed: {e}");
+                DownloadProblem::Connection
+            }
+            Err(e) => {
+                log::warn!("downloading {id} failed: {e}");
+                DownloadProblem::Failed
+            }
+        };
+        if let Some(download) = self.view.downloads.iter_mut().find(|d| d.model == id) {
+            download.problem = Some(problem);
+        }
+    }
+
+    fn stop_download(&mut self, id: &str) {
+        self.view.downloads.retain(|d| d.model != id);
+        if let Some(stop) = self.stops.get(id) {
+            stop.stop();
+        }
+    }
+
+    fn use_model(&mut self, id: &str) {
+        if self.view.installed.iter().any(|m| m == id) {
+            let id = id.to_owned();
+            self.change(Box::new(move |s| s.model = Some(id)));
+            self.get_detector();
+        }
+    }
+
+    /// Gets the language detector if the model in use has come to need it.
+    fn get_detector(&mut self) {
+        let Some(model) = self
+            .view
+            .settings
+            .model
+            .as_ref()
+            .and_then(|m| catalog().get(m))
+        else {
+            return;
+        };
+        let detector = catalog().detector();
+        if self.real
+            && matches!(
+                model.plan(&self.view.settings.listen_for()),
+                LanguagePlan::Detector(_)
+            )
+            && self.store.is_installed(model)
+            && !self.store.is_installed(detector)
+        {
+            self.download(&detector.id);
+        }
+    }
+
+    fn delete(&mut self, id: &str) -> Result<()> {
+        let model = catalog().get(id).context("there is no such model")?;
+        self.worker.release();
+        self.store
+            .delete(model)
+            .with_context(|| format!("{} can't be deleted", model.name))?;
+        self.list_models();
+        if self.view.settings.model.as_deref() == Some(id) {
+            let next = self.view.installed.first().cloned();
+            self.change(Box::new(move |s| s.model = next));
+        }
+        Ok(())
+    }
+
+    // --- Other computers ---
+
+    fn connect(&mut self, server: Paired) {
+        let id = server.id.clone();
+        let events = Mutex::new(self.events.clone());
+        let remote = Remote::start(
+            self.runtime.handle(),
+            server,
+            self.servers.clone(),
+            self.view.about.clone(),
+            move || {
+                let _ = lock(&events).send(Event::RemotesChanged);
+            },
+        );
+        self.remotes.insert(id, remote);
+        self.list_remotes();
+    }
+
+    fn list_remotes(&mut self) {
+        self.view.remotes = self
+            .servers
+            .list()
+            .iter()
+            .filter_map(|s| Some(view::Remote::new(&s.id, self.remotes.get(&s.id)?.view())))
+            .collect();
+    }
+
+    fn pair(&mut self, code: String, answer: PairAnswer) {
+        let (events, about) = (self.events.clone(), self.view.about.clone());
+        self.runtime.spawn(async move {
+            let result = client::pair(&code, about).await;
+            let _ = events.send(Event::Paired(result, answer));
+        });
+    }
+
+    fn paired(&mut self, result: Result<Paired, PairError>, answer: PairAnswer) {
+        let server = match result {
+            Ok(server) => server,
+            Err(e) => return answer(Err(e)),
+        };
+        if let Err(e) = self.servers.put(server.clone()) {
+            log::error!("{e:#}");
+        }
+        let id = server.id.clone();
+        self.connect(server);
+        self.change(Box::new(move |s| s.computers.transcribe_on = Some(id)));
+        self.publish();
+        answer(Ok(()));
+    }
+
+    fn forget(&mut self, id: &str) {
+        if let Err(e) = self.servers.remove(id) {
+            log::warn!("{e:#}");
+        }
+        self.remotes.remove(id);
+        self.list_remotes();
+        let id = id.to_owned();
+        self.change(Box::new(move |s| {
+            if s.computers.transcribe_on.as_ref() == Some(&id) {
+                s.computers.transcribe_on = None;
+            }
+        }));
+    }
+
+    fn share(&mut self, on: bool) {
+        self.view.sharing_problem = None;
+        *lock(&self.outside.server) = None;
+        if on {
+            let door = Arc::new(Door {
+                worker: self.worker.clone(),
+                events: Mutex::new(self.events.clone()),
+            });
+            let started = self.runtime.block_on(Server::start(
+                self.identity.clone(),
+                self.clients.clone(),
+                self.view.about.clone(),
+                self.view.settings.computers.port,
+                door,
+                self.status.subscribe(),
+            ));
+            match started {
+                Ok(server) => *lock(&self.outside.server) = Some(server),
+                Err(e) => {
+                    log::error!("sharing doesn't work: {e:#}");
+                    self.view.sharing_problem = Some(format!("{e:#}"));
+                }
+            }
+        }
+        self.list_clients();
+    }
+
+    fn list_clients(&mut self) {
+        let connected = lock(&self.outside.server)
+            .as_ref()
+            .map(Server::connected)
+            .unwrap_or_default();
+        let mut clients: Vec<_> = self
+            .clients
+            .list()
+            .into_iter()
+            .map(|c| view::Client {
+                connected: connected.contains(&c.id),
+                id: c.id,
+                about: About {
+                    name: c.name,
+                    kind: c.kind,
+                },
+                last_used: c.last_used,
+            })
+            .collect();
+        clients.sort_by_key(|c| (!c.connected, -c.last_used));
+        self.view.clients = clients;
+    }
+
+    fn revoke(&mut self, client: &str) -> Result<bool> {
+        let known = match lock(&self.outside.server).as_ref() {
+            Some(server) => server.revoke(client),
+            None => self.clients.remove(client),
+        };
+        self.list_clients();
+        known
+    }
+
+    /// Something a paired computer asked for.
+    fn managed(&mut self, what: Manage) {
+        match what {
+            Manage::Download { model } => self.download(&model),
+            Manage::StopDownload { model } => self.stop_download(&model),
+            Manage::Use { model } => self.use_model(&model),
+            Manage::Delete { model } => {
+                if let Err(e) = self.delete(&model) {
+                    log::warn!("{e:#}");
+                }
+            }
+            Manage::Update { version } => {
+                self.updating = Update::Failed {
+                    version,
+                    problem: UpdateProblem::NotPossible,
+                };
+            }
+            Manage::Unknown => {}
+        }
+    }
+
+    // --- The command line ---
+
+    fn command(&mut self, command: Command, answer: ipc::Answer) {
+        let keys = &mut self.view.keys;
+        match command {
+            Command::Show => {
+                self.view.show += 1;
+                answer.ok("");
+            }
+            Command::Start => {
+                keys.start += 1;
+                self.input(Input::Start);
+                answer.ok("");
+            }
+            Command::Stop => {
+                keys.stop += 1;
+                self.input(Input::Stop);
+                answer.ok("");
+            }
+            Command::Toggle => {
+                keys.toggle += 1;
+                self.input(Input::Toggle);
+                answer.ok("");
+            }
+            Command::Cancel => {
+                keys.cancel += 1;
+                self.dismiss();
+                self.input(Input::Cancel);
+                answer.ok("");
+            }
+            Command::Status => answer.ok(self.describe()),
+            Command::Models => answer.ok(self.describe_models()),
+            Command::Install { model } => {
+                if catalog().speech_models().all(|m| m.id != model) {
+                    answer.error(format!(
+                        "there is no model called {model}; see: yappr models list --all"
+                    ));
+                } else if self.view.installed.contains(&model) {
+                    answer.ok(format!("{} is already installed", view::model_name(&model)));
+                } else {
+                    self.followers.push((model.clone(), answer));
+                    self.download(&model);
+                }
+            }
+            Command::Remove { model } => {
+                if !self.view.installed.contains(&model) {
+                    return answer.error(format!("{model} isn't installed"));
+                }
+                match self.delete(&model) {
+                    Ok(()) => answer.ok(format!("{} is deleted", view::model_name(&model))),
+                    Err(e) => answer.error(format!("{e:#}")),
+                }
+            }
+            Command::Use { model } => {
+                if self.view.installed.contains(&model) {
+                    self.use_model(&model);
+                    answer.ok(format!("{} is in use", view::model_name(&model)));
+                } else {
+                    answer.error(format!(
+                        "{model} isn't installed; run: yappr models install {model}"
+                    ));
+                }
+            }
+            Command::Serve => {
+                self.change(Box::new(|s| s.computers.share = true));
+                match &self.view.sharing_problem {
+                    Some(problem) => answer.error(problem.clone()),
+                    None => answer
+                        .ok("Your other computers can use this one. Get a code with: yappr pair"),
+                }
+            }
+            Command::Pair => match lock(&self.outside.server).as_ref() {
+                Some(server) => {
+                    let (code, left) = server.code();
+                    let minutes = left.as_secs().div_ceil(60);
+                    answer.ok(format!("{code}\nIt works once, for {minutes} minutes."));
+                }
+                None => answer.error("sharing is off; turn it on with: yappr serve"),
+            },
+            Command::Join { code } => {
+                self.pair(
+                    code,
+                    Box::new(move |result| match result {
+                        Ok(()) => answer.ok("Connected. This computer now uses the other one."),
+                        Err(e) => answer.error(e.to_string()),
+                    }),
+                );
+            }
+            Command::Clients => {
+                let lines: Vec<String> = self
+                    .view
+                    .clients
+                    .iter()
+                    .map(|c| {
+                        let last = if c.connected {
+                            "connected".to_owned()
+                        } else {
+                            format!("last used {}", ago(c.last_used))
+                        };
+                        format!("{}  {}  {last}", c.id, c.about.name)
+                    })
+                    .collect();
+                answer.ok(if lines.is_empty() {
+                    "No computers are paired.".to_owned()
+                } else {
+                    lines.join("\n")
+                });
+            }
+            Command::Revoke { client } => {
+                let matching: Vec<_> = self
+                    .view
+                    .clients
+                    .iter()
+                    .filter(|c| c.id == client || c.about.name == client)
+                    .map(|c| (c.id.clone(), c.about.name.clone()))
+                    .collect();
+                match matching.as_slice() {
+                    [] => answer.error(format!("no paired computer is called {client}")),
+                    [(id, name)] => match self.revoke(id) {
+                        Ok(_) => answer.ok(format!("{name} can't use this computer any more")),
+                        Err(e) => answer.error(format!("{e:#}")),
+                    },
+                    _ => answer.error(format!(
+                        "several are called {client}; use the number from: yappr clients list"
+                    )),
+                }
+            }
+            Command::Quit => {
+                answer.ok("");
+                self.quit();
+            }
+        }
+    }
+
+    fn describe(&self) -> String {
+        let v = &self.view;
+        let phase = match self.dictation.phase() {
+            view::Phase::Idle => "ready",
+            view::Phase::Recording => "recording",
+            view::Phase::Transcribing => "transcribing",
+            view::Phase::Inserting => "inserting",
+        };
+        let mut lines = vec![format!("Yappr {}: {phase}", crate::VERSION)];
+        lines.push(match v.chosen() {
+            Some(r) => {
+                let link = match r.link {
+                    client::Link::Connected => "connected",
+                    client::Link::Connecting => "connecting",
+                    client::Link::Off => "off",
+                    client::Link::Refused(_) => "refuses this computer",
+                    client::Link::WrongCertificate => "has a different certificate; pair again",
+                };
+                format!("Transcribes on {} ({link})", r.about.name)
+            }
+            None => format!("Transcribes on this {}", v.noun()),
+        });
+        lines.push(match &v.settings.model {
+            Some(model) => format!("Model here: {}", view::model_name(model)),
+            None => "Model here: none".to_owned(),
+        });
+        if let Some(problem) = &v.sharing_problem {
+            lines.push(format!("Sharing doesn't work: {problem}"));
+        } else if v.settings.computers.share {
+            lines.push(format!("Shared with {} paired", v.clients.len()));
+        }
+        if v.old_app {
+            lines.push("The old Yappr is still running. Quit it from its tray icon.".into());
+        }
+        lines.join("\n")
+    }
+
+    fn describe_models(&self) -> String {
+        let lines: Vec<String> = self
+            .view
+            .installed
+            .iter()
+            .map(|id| {
+                let used = if self.view.settings.model.as_ref() == Some(id) {
+                    "  in use"
+                } else {
+                    ""
+                };
+                format!("{id}{used}")
+            })
+            .collect();
+        if lines.is_empty() {
+            "No models are installed.".to_owned()
+        } else {
+            lines.join("\n")
+        }
+    }
+}
+
+fn capital(text: &str) -> String {
+    let mut chars = text.chars();
+    chars
+        .next()
+        .map_or_else(String::new, |c| c.to_uppercase().chain(chars).collect())
+}
