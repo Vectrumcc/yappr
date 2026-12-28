@@ -4,12 +4,13 @@
 pub use crate::dictation::Phase;
 use crate::{
     catalog::catalog,
+    gnome,
     net::{
         client::{self, Link},
         protocol::{About, Download, Kind, UpdateProblem},
     },
     recommend::Machine,
-    settings::Settings,
+    settings::{Press, Settings},
     worker::Problem,
 };
 use serde::{Deserialize, Serialize};
@@ -144,6 +145,8 @@ pub struct View {
     pub autostart: bool,
     /// The old Yappr is still running and in the way.
     pub old_app: bool,
+    /// `None` on every other desktop.
+    pub gnome: Option<gnome::State>,
     pub updates: Updates,
     pub quitting: bool,
     /// Quitting only to come back as another version.
@@ -151,6 +154,23 @@ pub struct View {
 }
 
 impl View {
+    /// The key to talk with. GNOME may have given Yappr another one.
+    pub fn key(&self) -> &str {
+        match self.gnome.as_ref().map(|g| &g.shortcut) {
+            Some(gnome::Shortcut::On { key: Some(key), .. }) => key,
+            _ => &self.settings.dictation.key,
+        }
+    }
+
+    /// How the key works. A shortcut added to GNOME by hand can't tell when
+    /// it's let go.
+    pub fn press(&self) -> Press {
+        match self.gnome.as_ref().map(|g| &g.shortcut) {
+            Some(gnome::Shortcut::Missing | gnome::Shortcut::Refused) => Press::Once,
+            _ => self.settings.dictation.press,
+        }
+    }
+
     /// "laptop" or "computer", for "this laptop".
     pub fn noun(&self) -> &'static str {
         self.about.kind.noun()
