@@ -140,6 +140,8 @@ struct State {
     prepare: bool,
     measure: VecDeque<String>,
     unload: bool,
+    /// How long the model stays in memory unused.
+    idle: Duration,
     quit: bool,
     busy: bool,
     /// Running right now, if it can be put off.
@@ -166,6 +168,7 @@ impl Worker {
         let shared = Arc::new(Shared {
             state: Mutex::new(State {
                 model,
+                idle,
                 ..Default::default()
             }),
             wake: Condvar::new(),
@@ -173,7 +176,7 @@ impl Worker {
         let worker = shared.clone();
         std::thread::Builder::new()
             .name("transcribe".into())
-            .spawn(move || run(&worker, engine, idle))
+            .spawn(move || run(&worker, engine))
             .expect("a thread can be started");
         Self(shared)
     }
@@ -231,6 +234,11 @@ impl Worker {
         });
     }
 
+    /// From now on, an unused model stays in memory for this long.
+    pub fn unload_after(&self, idle: Duration) {
+        self.change(|s| s.idle = idle);
+    }
+
     /// Measures `model` as soon as nobody is waiting for text.
     pub fn measure(&self, model: String) {
         self.change(|s| s.measure.push_back(model));
@@ -275,7 +283,7 @@ enum Task {
     Quit,
 }
 
-fn next(shared: &Shared, loaded: bool, idle: Duration) -> Task {
+fn next(shared: &Shared, loaded: bool) -> Task {
     let mut state = shared.lock();
     state.busy = false;
     state.measuring = None;
@@ -303,7 +311,7 @@ fn next(shared: &Shared, loaded: bool, idle: Duration) -> Task {
             return Task::Measure(model, cancel);
         }
         state = if loaded {
-            let left = idle.saturating_sub(since.elapsed());
+            let left = state.idle.saturating_sub(since.elapsed());
             if left.is_zero() {
                 return Task::Unload;
             }
@@ -321,10 +329,10 @@ fn next(shared: &Shared, loaded: bool, idle: Duration) -> Task {
     }
 }
 
-fn run(shared: &Shared, mut engine: Box<dyn Engine>, idle: Duration) {
+fn run(shared: &Shared, mut engine: Box<dyn Engine>) {
     let mut loaded = false;
     loop {
-        match next(shared, loaded, idle) {
+        match next(shared, loaded) {
             Task::Job(job, model) => {
                 let answer = if job.cancel.is_cancelled() {
                     Err(Problem::Cancelled)
@@ -529,6 +537,15 @@ mod tests {
         worker.use_model(Some("n".into()));
         worker.prepare();
         wait_for(&log, "load n");
+    }
+
+    #[test]
+    fn a_shorter_time_in_memory_counts_at_once() {
+        let (worker, log) = start("hi", 0, Some("m"), 60_000);
+        worker.prepare();
+        wait_for(&log, "load m");
+        worker.unload_after(Duration::from_millis(20));
+        wait_for(&log, "unload");
     }
 
     #[test]

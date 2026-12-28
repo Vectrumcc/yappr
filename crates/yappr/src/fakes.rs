@@ -15,6 +15,8 @@ use std::{env, fs, io::Write, path::PathBuf, time::Duration};
 use yappr_core::{
     app::Parts,
     download::MODEL_HOST,
+    gnome::memory::Memory,
+    handy::Places,
     insert::{Desktop, Inserter, Outcome},
     net::{identity::about_this_computer, protocol::Kind},
     paths::Paths,
@@ -98,7 +100,7 @@ pub fn parts(paths: Paths) -> Parts {
     };
     let inserter: Box<dyn Inserter> = match env::var_os("YAPPR_TEST_OUTPUT") {
         Some(file) => Box::new(File(file.into())),
-        None => Box::new(Desktop::default()),
+        None => Box::new(Desktop::default().remembering(Memory::new(&paths))),
     };
     let takes = env::var("YAPPR_TEST_ENGINE_SECONDS")
         .ok()
@@ -124,6 +126,7 @@ pub fn parts(paths: Paths) -> Parts {
         inserter,
         engine,
         model_host: model_host(),
+        handy: Places::from_env(),
         updater,
     }
 }

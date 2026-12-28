@@ -9,6 +9,8 @@ pub enum Step {
     /// A tool has to be installed first.
     Tools,
     Welcome,
+    /// Take over what Handy has?
+    Handy,
     Languages,
     /// Just this computer, or several?
     Where,
@@ -35,7 +37,7 @@ impl Step {
     /// Which of the five dots is lit.
     pub fn chapter(self) -> Option<usize> {
         match self {
-            Self::Tools | Self::Welcome | Self::Listening | Self::Done => None,
+            Self::Tools | Self::Welcome | Self::Handy | Self::Listening | Self::Done => None,
             Self::Languages => Some(0),
             Self::Where | Self::Which => Some(1),
             Self::Match
@@ -67,6 +69,8 @@ pub struct Progress {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Facts {
     pub tools_missing: bool,
+    /// Handy is on this computer.
+    pub handy: bool,
     /// Another computer already transcribes for this one.
     pub paired: bool,
     /// Its model doesn't know every language.
@@ -101,7 +105,8 @@ impl Progress {
         let this_one = self.this_one == Some(true);
         match self.step() {
             Step::Welcome if facts.tools_missing => Step::Tools,
-            Step::Welcome | Step::Tools => Step::Languages,
+            Step::Welcome | Step::Tools if facts.handy => Step::Handy,
+            Step::Welcome | Step::Tools | Step::Handy => Step::Languages,
             Step::Languages => Step::Where,
             Step::Where if several => Step::Which,
             Step::Where => Step::Match,
@@ -212,6 +217,25 @@ mod tests {
         assert_eq!(progress.step(), Welcome);
         progress.back();
         assert_eq!(progress.step(), Welcome);
+    }
+
+    #[test]
+    fn only_someone_with_handy_is_asked_about_it() {
+        let facts = Facts {
+            handy: true,
+            ..Default::default()
+        };
+        let path = walk(Progress::default(), facts);
+        assert_eq!(path[..3], [Welcome, Handy, Languages]);
+        let path = walk(Progress::default(), Facts::default());
+        assert!(!path.contains(&Handy));
+        let mut progress = Progress::default();
+        progress.advance(Facts {
+            tools_missing: true,
+            ..facts
+        });
+        progress.advance(facts);
+        assert_eq!(progress.path, [Welcome, Handy]);
     }
 
     #[test]

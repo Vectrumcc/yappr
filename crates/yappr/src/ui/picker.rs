@@ -73,9 +73,10 @@ fn choose(dictation: &mut Dictation, purpose: Purpose, keys: &Combination) {
 }
 
 impl Main {
-    /// The key to talk with, for people.
+    /// The key to talk with, for people. GNOME may have given Yappr another one.
     pub fn key(&self) -> String {
-        self.view.settings.dictation.combination().friendly()
+        let key = self.view.key();
+        Combination::parse(key).map_or_else(|_| key.to_owned(), |k| k.friendly())
     }
 
     /// The usual keys, and a way to any other.
@@ -277,7 +278,10 @@ impl Main {
         self.close_picker(window, cx);
         self.change(move |s| choose(&mut s.dictation, purpose, &keys));
         self.wait_for_new_key();
-        self.toast("Now copy the new lines", None, cx);
+        // On GNOME there are none.
+        if self.view.gnome.is_none() {
+            self.toast("Now copy the new lines", None, cx);
+        }
     }
 
     /// Tab stays inside the card.

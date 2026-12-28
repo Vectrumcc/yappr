@@ -135,6 +135,11 @@ fn read(stream: &UnixStream) -> Result<Command> {
 pub struct Answer(Option<UnixStream>);
 
 impl Answer {
+    /// For commands that didn't come from a command line.
+    pub fn nobody() -> Self {
+        Self(None)
+    }
+
     fn write(&mut self, reply: &Reply) {
         if let Some(stream) = &mut self.0
             && let Ok(mut line) = serde_json::to_vec(reply)

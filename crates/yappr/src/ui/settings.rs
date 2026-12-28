@@ -209,6 +209,15 @@ impl Main {
                     main.read(cx).change(move |s| s.dictation.insert = to);
                 },
             ));
+        let (overlay, about_overlay) = if v.gnome.is_some() {
+            ("Show messages", "When something goes wrong")
+        } else {
+            (
+                "Show the overlay",
+                "The bubble at the bottom of the screen while you speak",
+            )
+        };
+        let gnome = self.gnome_rows(t, cx);
         let group = |rows: Vec<AnyElement>| {
             div()
                 .flex()
@@ -227,31 +236,35 @@ impl Main {
                 language.into_any_element(),
             ]))
             .child(parts::section("Text", None, t))
-            .child(group(vec![
-                insert.into_any_element(),
-                self.switch_row(
-                    "keep-history",
-                    "Keep history",
-                    "Only on this computer",
-                    s.dictation.keep_history,
-                    t,
-                    cx,
-                    |this, on, window, cx| {
-                        if on {
-                            this.change(|s| s.dictation.keep_history = true);
-                        } else {
-                            this.ask_to_stop_history(window, cx);
-                        }
-                    },
-                )
-                .into_any_element(),
-            ]))
+            .child(group({
+                let mut rows = vec![insert.into_any_element()];
+                rows.extend(gnome);
+                rows.push(
+                    self.switch_row(
+                        "keep-history",
+                        "Keep history",
+                        "Only on this computer",
+                        s.dictation.keep_history,
+                        t,
+                        cx,
+                        |this, on, window, cx| {
+                            if on {
+                                this.change(|s| s.dictation.keep_history = true);
+                            } else {
+                                this.ask_to_stop_history(window, cx);
+                            }
+                        },
+                    )
+                    .into_any_element(),
+                );
+                rows
+            }))
             .child(parts::section("App", None, t))
             .child(group(vec![
                 self.switch_row(
                     "overlay",
-                    "Show the overlay",
-                    "The bubble at the bottom of the screen while you speak",
+                    overlay,
+                    about_overlay,
                     s.dictation.overlay,
                     t,
                     cx,
@@ -269,17 +282,22 @@ impl Main {
                 )
                 .into_any_element(),
             ]));
+        let handy = self.handy_rows(t, cx);
+        let body = body.when(!handy.is_empty(), |body| {
+            body.child(parts::section("Handy", None, t))
+                .child(group(handy))
+        });
         let bar = self
             .title("Settings", t, cx)
             .child(
                 button("about", Look::Plain, Fit::Small, t)
-                    .child("About")
+                    .child(parts::label("About"))
                     .on_click(cx.listener(|this, _, _, cx| this.go(Page::About, cx))),
             )
             .child(
                 button("quit", Look::Plain, Fit::Small, t)
                     .child(icon(Icon::Power, 20.))
-                    .child("Quit Yappr")
+                    .child(parts::label("Quit Yappr"))
                     .on_click(cx.listener(|this, _, window, cx| this.ask_to_quit(window, cx))),
             );
         self.scrolling(bar, body)
@@ -348,6 +366,9 @@ impl Main {
 
     pub fn render_shortcuts(&mut self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let v = self.view.clone();
+        if let Some(gnome) = &v.gnome {
+            return self.render_gnome_shortcuts(gnome, t, cx);
+        }
         let lines = self.shortcuts();
         let works = |on: bool| {
             on.then(|| {
@@ -482,7 +503,7 @@ impl Main {
                             .child(
                                 button("report", Look::Soft, Fit::Small, t)
                                     .child(icon(Icon::Copy, 18.))
-                                    .child("Copy")
+                                    .child(parts::label("Copy"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         let view = this.view.clone();
                                         cx.spawn(async move |this, cx| {

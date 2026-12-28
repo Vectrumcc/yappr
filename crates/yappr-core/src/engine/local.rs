@@ -54,7 +54,7 @@ impl LocalEngine {
     /// Starting on a card without room can take the whole driver down, so
     /// look first. Other apps use graphics memory too.
     fn fits_gpu(&self, model: &Model) -> bool {
-        let needed = model.file().size / 4 * 5 + (300 << 20);
+        let needed = self.store.file(model).size / 4 * 5 + (300 << 20);
         gpu().is_some_and(|g| !g.separate || g.free == 0 || g.free >= needed)
     }
 

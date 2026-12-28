@@ -42,7 +42,14 @@ The first build compiles the engine (18 minutes). Install `ccache` and set
 - `worker.rs` runs one transcription at a time and unloads idle models.
   `engine/` wraps `transcribe-cpp`: silence, splitting, language detection.
 - `recorder.rs`, `insert.rs`, `player.rs`: microphone, cursor, speakers.
-- `catalog.rs`, `recommend.rs`, `machine.rs`, `download.rs`: models.
+- `desktop.rs` tells GNOME apart. `gnome/` is what only GNOME needs: `insert.rs`
+  (the order of the ways, start here), `fields.rs` (AT-SPI), `portal.rs`,
+  `keyboard.rs`, `shortcut.rs`, `notify.rs`. `pretended.rs` is a pretended GNOME
+  on a private bus for tests. `app/gnome.rs` is the hub's part.
+- `catalog.rs`, `recommend.rs`, `grading.rs`, `machine.rs`, `download.rs`: models.
+- `handy.rs` moves in from Handy: it finds and checks models, `handy/settings.rs`
+  translates settings, `app/handy.rs` is the hub's part. Handy's files are only
+  read.
 - `net/`: `protocol.rs` (messages), `code.rs` (pairing codes), `tls.rs`,
   `server.rs`, `client.rs`, `identity.rs` (keys and who is paired).
 - `update/`: `release.rs` (signature), `install.rs` (versions on disk),

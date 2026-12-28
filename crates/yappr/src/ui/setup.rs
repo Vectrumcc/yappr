@@ -1,12 +1,15 @@
 //! The first-run questions, one per screen.
 
+mod handy;
+
 use super::{
     computers::big_circle,
     dot_view::Display,
     dots::Scene,
+    grades::grades,
     main_window::Main,
     menu::Item,
-    models::Where,
+    models::{Where, name_line},
     parts::{self, Face, Fit, Icon, Look, bold, button, face, field, heading, icon, text},
     theme::{DISPLAY, Theme},
 };
@@ -44,12 +47,42 @@ pub struct Setup {
     code_error: Option<PairError>,
 }
 
-fn missing_tools() -> Vec<&'static str> {
+fn missing_tools(gnome: bool) -> Vec<&'static str> {
     [("wtype", "wtype"), ("wl-copy", "wl-clipboard")]
         .into_iter()
+        // GNOME has no use for it.
+        .filter(|(program, _)| !(gnome && *program == "wtype"))
         .filter(|(program, _)| !is_installed(program))
         .map(|(_, package)| package)
         .collect()
+}
+
+/// GNOME is often found on something else than Arch.
+fn installer(gnome: bool) -> &'static str {
+    let others = [
+        ("apt", "apt install"),
+        ("dnf", "dnf install"),
+        ("zypper", "zypper install"),
+    ];
+    others
+        .into_iter()
+        .find(|(program, _)| gnome && !is_installed("pacman") && is_installed(program))
+        .map_or("pacman -S", |(_, command)| command)
+}
+
+fn greeting(spoken: &[String]) -> Vec<&'static str> {
+    let first = spoken.iter().take(2);
+    first
+        .filter_map(|c| languages::find(c))
+        .map(|l| l.hello)
+        .collect()
+}
+
+/// The model that came from Handy, or from an earlier answer to these
+/// questions. It needs no download.
+fn already_here(view: &View) -> Option<String> {
+    let model = view.settings.model.clone()?;
+    (!view.settings.setup_done && view.works_alone()).then_some(model)
 }
 
 /// Speech bubbles stay short.
@@ -90,18 +123,13 @@ impl Setup {
             .clone();
         Self {
             progress,
-            greeting: spoken
-                .iter()
-                .take(2)
-                .filter_map(|c| languages::find(c))
-                .map(|l| l.hello)
-                .collect(),
-            picked: None,
+            greeting: greeting(&spoken),
+            picked: already_here(view),
             dots: cx.new(|cx| Display::new(Scene::Voice, 7.6, levels, cx)),
             entered: Instant::now(),
             unheard: false,
             keys: view.keys,
-            missing: missing_tools(),
+            missing: missing_tools(view.gnome.is_some()),
             code_error: None,
         }
     }
@@ -149,6 +177,7 @@ impl Main {
         });
         Facts {
             tools_missing: self.setup.as_ref().is_some_and(|s| !s.missing.is_empty()),
+            handy: self.handy_has_something() && !v.settings.setup_done,
             paired: v.chosen().is_some(),
             lacks_language: lacks,
         }
@@ -182,10 +211,17 @@ impl Main {
     /// A question has just appeared.
     fn entered(&mut self, cx: &mut Context<Self>) {
         let keys = self.view.keys;
+        let here = already_here(&self.view);
         let Some(setup) = &mut self.setup else { return };
         setup.entered = Instant::now();
         setup.keys = keys;
         let step = setup.progress.step();
+        match step {
+            Step::Match if setup.picked.is_none() => setup.picked = here,
+            // That one is about another computer.
+            Step::MatchThere => setup.picked = None,
+            _ => {}
+        }
         let progress = setup.progress.clone();
         setup
             .dots
@@ -220,7 +256,7 @@ impl Main {
             // While other keys are being chosen, the old one may be pressed.
             Step::Key if self.picker.is_none() => {
                 let (now, then) = (v.keys, setup.keys);
-                let pressed = match v.settings.dictation.press {
+                let pressed = match v.press() {
                     Press::Hold => now.start > then.start && now.stop > then.stop,
                     Press::Once => now.toggle > then.toggle,
                 };
@@ -250,6 +286,10 @@ impl Main {
             setup.code_error = Some(error);
             cx.notify();
         }
+    }
+
+    pub fn leave_key_for_later(&mut self, cx: &mut Context<Self>) {
+        self.go_on(|p| p.no_key = true, cx);
     }
 
     fn finish_setup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -364,7 +404,7 @@ impl Main {
             .into_any_element()
     }
 
-    fn title_and_line(
+    pub fn title_and_line(
         &self,
         title: impl Into<SharedString>,
         line: Option<String>,
@@ -441,8 +481,13 @@ impl Main {
             .on_click(cx.listener(move |this, _, _, cx| answer(this, cx)))
     }
 
-    fn next_button(&self, label: impl Into<SharedString>, look: Look, t: &Theme) -> Stateful<Div> {
-        button("next", look, Fit::Large, t).child(label.into())
+    pub fn next_button(
+        &self,
+        label: impl Into<SharedString>,
+        look: Look,
+        t: &Theme,
+    ) -> Stateful<Div> {
+        button("next", look, Fit::Large, t).child(parts::label(label))
     }
 
     pub fn render_setup(
@@ -464,12 +509,12 @@ impl Main {
             .px(px(30.))
             .child(div().flex().flex_1().child(if back {
                 button("back", Look::Plain, Fit::Large, t)
-                    .child("Back")
+                    .child(parts::label("Back"))
                     .on_click(cx.listener(|this, _, window, cx| this.setup_back(window, cx)))
                     .into_any_element()
             } else if chapter.is_some() {
                 button("again", Look::Plain, Fit::Large, t)
-                    .child("Try again")
+                    .child(parts::label("Try again"))
                     .on_click(cx.listener(|this, _, _, _| this.core.act(Do::TryOut(true))))
                     .into_any_element()
             } else {
@@ -561,7 +606,7 @@ impl Main {
                     .child(
                         self.code_line(
                             "tools",
-                            &format!("sudo pacman -S {packages}"),
+                            &format!("sudo {} {packages}", installer(v.gnome.is_some())),
                             false,
                             t,
                             cx,
@@ -573,7 +618,7 @@ impl Main {
                     .next_button("Check again", Look::Main, t)
                     .on_click(cx.listener(|this, _, _, cx| {
                         if let Some(setup) = &mut this.setup {
-                            setup.missing = missing_tools();
+                            setup.missing = missing_tools(this.view.gnome.is_some());
                         }
                         if this.facts().tools_missing {
                             this.toast("Still missing", None, cx);
@@ -601,6 +646,7 @@ impl Main {
                     );
                 (body.into_any_element(), Vec::new())
             }
+            Step::Handy => self.handy_question(t, cx),
             Step::Languages => {
                 let words = &setup.greeting;
                 let words = words
@@ -950,7 +996,7 @@ impl Main {
                         this.go_on(|_| {}, cx);
                     }
                 };
-                let again = s.setup_done;
+                let again = s.setup_done || v.handy.has_settings();
                 let body = column()
                     .child(self.speaker(Face::Logo, words.into(), t, cx))
                     .child(self.title_and_line("How do you want to talk?", None, t))
@@ -980,6 +1026,10 @@ impl Main {
                             )),
                     );
                 (body.into_any_element(), Vec::new())
+            }
+            Step::Key if v.gnome.is_some() => {
+                let gnome = v.gnome.clone().unwrap_or_default();
+                self.gnome_key_question(&gnome, t, cx)
             }
             Step::Key => {
                 let key = self.key();
@@ -1021,7 +1071,7 @@ impl Main {
                 let other = button("other-key", Look::Plain, Fit::Large, t)
                     .relative()
                     .child(self.spots.mark("other-key"))
-                    .child("Other keys")
+                    .child(parts::label("Other keys"))
                     .on_click(
                         cx.listener(|this, _, window, cx| this.open_keys("other-key", window, cx)),
                     );
@@ -1035,7 +1085,7 @@ impl Main {
             }
             Step::Try => self.try_question(t, cx),
             Step::History => {
-                let again = s.setup_done;
+                let again = s.setup_done || v.handy.has_settings();
                 let body = column()
                     .child(self.speaker(Face::Logo, "Last question!".into(), t, cx))
                     .child(self.title_and_line("Should Yappr remember what you say?", None, t))
@@ -1121,7 +1171,7 @@ impl Main {
     }
 
     fn big_button(&self, label: &'static str, t: &Theme) -> Stateful<Div> {
-        button("start", Look::Main, Fit::Huge, t).child(label)
+        button("start", Look::Main, Fit::Huge, t).child(parts::label(label))
     }
 
     fn language_tile(
@@ -1279,10 +1329,14 @@ impl Main {
             "This one fits you best".into()
         };
         let first = advice.model;
-        let picked = setup
-            .picked
-            .clone()
-            .filter(|p| advice.alternatives.iter().any(|a| a.model.id == *p));
+        let here = already_here(&v)
+            .filter(|_| !there)
+            .and_then(|id| catalog().get(&id))
+            .filter(|m| m.id != first.id && m.knows_all(spoken))
+            .filter(|m| advice.alternatives.iter().all(|a| a.model.id != m.id));
+        let picked = setup.picked.clone().filter(|p| {
+            advice.alternatives.iter().any(|a| a.model.id == *p) || here.is_some_and(|m| m.id == *p)
+        });
         let radio = |on: bool| {
             div()
                 .flex()
@@ -1319,7 +1373,7 @@ impl Main {
                         .text_color(ink)
                         .child(icon(symbol, 16.)),
                 )
-                .child(bold(words, 15.).text_color(t.ink))
+                .child(bold(words, 15.).min_w_0().text_color(t.ink))
         };
         let speed = if advice.slow {
             fact(
@@ -1361,7 +1415,24 @@ impl Main {
                     .child(heading(first.name.clone(), 24.).text_color(t.ink))
                     .child(radio(best)),
             )
-            .child(fact(Icon::Check, false, format!("Knows {}", known(spoken))))
+            .child(
+                // The grades end where they do in the rows below.
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .pr(px(30.))
+                    .child(
+                        fact(Icon::Check, false, format!("Knows {}", known(spoken)))
+                            .flex_1()
+                            .min_w_0(),
+                    )
+                    .children(
+                        // Higher than the line, which stays as far from the next one
+                        // as the others are.
+                        grades(&first.id, Some(first), spoken, t).map(|g| g.my(px(-7.))),
+                    ),
+            )
             .child(speed)
             .child(fact(
                 Icon::Check,
@@ -1374,18 +1445,21 @@ impl Main {
                 }
                 cx.notify();
             }));
-        let rows: Vec<_> = advice
-            .alternatives
-            .iter()
-            .map(|a| {
-                let id = a.model.id.clone();
+        let others = advice.alternatives.iter().map(|a| (a.model, describe(a)));
+        let rows: Vec<_> = here
+            .map(|m| (m, "Already here, nothing to download".to_owned()))
+            .into_iter()
+            .chain(others)
+            .map(|(offered, words)| {
+                let id = offered.id.clone();
                 let on = picked.as_ref() == Some(&id);
                 parts::with_ring(parts::row(t).id(SharedString::from(id.clone())), t)
                     .when(on, |s| s.border_color(t.ink))
                     .w(px(500.))
                     .min_h(px(70.))
                     .cursor_pointer()
-                    .child(parts::two_lines(a.model.name.clone(), describe(a), t))
+                    .child(parts::two_lines(name_line(offered.name.clone()), words, t))
+                    .children(grades(&offered.id, Some(offered), spoken, t))
                     .child(radio(on))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(setup) = &mut this.setup {
@@ -1418,7 +1492,11 @@ impl Main {
                 this.get_model(&place, &model);
                 this.go_on(|_| {}, cx);
             }));
-        (body.into_any_element(), vec![next.into_any_element()])
+        let explain = self.grades_button(Fit::Large, t, cx);
+        (
+            body.into_any_element(),
+            vec![explain.into_any_element(), next.into_any_element()],
+        )
     }
 
     fn code_question(
@@ -1563,12 +1641,12 @@ impl Main {
 
     fn try_question(&mut self, t: &Theme, cx: &mut Context<Self>) -> (AnyElement, Vec<AnyElement>) {
         let v = self.view.clone();
-        let hold = v.settings.dictation.press == Press::Hold;
+        let hold = v.press() == Press::Hold;
         let column = div().flex().flex_col().items_center();
         let skip = |this: &Self, cx: &mut Context<Self>| {
             let _ = this;
             button("skip", Look::Plain, Fit::Large, t)
-                .child("Skip")
+                .child(parts::label("Skip"))
                 .on_click(cx.listener(|this, _, _, cx| this.go_on(|_| {}, cx)))
                 .into_any_element()
         };
@@ -1729,7 +1807,7 @@ fn widest(lines: &str) -> usize {
 }
 
 /// Three numbered lines.
-fn steps(lines: [&'static str; 3], width: f32, t: &Theme) -> Div {
+pub fn steps(lines: [&'static str; 3], width: f32, t: &Theme) -> Div {
     div()
         .flex()
         .flex_col()

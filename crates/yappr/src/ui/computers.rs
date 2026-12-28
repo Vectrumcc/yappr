@@ -157,7 +157,11 @@ impl Main {
             )
             .child(
                 parts::faded(button("pair", Look::Soft, Fit::Large, t), self.pairing)
-                    .child(if self.pairing { "Connecting" } else { label })
+                    .child(parts::label(if self.pairing {
+                        "Connecting"
+                    } else {
+                        label
+                    }))
                     .on_click(cx.listener(|this, _, window, cx| this.pair(window, cx))),
             )
     }
@@ -258,7 +262,7 @@ impl Main {
                 Fit::Small,
                 t,
             )
-            .child("Use")
+            .child(parts::label("Use"))
             .on_click(cx.listener(move |this, _, _, _| {
                 let id = id.clone();
                 this.change(move |s| s.computers.transcribe_on = Some(id));
@@ -282,7 +286,7 @@ impl Main {
                     Fit::Small,
                     t,
                 )
-                .child("Forget")
+                .child(parts::label("Forget"))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.ask_to_forget(&id, &name_, window, cx)
                 })),
@@ -360,7 +364,7 @@ impl Main {
             .when(show_use, |row| {
                 row.pr(px(14.)).child(
                     button("use-this", Look::Soft, Fit::Small, t)
-                        .child("Use")
+                        .child(parts::label("Use"))
                         .on_click(cx.listener(|this, _, _, _| {
                             this.change(|s: &mut Settings| s.computers.transcribe_on = None)
                         })),
@@ -502,7 +506,7 @@ impl Main {
                     t,
                 )
                 .child(icon(Icon::Copy, 18.))
-                .child("Copy")
+                .child(parts::label("Copy"))
                 .on_click(cx.listener(move |this, _, _, cx| this.copy(copied.clone(), cx))),
             )
     }
@@ -542,7 +546,7 @@ impl Main {
                     Fit::Small,
                     t,
                 )
-                .child("Remove")
+                .child(parts::label("Remove"))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     let id = id.clone();
                     let choices = vec![
