@@ -17,13 +17,14 @@ Make a key pair without a password. The password would have to lie next to the
 key in GitHub anyway.
 
 ```bash
-minisign -G -W -p yappr.pub -s yappr.key
+minisign -G -E -W -p yappr.pub -s yappr.key
 ```
 
 1. **Public key.** Open `yappr.pub`. It has two lines. Add the second one, which
    starts with `RW`, to the end of `assets/release-key.pub` and commit that.
-   Newer versions of minisign may offer another kind of key by default. Yappr
-   needs Ed25519, and those start with `RW`.
+   If it starts with something else, it's the wrong kind: Yappr needs Ed25519,
+   and minisign 2 makes others unless it's told `-E`. Older versions don't know
+   `-E` and don't need it.
 2. **Private key.** On GitHub, open Settings → Secrets and variables → Actions →
    New repository secret. Name it `MINISIGN_KEY` and paste all of `yappr.key`.
 3. Keep `yappr.key` somewhere safe, outside this repository. If you lose it,
