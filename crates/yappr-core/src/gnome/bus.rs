@@ -12,7 +12,7 @@ use std::{
     },
     time::Duration,
 };
-use zbus::{
+use zbus5::{
     Connection, MatchRule, MessageStream,
     zvariant::{DynamicType, OwnedObjectPath, OwnedValue, Type},
 };
@@ -79,7 +79,7 @@ impl Bus {
 
     pub async fn at(address: &str, answer: Duration) -> Result<Self, String> {
         let connect = async {
-            zbus::connection::Builder::address(address)?
+            zbus5::connection::Builder::address(address)?
                 .method_timeout(answer)
                 .build()
                 .await
@@ -95,8 +95,8 @@ impl Bus {
         }
     }
 
-    async fn limited<T>(&self, work: impl Future<Output = zbus::Result<T>>) -> zbus::Result<T> {
-        let late = || zbus::Error::InputOutput(Arc::new(io::ErrorKind::TimedOut.into()));
+    async fn limited<T>(&self, work: impl Future<Output = zbus5::Result<T>>) -> zbus5::Result<T> {
+        let late = || zbus5::Error::InputOutput(Arc::new(io::ErrorKind::TimedOut.into()));
         if self.stuck.load(Ordering::Relaxed) {
             return Err(late());
         }
@@ -106,7 +106,7 @@ impl Bus {
         })
     }
 
-    pub async fn listen(&self, rule: MatchRule<'_>) -> zbus::Result<MessageStream> {
+    pub async fn listen(&self, rule: MatchRule<'_>) -> zbus5::Result<MessageStream> {
         self.limited(MessageStream::for_match_rule(rule, &self.connection, None))
             .await
     }
@@ -117,7 +117,7 @@ impl Bus {
         interface: &str,
         method: &str,
         body: &B,
-    ) -> zbus::Result<R>
+    ) -> zbus5::Result<R>
     where
         B: Serialize + DynamicType,
         R: for<'de> Deserialize<'de> + Type,
@@ -133,10 +133,10 @@ impl Bus {
         reply.body().deserialize::<R>()
     }
 
-    pub async fn get<T>(&self, of: &Object, interface: &str, property: &str) -> zbus::Result<T>
+    pub async fn get<T>(&self, of: &Object, interface: &str, property: &str) -> zbus5::Result<T>
     where
         T: TryFrom<OwnedValue>,
-        zbus::Error: From<T::Error>,
+        zbus5::Error: From<T::Error>,
     {
         let value: OwnedValue = self
             .call(
@@ -152,7 +152,7 @@ impl Bus {
 
 /// Whether this error proves that the call had no effect. A lost or late
 /// answer proves nothing, and neither does an error in an app's own words.
-pub fn did_nothing(error: &zbus::Error) -> bool {
+pub fn did_nothing(error: &zbus5::Error) -> bool {
     const REFUSALS: [&str; 8] = [
         "org.freedesktop.DBus.Error.AccessDenied",
         "org.freedesktop.DBus.Error.InvalidArgs",
@@ -163,15 +163,15 @@ pub fn did_nothing(error: &zbus::Error) -> bool {
         "org.freedesktop.DBus.Error.UnknownMethod",
         "org.freedesktop.DBus.Error.UnknownObject",
     ];
-    matches!(error, zbus::Error::MethodError(name, ..) if REFUSALS.contains(&name.as_str()))
+    matches!(error, zbus5::Error::MethodError(name, ..) if REFUSALS.contains(&name.as_str()))
 }
 
 /// The kind of an error, without the words an app put into it. Those could
 /// repeat what was typed.
-pub fn kind(error: &zbus::Error) -> String {
+pub fn kind(error: &zbus5::Error) -> String {
     match error {
-        zbus::Error::MethodError(name, ..) => name.to_string(),
-        zbus::Error::InputOutput(e) => e.kind().to_string(),
+        zbus5::Error::MethodError(name, ..) => name.to_string(),
+        zbus5::Error::InputOutput(e) => e.kind().to_string(),
         _ => "an answer that makes no sense".into(),
     }
 }

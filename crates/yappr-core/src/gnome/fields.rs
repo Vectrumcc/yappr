@@ -11,7 +11,7 @@ use super::{
 use crate::insert::{Environment, is_terminal};
 use futures_util::future::{join, join_all};
 use std::{collections::HashMap, time::Duration};
-use zbus::zvariant::OwnedObjectPath;
+use zbus5::zvariant::OwnedObjectPath;
 
 const ACCESSIBLE: &str = "org.a11y.atspi.Accessible";
 const TEXT: &str = "org.a11y.atspi.Text";
@@ -38,7 +38,7 @@ const READ: Duration = Duration::from_secs(2);
 const SETTLE: Duration = Duration::from_millis(600);
 
 /// Whether apps are asked to show their text fields at all.
-pub async fn are_shown(session: &Bus) -> zbus::Result<bool> {
+pub async fn are_shown(session: &Bus) -> zbus5::Result<bool> {
     session
         .get(&service(), "org.a11y.Status", "IsEnabled")
         .await
@@ -86,7 +86,7 @@ impl Focus {
             Some(Err(e)) => return Tried::Nothing(e),
             None => return Tried::Nothing("the app is too slow".into()),
         };
-        let answer: zbus::Result<bool> = self
+        let answer: zbus5::Result<bool> = self
             .bus
             .call(
                 field,
@@ -120,7 +120,7 @@ impl Focus {
 
     async fn read(&self, field: &Object) -> Result<Before, String> {
         let bus = &self.bus;
-        let reading = |e: zbus::Error| format!("the field can't be read: {}", bus::kind(&e));
+        let reading = |e: zbus5::Error| format!("the field can't be read: {}", bus::kind(&e));
         let cursor: i32 = bus.get(field, TEXT, "CaretOffset").await.map_err(reading)?;
         if cursor < 0 {
             return Err("the app doesn't say where the cursor is".into());
@@ -171,9 +171,9 @@ impl Focus {
     /// Some toolkits leave the cursor in front of the new text. The next
     /// dictation would then land there as well.
     async fn move_cursor(&self, field: &Object, before: i32, inserted: i32) {
-        let now: zbus::Result<i32> = self.bus.get(field, TEXT, "CaretOffset").await;
+        let now: zbus5::Result<i32> = self.bus.get(field, TEXT, "CaretOffset").await;
         if now.is_ok_and(|now| now == before) && inserted > 0 {
-            let moved: zbus::Result<bool> = self
+            let moved: zbus5::Result<bool> = self
                 .bus
                 .call(field, TEXT, "SetCaretOffset", &(before + inserted,))
                 .await;
@@ -208,11 +208,11 @@ fn has(states: &[u32], state: u32) -> bool {
     word & (1 << (state % 32)) != 0
 }
 
-async fn states(bus: &Bus, of: &Object) -> zbus::Result<Vec<u32>> {
+async fn states(bus: &Bus, of: &Object) -> zbus5::Result<Vec<u32>> {
     bus.call(of, ACCESSIBLE, "GetState", &()).await
 }
 
-async fn children(bus: &Bus, of: &Object) -> zbus::Result<Vec<Object>> {
+async fn children(bus: &Bus, of: &Object) -> zbus5::Result<Vec<Object>> {
     let found: Vec<(String, OwnedObjectPath)> =
         bus.call(of, ACCESSIBLE, "GetChildren", &()).await?;
     Ok(found
@@ -222,7 +222,7 @@ async fn children(bus: &Bus, of: &Object) -> zbus::Result<Vec<Object>> {
         .collect())
 }
 
-async fn search(bus: Bus) -> zbus::Result<Focus> {
+async fn search(bus: Bus) -> zbus5::Result<Focus> {
     let registry = Object::new("org.a11y.atspi.Registry", ROOT);
     let apps = children(&bus, &registry).await?;
     let looking = apps.iter().map(|app| async {
@@ -237,7 +237,7 @@ async fn search(bus: Bus) -> zbus::Result<Focus> {
     let mut terminal = false;
     let mut fields = Vec::new();
     for object in focused {
-        let role: zbus::Result<u32> = bus.call(&object, ACCESSIBLE, "GetRole", &()).await;
+        let role: zbus5::Result<u32> = bus.call(&object, ACCESSIBLE, "GetRole", &()).await;
         if role.is_ok_and(|r| r == TERMINAL) {
             terminal = true;
         } else if is_field(&bus, &object).await && !fields.contains(&object) {
@@ -247,7 +247,7 @@ async fn search(bus: Bus) -> zbus::Result<Focus> {
     // Terminals that show nothing of themselves still have a name.
     for window in &windows {
         let app = Object::new(&window.app, ROOT);
-        let name: zbus::Result<String> = bus.get(&app, ACCESSIBLE, "Name").await;
+        let name: zbus5::Result<String> = bus.get(&app, ACCESSIBLE, "Name").await;
         terminal |= name.is_ok_and(|n| is_terminal(&n));
     }
     // With two of them, one app isn't telling the truth, and guessing could
@@ -276,7 +276,7 @@ async fn active_windows(bus: &Bus, app: &Object) -> Vec<Object> {
 
 async fn is_field(bus: &Bus, object: &Object) -> bool {
     let states = states(bus, object).await;
-    let interfaces: zbus::Result<Vec<String>> =
+    let interfaces: zbus5::Result<Vec<String>> =
         bus.call(object, ACCESSIBLE, "GetInterfaces", &()).await;
     states.is_ok_and(|s| has(&s, IS_EDITABLE))
         && interfaces.is_ok_and(|all| {
@@ -301,7 +301,7 @@ async fn focused_in(bus: &Bus, window: &Object) -> Vec<Object> {
         ALL,
         false,
     );
-    let found: zbus::Result<Vec<(String, OwnedObjectPath)>> = bus
+    let found: zbus5::Result<Vec<(String, OwnedObjectPath)>> = bus
         .call(
             window,
             "org.a11y.atspi.Collection",

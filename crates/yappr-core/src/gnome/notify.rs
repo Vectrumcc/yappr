@@ -5,7 +5,7 @@ use super::bus::{ANSWER, Bus, Object, within};
 use crate::insert::Environment;
 use futures_util::StreamExt;
 use std::{collections::HashMap, time::Duration};
-use zbus::{MatchRule, message::Type, zvariant::Value};
+use zbus5::{MatchRule, message::Type, zvariant::Value};
 
 const INTERFACE: &str = "org.freedesktop.Notifications";
 /// GNOME takes a notification away when its sender leaves, so this is also
@@ -32,7 +32,7 @@ pub fn show(environment: &Environment, title: &str, words: &str, retry: bool) ->
     })
 }
 
-async fn ask(bus: &Bus, title: &str, words: &str, retry: bool) -> zbus::Result<bool> {
+async fn ask(bus: &Bus, title: &str, words: &str, retry: bool) -> zbus5::Result<bool> {
     let rule = MatchRule::builder()
         .msg_type(Type::Signal)
         .interface(INTERFACE)?

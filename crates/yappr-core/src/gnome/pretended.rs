@@ -28,7 +28,9 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
-use zbus::{
+// A part of what `interface` makes only looks for this name.
+use zbus5 as zbus;
+use zbus5::{
     Connection, connection, fdo, interface,
     message::Header,
     zvariant::{ObjectPath, OwnedObjectPath, OwnedValue, Value},
@@ -206,7 +208,7 @@ fn lock(world: &Shared) -> MutexGuard<'_, World> {
 }
 
 struct Status(Shared);
-#[interface(name = "org.a11y.Status")]
+#[interface(name = "org.a11y.Status", crate = "zbus5")]
 impl Status {
     #[zbus(property)]
     fn is_enabled(&self) -> bool {
@@ -215,7 +217,7 @@ impl Status {
 }
 
 struct AccessibilityBus(String);
-#[interface(name = "org.a11y.Bus")]
+#[interface(name = "org.a11y.Bus", crate = "zbus5")]
 impl AccessibilityBus {
     fn get_address(&self) -> String {
         self.0.clone()
@@ -233,7 +235,7 @@ struct Accessible {
     is_field: bool,
 }
 
-#[interface(name = "org.a11y.atspi.Accessible")]
+#[interface(name = "org.a11y.atspi.Accessible", crate = "zbus5")]
 impl Accessible {
     #[zbus(property)]
     fn name(&self) -> String {
@@ -280,7 +282,7 @@ type Rule = (
 );
 
 struct Collection(Shared, Reference);
-#[interface(name = "org.a11y.atspi.Collection")]
+#[interface(name = "org.a11y.atspi.Collection", crate = "zbus5")]
 impl Collection {
     fn get_matches(
         &self,
@@ -299,7 +301,7 @@ impl Collection {
 }
 
 struct Application(Shared);
-#[interface(name = "org.a11y.atspi.Application")]
+#[interface(name = "org.a11y.atspi.Application", crate = "zbus5")]
 impl Application {
     #[zbus(property)]
     fn toolkit_name(&self) -> String {
@@ -308,7 +310,7 @@ impl Application {
 }
 
 struct Text(Shared);
-#[interface(name = "org.a11y.atspi.Text")]
+#[interface(name = "org.a11y.atspi.Text", crate = "zbus5")]
 impl Text {
     #[zbus(property)]
     fn caret_offset(&self) -> i32 {
@@ -334,7 +336,7 @@ impl Text {
 }
 
 struct EditableText(Shared);
-#[interface(name = "org.a11y.atspi.EditableText")]
+#[interface(name = "org.a11y.atspi.EditableText", crate = "zbus5")]
 impl EditableText {
     async fn insert_text(&self, position: i32, text: String, length: i32) -> fdo::Result<bool> {
         let manner = lock(&self.0).manner;
@@ -404,7 +406,7 @@ async fn respond(
 const SESSION: &str = "/org/freedesktop/portal/desktop/session/pretended";
 
 struct Session(Shared);
-#[interface(name = "org.freedesktop.portal.Session")]
+#[interface(name = "org.freedesktop.portal.Session", crate = "zbus5")]
 impl Session {
     fn close(&self) {
         lock(&self.0).closed += 1;
@@ -416,7 +418,7 @@ impl Session {
 }
 
 struct Registry(Shared);
-#[interface(name = "org.freedesktop.host.portal.Registry")]
+#[interface(name = "org.freedesktop.host.portal.Registry", crate = "zbus5")]
 impl Registry {
     fn register(&self, app: String, _options: HashMap<String, OwnedValue>) {
         assert_eq!(app, "yappr");
@@ -425,7 +427,7 @@ impl Registry {
 }
 
 struct RemoteDesktop(Shared);
-#[interface(name = "org.freedesktop.portal.RemoteDesktop")]
+#[interface(name = "org.freedesktop.portal.RemoteDesktop", crate = "zbus5")]
 impl RemoteDesktop {
     #[zbus(property, name = "version")]
     fn version(&self) -> u32 {
@@ -492,7 +494,7 @@ impl RemoteDesktop {
 }
 
 struct GlobalShortcuts(Shared);
-#[interface(name = "org.freedesktop.portal.GlobalShortcuts")]
+#[interface(name = "org.freedesktop.portal.GlobalShortcuts", crate = "zbus5")]
 impl GlobalShortcuts {
     #[zbus(property, name = "version")]
     fn version(&self) -> u32 {
@@ -547,7 +549,7 @@ impl GlobalShortcuts {
 }
 
 struct Notifications;
-#[interface(name = "org.freedesktop.Notifications")]
+#[interface(name = "org.freedesktop.Notifications", crate = "zbus5")]
 impl Notifications {
     #[allow(clippy::too_many_arguments)]
     async fn notify(
@@ -603,7 +605,7 @@ fn path(path: &str) -> OwnedObjectPath {
     OwnedObjectPath::try_from(path).unwrap()
 }
 
-async fn app(address: &str, world: &Shared) -> zbus::Result<Connection> {
+async fn app(address: &str, world: &Shared) -> zbus5::Result<Connection> {
     let connection = connection::Builder::address(address)?.build().await?;
     let me = connection.unique_name().unwrap().to_string();
     let part = |name, states: &[u32], children: &[&str], is_field| Accessible {
@@ -677,7 +679,7 @@ impl Pretended {
                 .name("org.freedesktop.Notifications")?
                 .build()
                 .await?;
-            zbus::Result::Ok((apps, desktop))
+            zbus5::Result::Ok((apps, desktop))
         };
         let (apps, desktop) = block_on(start).expect("the pretended GNOME starts");
         let temp = Temp::new();
@@ -1092,7 +1094,7 @@ fn sending_to_a_frozen_bus_ends_as_well() {
         // More than fits into the socket, so it can't even be sent.
         let long = "x".repeat(20_000_000);
         let to = Object::new("org.freedesktop.DBus", "/org/freedesktop/DBus");
-        let call = |text: &str| -> zbus::Result<()> {
+        let call = |text: &str| -> zbus5::Result<()> {
             block_on(ours.call(&to, "org.freedesktop.DBus", "Nonsense", &(text,)))
         };
         let started = Instant::now();

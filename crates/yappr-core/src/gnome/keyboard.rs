@@ -10,7 +10,7 @@ use super::{
 };
 use crate::insert::Environment;
 use std::time::Duration;
-use zbus::zvariant::{ObjectPath, Value};
+use zbus5::zvariant::{ObjectPath, Value};
 
 pub const INTERFACE: &str = "org.freedesktop.portal.RemoteDesktop";
 /// Time to read GNOME's question and decide.
@@ -111,7 +111,7 @@ impl Keyboard {
         result
     }
 
-    async fn key(&self, symbol: i32, down: bool) -> zbus::Result<()> {
+    async fn key(&self, symbol: i32, down: bool) -> zbus5::Result<()> {
         let body = (
             ObjectPath::try_from(self.session.path.as_str())?,
             Options::new(),
@@ -131,7 +131,7 @@ async fn start(
     version: u32,
     memory: &Memory,
 ) -> Result<bool, No> {
-    let path = ObjectPath::try_from(session.path.as_str()).map_err(zbus::Error::from)?;
+    let path = ObjectPath::try_from(session.path.as_str()).map_err(zbus5::Error::from)?;
     let known = memory.get().keyboard;
     let request = token();
     let mut options = Options::from([

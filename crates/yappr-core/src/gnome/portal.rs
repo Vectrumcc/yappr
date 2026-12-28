@@ -10,7 +10,7 @@ use std::{
     sync::atomic::{AtomicU32, Ordering},
     time::Duration,
 };
-use zbus::{
+use zbus5::{
     MatchRule,
     message::Type,
     zvariant::{DynamicType, OwnedValue, Value},
@@ -43,8 +43,8 @@ impl fmt::Display for No {
     }
 }
 
-impl From<zbus::Error> for No {
-    fn from(e: zbus::Error) -> Self {
+impl From<zbus5::Error> for No {
+    fn from(e: zbus5::Error) -> Self {
         Self::Failed(e.to_string())
     }
 }
@@ -72,7 +72,7 @@ impl Portal {
     /// Says who is asking. Older portals don't know this and find out
     /// themselves. It has to be the first thing they hear.
     pub async fn introduce(&self) {
-        let result: zbus::Result<()> = self
+        let result: zbus5::Result<()> = self
             .bus
             .call(
                 &desktop(),
@@ -87,7 +87,7 @@ impl Portal {
     }
 
     /// `None` if this desktop doesn't have it.
-    pub async fn version(&self, interface: &str) -> zbus::Result<Option<u32>> {
+    pub async fn version(&self, interface: &str) -> zbus5::Result<Option<u32>> {
         match self.bus.get(&desktop(), interface, "version").await {
             Ok(version) => Ok(Some(version)),
             Err(e) if bus::did_nothing(&e) => Ok(None),
@@ -95,7 +95,7 @@ impl Portal {
         }
     }
 
-    pub async fn call<B>(&self, interface: &str, method: &str, body: &B) -> zbus::Result<()>
+    pub async fn call<B>(&self, interface: &str, method: &str, body: &B) -> zbus5::Result<()>
     where
         B: Serialize + DynamicType,
     {
@@ -126,12 +126,12 @@ impl Portal {
             .path(handle.as_str())?
             .build();
         let mut answers = self.bus.listen(rule).await?;
-        let _: zbus::zvariant::OwnedObjectPath =
+        let _: zbus5::zvariant::OwnedObjectPath =
             self.bus.call(&desktop(), interface, method, body).await?;
         let Some(answer) = within(limit, answers.next()).await else {
             // Takes the question off the screen.
             let handle = Object::new(NAME, &handle);
-            let closed: zbus::Result<()> = self
+            let closed: zbus5::Result<()> = self
                 .bus
                 .call(&handle, "org.freedesktop.portal.Request", "Close", &())
                 .await;
@@ -175,7 +175,7 @@ impl Portal {
     }
 
     pub async fn close_session(&self, session: &Object) {
-        let closed: zbus::Result<()> = self
+        let closed: zbus5::Result<()> = self
             .bus
             .call(session, "org.freedesktop.portal.Session", "Close", &())
             .await;
@@ -185,7 +185,7 @@ impl Portal {
     }
 
     pub async fn is_open(&self, session: &Object) -> bool {
-        let version: zbus::Result<u32> = self
+        let version: zbus5::Result<u32> = self
             .bus
             .get(session, "org.freedesktop.portal.Session", "version")
             .await;

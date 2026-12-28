@@ -5,6 +5,10 @@
 //! - `YAPPR_TEST_OUTPUT=typed.txt` appends to a file instead of typing.
 //! - `YAPPR_TEST_ENGINE=words` always understands the same words, after
 //!   `YAPPR_TEST_ENGINE_SECONDS`.
+//! - `YAPPR_TEST_PLAYERS=folder` has a file for each music player instead of
+//!   asking the desktop. The last line says what it does: `playing`, `paused`,
+//!   `stopped`, or `stuck` if it doesn't answer. Yappr adds a line for
+//!   everything it tells the player.
 //! - `YAPPR_TEST_NAME=laptop` is what the computer calls itself.
 //! - `YAPPR_TEST_MODEL_HOST` downloads models from somewhere else. Their
 //!   checksums still have to match.
@@ -18,6 +22,7 @@ use yappr_core::{
     gnome::memory::Memory,
     handy::Places,
     insert::{Desktop, Inserter, Outcome, Way},
+    media::{Bus, Id, News, Players, Status, Tell},
     net::{identity::about_this_computer, protocol::Kind},
     paths::Paths,
     recorder::{FileMicrophone, Microphone, SystemMicrophone},
@@ -38,6 +43,71 @@ impl Inserter for File {
             Ok(()) => Outcome::Inserted,
             Err(_) => Outcome::Failed,
         }
+    }
+}
+
+struct Folder {
+    path: PathBuf,
+    tell: Option<Tell>,
+}
+
+impl Folder {
+    fn news(&self, news: News) {
+        if let Some(tell) = &self.tell {
+            tell.news(news);
+        }
+    }
+
+    fn status(&self, player: &Id) -> Option<News> {
+        let player = player.clone();
+        let Ok(text) = fs::read_to_string(self.path.join(&player.0)) else {
+            return Some(News::Gone(player));
+        };
+        match text.split_whitespace().last() {
+            Some("stuck") => None,
+            Some("playing") => Some(News::Is(player, Status::Playing)),
+            Some("paused") => Some(News::Is(player, Status::Paused)),
+            _ => Some(News::Is(player, Status::Stopped)),
+        }
+    }
+
+    fn add(&self, player: &Id, line: &str) {
+        let file = fs::OpenOptions::new()
+            .append(true)
+            .open(self.path.join(&player.0));
+        if let Ok(mut file) = file {
+            let _ = writeln!(file, "{line}");
+        }
+    }
+}
+
+impl Players for Folder {
+    fn start(&mut self, tell: Tell) {
+        self.tell = Some(tell);
+    }
+
+    fn look(&mut self) {
+        for file in fs::read_dir(&self.path).into_iter().flatten().flatten() {
+            let player = Id(file.file_name().to_string_lossy().into_owned());
+            if let Some(News::Is(player, Status::Playing)) = self.status(&player) {
+                self.news(News::Plays(player));
+            }
+        }
+    }
+
+    fn ask(&mut self, player: &Id) {
+        let silent = News::Silent(player.clone());
+        self.news(self.status(player).unwrap_or(silent));
+    }
+
+    fn pause(&mut self, player: &Id) {
+        self.add(player, "yappr: paused");
+        self.news(News::Is(player.clone(), Status::Paused));
+    }
+
+    fn play(&mut self, player: &Id) {
+        self.add(player, "yappr: playing");
+        self.news(News::Played(player.clone()));
     }
 }
 
@@ -101,6 +171,13 @@ pub fn parts(paths: Paths) -> Parts {
         Some(file) => Box::new(File(file.into())),
         None => Box::new(Desktop::default().remembering(Memory::new(&paths))),
     };
+    let players: Box<dyn Players> = match env::var_os("YAPPR_TEST_PLAYERS") {
+        Some(folder) => Box::new(Folder {
+            path: folder.into(),
+            tell: None,
+        }),
+        None => Box::new(Bus::default()),
+    };
     let takes = env::var("YAPPR_TEST_ENGINE_SECONDS")
         .ok()
         .and_then(|s| s.parse().ok())
@@ -123,6 +200,7 @@ pub fn parts(paths: Paths) -> Parts {
         paths,
         microphone,
         inserter,
+        players,
         engine,
         model_host: model_host(),
         handy: Places::from_env(),

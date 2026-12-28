@@ -77,6 +77,18 @@ They are in the git history before 1.0. `data/` is untouched.
   desktop to the next.
 - A recording can be at most 30 minutes, also from the settings file, because
   that is what a sharing computer accepts.
+- **Pausing music and videos** is off at first. Players are reached through MPRIS
+  on the session's D-Bus, only with "Pause" and "Play" and never with
+  "PlayPause", which can start something. It never asks what is playing.
+- The music goes on once the microphone is closed, so that it isn't recorded.
+  It doesn't wait for the text.
+- Whoever is started, stopped or closed during a recording is left alone
+  afterwards. In the first second, a player that says it plays is taken for one
+  that is slow to pause.
+- A player has a second to answer, and nobody waits for it: not the recording,
+  not the text, not the other players. Quitting waits half a second for the
+  music to be back.
+- If a browser speaks for itself, its Plasma helper isn't told as well.
 
 ## GNOME
 

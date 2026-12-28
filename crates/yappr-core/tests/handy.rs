@@ -11,10 +11,11 @@ use yappr_core::{
     catalog::catalog,
     handy::{Places, Report, Stage},
     insert::{Inserter, Outcome, Way},
+    media::Bus,
     net::identity::about_this_computer,
     paths::Paths,
     recorder::FileMicrophone,
-    settings::{Insert, Press, Settings},
+    settings::{Press, Settings},
     worker::fake::Fixed,
 };
 
@@ -52,6 +53,7 @@ fn start(root: &Path) -> App {
         paths: Paths::under(root),
         microphone: Box::new(FileMicrophone::default()),
         inserter: Box::new(Nowhere),
+        players: Box::new(Bus::default()),
         engine: Some(Box::new(Fixed::new("words", Duration::ZERO))),
         model_host: "http://127.0.0.1:1".into(),
         updater: None,

@@ -15,7 +15,7 @@ use futures_util::{
 };
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc::UnboundedReceiver;
-use zbus::{
+use zbus5::{
     MatchRule, Message,
     message::Type,
     zvariant::{ObjectPath, OwnedObjectPath, OwnedValue, Value},
@@ -287,7 +287,7 @@ async fn listen_in(
                 None => return Ok(End::Over),
                 Some(Order::Change) => {
                     let path = ObjectPath::try_from(session.path.as_str())
-                        .map_err(zbus::Error::from)?;
+                        .map_err(zbus5::Error::from)?;
                     let body = (path, "", Options::new());
                     if let Err(e) = portal.call(INTERFACE, "ConfigureShortcuts", &body).await {
                         log::warn!("GNOME can't show its window for keys: {e}");
@@ -330,7 +330,7 @@ async fn bind(
     ];
     let request = token();
     let options = Options::from([("handle_token", request.as_str().into())]);
-    let path = ObjectPath::try_from(session.path.as_str()).map_err(zbus::Error::from)?;
+    let path = ObjectPath::try_from(session.path.as_str()).map_err(zbus5::Error::from)?;
     let answer = portal
         .request(
             INTERFACE,
@@ -384,7 +384,7 @@ enum Heard {
 async fn signals(
     bus: &Bus,
     session: &Object,
-) -> zbus::Result<impl Stream<Item = Message> + Unpin + use<>> {
+) -> zbus5::Result<impl Stream<Item = Message> + Unpin + use<>> {
     let signal = || MatchRule::builder().msg_type(Type::Signal);
     let keys = signal().interface(INTERFACE)?.build();
     let closed = signal()

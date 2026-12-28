@@ -314,6 +314,7 @@ mod tests {
                             match outcome {
                                 Outcome::Inserted => assert_eq!(arrived, 1, "{steps:?}"),
                                 Outcome::Copied => assert!(on_clipboard, "{steps:?}"),
+                                Outcome::OnClipboard => panic!("nobody chose that"),
                                 // The app then keeps it in the history.
                                 Outcome::Failed => assert!(copy.is_err(), "{steps:?}"),
                             }

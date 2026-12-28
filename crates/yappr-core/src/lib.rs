@@ -17,6 +17,7 @@ pub mod insert;
 pub mod ipc;
 pub mod languages;
 pub mod machine;
+pub mod media;
 pub mod net;
 pub mod paths;
 pub mod player;

@@ -8,7 +8,7 @@ use std::{
     time::Duration,
 };
 use yappr_core::{
-    app::App,
+    app::{App, Do},
     ipc::{self, Listener},
     paths::Paths,
 };
@@ -50,6 +50,7 @@ pub fn run(window: bool) -> Result<()> {
     // The desktop went away and took the window system with it. Starting
     // over keeps sharing alive and waits for the next desktop.
     log::warn!("the desktop is gone; starting again without it");
+    app.act(Do::LetPlay);
     std::thread::sleep(Duration::from_secs(1));
     let error = Command::new(std::env::current_exe()?)
         .arg("--background")
