@@ -18,7 +18,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Key and version
+        env:
+          # Only whether it's there, not the key.
+          HAS_KEY: ${{ secrets.MINISIGN_KEY != '' }}
         run: |
+          [ "$HAS_KEY" = true ] || { echo "The secret MINISIGN_KEY is missing, see docs/releasing.md"; exit 1; }
           grep -q '^RW' assets/release-key.pub || { echo "assets/release-key.pub has no key, see docs/releasing.md"; exit 1; }
           version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)"
           [ "v$version" = "$GITHUB_REF_NAME" ] || { echo "Cargo.toml says $version, the tag $GITHUB_REF_NAME"; exit 1; }
@@ -59,7 +63,6 @@ jobs:
         env:
           MINISIGN_KEY: ${{ secrets.MINISIGN_KEY }}
         run: |
-          [ -n "$MINISIGN_KEY" ] || { echo "The secret MINISIGN_KEY is missing, see docs/releasing.md"; exit 1; }
           key="$(mktemp)"
           trap 'rm -f "$key"' EXIT
           printf '%s\n' "$MINISIGN_KEY" > "$key"

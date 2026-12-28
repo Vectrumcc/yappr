@@ -241,7 +241,8 @@ yappr models             the installed models
   use ID                 transcribe with this one
 yappr serve              let your other computers use this one
 yappr pair               print a code for another computer
-yappr pair CODE          use the computer this code comes from
+yappr pair CODE          use the computer this code comes from; with - instead
+                         of the code, it is read from the input
 yappr clients            the computers that may use this one
   list
   revoke NAME            stop letting one in
