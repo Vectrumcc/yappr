@@ -19,6 +19,8 @@ const NAMES: [&str; 7] = [
     "XDG_CURRENT_DESKTOP",
     "HYPRLAND_INSTANCE_SIGNATURE",
     "SWAYSOCK",
+    // GNOME has to be asked over D-Bus.
+    "DBUS_SESSION_BUS_ADDRESS",
 ];
 
 /// The variables of a Wayland session that answers. Takes a moment, so not
@@ -98,10 +100,15 @@ mod tests {
 
     #[test]
     fn systemd_knows_the_session() {
-        let found =
-            parse("HOME=/home/me\nWAYLAND_DISPLAY=wayland-1\nXDG_CURRENT_DESKTOP=\"Hyprland\"\n");
-        assert_eq!(found.len(), 2);
+        let found = parse(
+            "HOME=/home/me\nWAYLAND_DISPLAY=wayland-1\nXDG_CURRENT_DESKTOP=\"Hyprland\"\nDBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1/bus\n",
+        );
+        assert_eq!(found.len(), 3);
         assert_eq!(found["WAYLAND_DISPLAY"], "wayland-1");
         assert_eq!(found["XDG_CURRENT_DESKTOP"], "Hyprland");
+        assert_eq!(
+            found["DBUS_SESSION_BUS_ADDRESS"],
+            "unix:path=/run/user/1/bus"
+        );
     }
 }

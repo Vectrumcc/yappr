@@ -90,6 +90,11 @@ impl Holder {
         self.opening = Some(cx.spawn(async move |cx| {
             let opened = opened.await;
             cx.update(|cx| {
+                if opened.is_err() {
+                    // Problems are told in another way then.
+                    let live = cx.global::<super::Running>().live.clone();
+                    live.read(cx).core.act(Do::NoPill);
+                }
                 cx.global_mut::<super::Running>().overlay.opened(opened);
                 // Things may have moved on in the meantime.
                 super::changed(cx);

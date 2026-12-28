@@ -43,6 +43,17 @@ They are in the git history before 1.0. `data/` is untouched.
 - **"Try again" in the history** puts the text into the history, not at the
   cursor, because by then the cursor is somewhere else. "Retry" on the pill does
   insert it.
+- **Letting go of a combination** ends the recording in whatever order its keys
+  go up. Hyprland's plain `release` lines don't manage that, so the ones Yappr
+  shows have more options, and remember whether they started something.
+  `shortcuts.rs` explains each.
+- **A modifier on its own**, such as Right Ctrl, works too. It has to be typed,
+  because the window can't tell left from right. AltGr only counts after a
+  moment, so it still types.
+- **Risky keys**, such as a single letter or Ctrl+C, get a warning and can be
+  used anyway. If Omarchy uses a combination itself, the lines free it first.
+- **Cancelling** is Shift and the key, or has keys of its own. If Shift is in
+  the key already, Ctrl comes on top instead.
 - **Pasting** uses Ctrl+Shift+V in terminals and Ctrl+V everywhere else, unless
   you choose the keys yourself. The clipboard is put back afterwards.
 - **Shift+Insert** pastes the selection in many terminals and the clipboard in
@@ -67,6 +78,32 @@ They are in the git history before 1.0. `data/` is untouched.
 - A recording can be at most 30 minutes, also from the settings file, because
   that is what a sharing computer accepts.
 
+## GNOME
+
+- **Text goes into the focused field through AT-SPI first,** then by pasting with
+  the keyboard of the RemoteDesktop portal, then it stays on the clipboard. The
+  next way is only tried if the one before certainly did nothing. If an app
+  doesn't answer, or says yes and the text doesn't show up, the text is copied
+  and nothing else is tried.
+- **The portal's keyboard only pastes.** Mutter leaves out letters that aren't on
+  the current keyboard layout, without an error.
+- **The clipboard isn't put back after pasting there.** GNOME never says whether a
+  paste worked, for example with a keyboard layout that has no V. So the text can
+  still be found.
+- If something is selected, Yappr pastes, because AT-SPI would insert next to the
+  selection instead of replacing it. If two apps say they have the keyboard,
+  neither gets the text through AT-SPI.
+- **Accessibility isn't turned on by Yappr.** It shows the line that does it. While
+  it's off, Yappr doesn't look at other apps at all.
+- **The key belongs to GNOME** once it has been granted, and can only be changed
+  there. Yappr asks for it when you click, never by itself.
+- **No pill.** A normal window on GNOME can take the keyboard, and the text would
+  end up in it. Problems become notifications.
+- The keyboard's session is opened for each paste and closed after it, or GNOME
+  would show that the screen is being controlled all the time. If you allow it
+  without letting GNOME remember, it stays open until Yappr quits.
+- The answers are in `~/.local/state/yappr/gnome.json`.
+
 ## Models
 
 - **`dynamic-backends`** builds one engine module per kind of processor and
@@ -79,6 +116,11 @@ They are in the git history before 1.0. `data/` is untouched.
   it. The one in use has no delete button.
 - For models that may not be used for work, Yappr suggests a free relative. You
   can still download the other one.
+- The grades from A to F have the limits of Handy's `@handy-computer/models`
+  0.5.0, with plus and minus, so both apps say the same. They come from the same
+  measurements as the recommendation but don't change it. The window shows only
+  letters and words, no percentages. More than five languages share one grade,
+  from the geometric mean of their mistakes.
 - The estimate for your hardware compares cores, clock speed and instruction set
   with the computer in Handy's benchmark. For graphics cards, it knows the big
   families. Once a model is installed, it's measured.
@@ -114,6 +156,29 @@ They are in the git history before 1.0. `data/` is untouched.
 - "Start when I log in" is on after setup. It can be turned off in Settings.
 - Closing the window keeps your answers. The questions continue next time.
 - "No sound yet" appears after 5 seconds of silence.
+
+## Moving in from Handy
+
+- Handy's folder is `com.pais.handy` in the data directory. Models are also in
+  the Hugging Face cache, which other programs share, so only the repositories
+  from the list are looked at. A portable Handy can be anywhere and isn't found.
+- **A model counts by its size and checksum**, not by its name. All sizes in the
+  list are accepted, not only the one Yappr would download, because Handy offered
+  others in the past. If there are several, one is taken.
+- Yappr has copies of its own. A link into Handy's folder would break as soon as
+  Handy deletes the model, or the other way round.
+- **Only values that say something are taken over.** An empty list of words, the
+  usual microphone and Handy's usual threshold for words leave Yappr's settings
+  alone. Words are added to the ones that are there.
+- An import never turns the history on, only off. Handy without a history has a
+  limit of 0.
+- **A script isn't switched on.** Handy gives it the text as an argument, which
+  every other program can read. Yappr would send it through the input, and the
+  same script would get nothing.
+- Handy's key isn't used, since both apps would react to it.
+- Handy's settings contain keys for AI services. They are skipped while reading,
+  and the file's text is overwritten in memory afterwards.
+- Stopping leaves the settings alone. Models that were complete by then stay.
 
 ## Updates
 

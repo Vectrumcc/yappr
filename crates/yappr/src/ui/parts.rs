@@ -2,6 +2,7 @@
 
 use super::theme::{DISPLAY, ICONS, TEXT, Theme};
 use gpui_kit::{prelude::*, *};
+use yappr_core::grading::Grade;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Icon {
@@ -146,6 +147,7 @@ pub fn button(id: impl Into<ElementId>, look: Look, fit: Fit, t: &Theme) -> Stat
         Look::Plain => (transparent_black(), t.ink_2, t.hover),
     };
     with_ring(div().id(id), t)
+        .role(Role::Button)
         .flex()
         .flex_none()
         .items_center()
@@ -166,8 +168,11 @@ pub fn button(id: impl Into<ElementId>, look: Look, fit: Fit, t: &Theme) -> Stat
         .active(move |s| s.h(px(height - 2.)).my(px(1.)).mx(px(1.)).px(px(side - 1.)))
 }
 
-pub fn label(words: impl Into<SharedString>) -> SharedString {
-    words.into()
+/// The words on a control. Unlike other text, screen readers find them and
+/// read them out as its name.
+pub fn label(words: impl Into<SharedString>) -> Text {
+    let words = words.into();
+    Text::new(ElementId::Name(words.clone()), words)
 }
 
 /// The details are in the log and in `yappr status`.
@@ -244,6 +249,26 @@ pub fn tag(words: &'static str, ink: Hsla, soft: Hsla) -> Div {
         .text_size(px(12.))
         .line_height(relative(1.))
         .child(words)
+}
+
+/// How good a model is in a language: "A+", or a dash or question mark.
+pub fn grade_chip(grade: Grade, narrow: bool, t: &Theme) -> Div {
+    let (back, ink) = t.grade(grade.letter());
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .w(px(if narrow { 28. } else { 34. }))
+        .h(px(22.))
+        .rounded(px(8.))
+        .bg(back)
+        .text_color(ink)
+        .font_family(DISPLAY)
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_size(px(14.))
+        .line_height(relative(1.))
+        .child(grade.label())
 }
 
 /// A row with a title, a line below it and something on the right.
@@ -323,7 +348,10 @@ pub fn dropdown(
     in_row: bool,
     t: &Theme,
 ) -> Stateful<Div> {
+    let words = words.into();
     with_ring(div().id(id), t)
+        .role(Role::ComboBox)
+        .aria_label(words.clone())
         .flex()
         .items_center()
         .justify_between()
@@ -415,6 +443,7 @@ pub fn segments<const N: usize>(
         let on = n == picked;
         with_ring(div().id((id, n)), t)
             .role(Role::RadioButton)
+            .aria_label(name)
             .aria_selected(on)
             .flex()
             .items_center()

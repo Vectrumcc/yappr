@@ -12,6 +12,8 @@ pub mod script;
 pub mod tools;
 
 use crate::{
+    desktop,
+    gnome::{insert::Gnome, memory::Memory},
     settings::{Dictation, Insert, TypingTool},
     subprocess::{self, Output},
 };
@@ -64,6 +66,8 @@ pub type Environment = Vec<(String, String)>;
 #[derive(Default)]
 pub struct Desktop {
     environment: Environment,
+    /// GNOME offers neither of the two for typing.
+    gnome: Gnome,
     times: Times,
 }
 
@@ -117,8 +121,15 @@ impl Desktop {
     pub fn new(environment: Environment) -> Self {
         Self {
             environment,
+            gnome: Gnome::default(),
             times: Times::default(),
         }
+    }
+
+    /// Remembers what GNOME has been asked.
+    pub fn remembering(mut self, memory: Memory) -> Self {
+        self.gnome = Gnome::new(memory);
+        self
     }
 
     /// A variable of the desktop, unless it's empty.
@@ -394,7 +405,7 @@ const TERMINALS: [&str; 16] = [
     "tilix",
 ];
 
-fn is_terminal(class: &str) -> bool {
+pub(crate) fn is_terminal(class: &str) -> bool {
     let class = class.to_lowercase();
     // Omarchy opens its terminal tools with classes such as "org.omarchy.btop".
     TERMINALS.contains(&class.as_str()) || class.starts_with("org.omarchy.")
@@ -528,6 +539,15 @@ impl Inserter for Desktop {
 
     fn insert(&mut self, text: &str, way: &Way) -> Outcome {
         let tool = way.tool;
+        let needs_keys = !matches!(way.insert, Insert::Script | Insert::None);
+        // GNOME has ways of its own, unless someone chose a tool.
+        if needs_keys && tool == TypingTool::Auto && desktop::is_gnome(&self.environment) {
+            let mut gnome = std::mem::take(&mut self.gnome);
+            let copy = |text: &str| self.copy(text);
+            let outcome = gnome.insert(&self.environment, text, way.insert, &copy);
+            self.gnome = gnome;
+            return outcome;
+        }
         match way.insert {
             Insert::Type => match self.type_text(text, tool) {
                 Ok(Typed::Impossible) => self.paste(text, None, tool),
