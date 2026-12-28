@@ -1,5 +1,7 @@
 //! The first-run questions, one per screen.
 
+mod handy;
+
 use super::{
     computers::big_circle,
     dot_view::Display,
@@ -68,6 +70,21 @@ fn installer(gnome: bool) -> &'static str {
         .map_or("pacman -S", |(_, command)| command)
 }
 
+fn greeting(spoken: &[String]) -> Vec<&'static str> {
+    let first = spoken.iter().take(2);
+    first
+        .filter_map(|c| languages::find(c))
+        .map(|l| l.hello)
+        .collect()
+}
+
+/// The model that came from Handy, or from an earlier answer to these
+/// questions. It needs no download.
+fn already_here(view: &View) -> Option<String> {
+    let model = view.settings.model.clone()?;
+    (!view.settings.setup_done && view.works_alone()).then_some(model)
+}
+
 /// Speech bubbles stay short.
 fn short(words: String, instead: impl Into<String>) -> String {
     if words.chars().count() <= 30 {
@@ -106,13 +123,8 @@ impl Setup {
             .clone();
         Self {
             progress,
-            greeting: spoken
-                .iter()
-                .take(2)
-                .filter_map(|c| languages::find(c))
-                .map(|l| l.hello)
-                .collect(),
-            picked: None,
+            greeting: greeting(&spoken),
+            picked: already_here(view),
             dots: cx.new(|cx| Display::new(Scene::Voice, 7.6, levels, cx)),
             entered: Instant::now(),
             unheard: false,
@@ -165,6 +177,7 @@ impl Main {
         });
         Facts {
             tools_missing: self.setup.as_ref().is_some_and(|s| !s.missing.is_empty()),
+            handy: self.handy_has_something() && !v.settings.setup_done,
             paired: v.chosen().is_some(),
             lacks_language: lacks,
         }
@@ -198,10 +211,17 @@ impl Main {
     /// A question has just appeared.
     fn entered(&mut self, cx: &mut Context<Self>) {
         let keys = self.view.keys;
+        let here = already_here(&self.view);
         let Some(setup) = &mut self.setup else { return };
         setup.entered = Instant::now();
         setup.keys = keys;
         let step = setup.progress.step();
+        match step {
+            Step::Match if setup.picked.is_none() => setup.picked = here,
+            // That one is about another computer.
+            Step::MatchThere => setup.picked = None,
+            _ => {}
+        }
         let progress = setup.progress.clone();
         setup
             .dots
@@ -617,6 +637,7 @@ impl Main {
                     );
                 (body.into_any_element(), Vec::new())
             }
+            Step::Handy => self.handy_question(t, cx),
             Step::Languages => {
                 let words = &setup.greeting;
                 let words = words
@@ -966,7 +987,7 @@ impl Main {
                         this.go_on(|_| {}, cx);
                     }
                 };
-                let again = s.setup_done;
+                let again = s.setup_done || v.handy.has_settings();
                 let body = column()
                     .child(self.speaker(Face::Logo, words.into(), t, cx))
                     .child(self.title_and_line("How do you want to talk?", None, t))
@@ -1051,7 +1072,7 @@ impl Main {
             }
             Step::Try => self.try_question(t, cx),
             Step::History => {
-                let again = s.setup_done;
+                let again = s.setup_done || v.handy.has_settings();
                 let body = column()
                     .child(self.speaker(Face::Logo, "Last question!".into(), t, cx))
                     .child(self.title_and_line("Should Yappr remember what you say?", None, t))
@@ -1295,10 +1316,14 @@ impl Main {
             "This one fits you best".into()
         };
         let first = advice.model;
-        let picked = setup
-            .picked
-            .clone()
-            .filter(|p| advice.alternatives.iter().any(|a| a.model.id == *p));
+        let here = already_here(&v)
+            .filter(|_| !there)
+            .and_then(|id| catalog().get(&id))
+            .filter(|m| m.id != first.id && m.knows_all(spoken))
+            .filter(|m| advice.alternatives.iter().all(|a| a.model.id != m.id));
+        let picked = setup.picked.clone().filter(|p| {
+            advice.alternatives.iter().any(|a| a.model.id == *p) || here.is_some_and(|m| m.id == *p)
+        });
         let radio = |on: bool| {
             div()
                 .flex()
@@ -1407,23 +1432,21 @@ impl Main {
                 }
                 cx.notify();
             }));
-        let rows: Vec<_> = advice
-            .alternatives
-            .iter()
-            .map(|a| {
-                let id = a.model.id.clone();
+        let others = advice.alternatives.iter().map(|a| (a.model, describe(a)));
+        let rows: Vec<_> = here
+            .map(|m| (m, "Already here, nothing to download".to_owned()))
+            .into_iter()
+            .chain(others)
+            .map(|(offered, words)| {
+                let id = offered.id.clone();
                 let on = picked.as_ref() == Some(&id);
                 parts::with_ring(parts::row(t).id(SharedString::from(id.clone())), t)
                     .when(on, |s| s.border_color(t.ink))
                     .w(px(500.))
                     .min_h(px(70.))
                     .cursor_pointer()
-                    .child(parts::two_lines(
-                        name_line(a.model.name.clone()),
-                        describe(a),
-                        t,
-                    ))
-                    .children(grades(&a.model.id, Some(a.model), spoken, t))
+                    .child(parts::two_lines(name_line(offered.name.clone()), words, t))
+                    .children(grades(&offered.id, Some(offered), spoken, t))
                     .child(radio(on))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(setup) = &mut this.setup {

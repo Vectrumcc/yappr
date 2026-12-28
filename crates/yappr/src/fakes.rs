@@ -16,6 +16,7 @@ use yappr_core::{
     app::Parts,
     download::MODEL_HOST,
     gnome::memory::Memory,
+    handy::Places,
     insert::{Desktop, Inserter, Outcome},
     net::{identity::about_this_computer, protocol::Kind},
     paths::Paths,
@@ -125,6 +126,7 @@ pub fn parts(paths: Paths) -> Parts {
         inserter,
         engine,
         model_host: model_host(),
+        handy: Places::from_env(),
         updater,
     }
 }

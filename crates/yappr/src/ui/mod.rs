@@ -7,6 +7,7 @@ mod dot_view;
 mod dots;
 mod gnome;
 mod grades;
+mod handy;
 mod history;
 mod main_window;
 mod menu;

@@ -282,6 +282,11 @@ impl Main {
                 )
                 .into_any_element(),
             ]));
+        let handy = self.handy_rows(t, cx);
+        let body = body.when(!handy.is_empty(), |body| {
+            body.child(parts::section("Handy", None, t))
+                .child(group(handy))
+        });
         let bar = self
             .title("Settings", t, cx)
             .child(

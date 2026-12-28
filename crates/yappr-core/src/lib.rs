@@ -10,6 +10,7 @@ pub mod download;
 pub mod engine;
 pub mod gnome;
 pub mod grading;
+pub mod handy;
 pub mod history;
 pub mod insert;
 pub mod ipc;

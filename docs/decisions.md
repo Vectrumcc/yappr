@@ -132,6 +132,29 @@ They are in the git history before 1.0. `data/` is untouched.
 - Closing the window keeps your answers. The questions continue next time.
 - "No sound yet" appears after 5 seconds of silence.
 
+## Moving in from Handy
+
+- Handy's folder is `com.pais.handy` in the data directory. Models are also in
+  the Hugging Face cache, which other programs share, so only the repositories
+  from the list are looked at. A portable Handy can be anywhere and isn't found.
+- **A model counts by its size and checksum**, not by its name. All sizes in the
+  list are accepted, not only the one Yappr would download, because Handy offered
+  others in the past. If there are several, one is taken.
+- Yappr has copies of its own. A link into Handy's folder would break as soon as
+  Handy deletes the model, or the other way round.
+- **Only values that say something are taken over.** An empty list of words, the
+  usual microphone and Handy's usual threshold for words leave Yappr's settings
+  alone. Words are added to the ones that are there.
+- An import never turns the history on, only off. Handy without a history has a
+  limit of 0.
+- **A script isn't switched on.** Handy gives it the text as an argument, which
+  every other program can read. Yappr would send it through the input, and the
+  same script would get nothing.
+- Handy's key isn't used, since both apps would react to it.
+- Handy's settings contain keys for AI services. They are skipped while reading,
+  and the file's text is overwritten in memory afterwards.
+- Stopping leaves the settings alone. Models that were complete by then stay.
+
 ## Updates
 
 - The launcher is a small shell script. Updates never replace it, so a broken

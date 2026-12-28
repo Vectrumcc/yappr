@@ -200,7 +200,7 @@ pub fn load(paths: &Paths) -> Result<(Settings, Origin)> {
     Ok((settings, Origin::New))
 }
 
-fn unused_name(path: &Path, suffix: &str) -> std::path::PathBuf {
+pub(crate) fn unused_name(path: &Path, suffix: &str) -> std::path::PathBuf {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     (0..)
         .map(|n| match n {
