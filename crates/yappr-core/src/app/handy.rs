@@ -45,7 +45,7 @@ impl Hub {
                     let _ = events.send(Event::MovingIn(percent));
                 },
             );
-            let _ = events.send(Event::MovedIn(outcome));
+            let _ = events.send(Event::MovedIn(outcome.map(Box::new)));
         });
     }
 
@@ -61,7 +61,7 @@ impl Hub {
         }
     }
 
-    pub(super) fn moved_in(&mut self, outcome: Option<Outcome>) {
+    pub(super) fn moved_in(&mut self, outcome: Option<Box<Outcome>>) {
         let stopped = self.moving_in.take().is_none_or(|s| s.is_stopped());
         self.list_models();
         let installed = self.view.installed.clone();

@@ -170,7 +170,7 @@ enum Event {
     /// In percent.
     MovingIn(u32),
     /// `None` if it was stopped.
-    MovedIn(Option<FromHandy>),
+    MovedIn(Option<Box<FromHandy>>),
 }
 
 type Watcher = Box<dyn Fn() + Send + Sync>;
