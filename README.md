@@ -118,6 +118,10 @@ While you speak, a small black pill at the bottom of the screen shows that
 Yappr is listening. It never takes the keyboard. Anything shorter than 0.3
 seconds is ignored, and a recording ends by itself after 5 minutes.
 
+"Pause music and videos" in Settings does that while you speak. Whatever was
+playing goes on as soon as the recording ends. It works with every player that
+the media keys of a desktop can control, browsers included.
+
 ## Choosing a model
 
 Setup and the Models page recommend one for your languages and your computer.

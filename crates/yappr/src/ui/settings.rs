@@ -225,6 +225,16 @@ impl Main {
                 shortcut.into_any_element(),
                 microphone.into_any_element(),
                 language.into_any_element(),
+                self.switch_row(
+                    "pause-media",
+                    "Pause music and videos",
+                    "While you speak",
+                    s.dictation.pause_media,
+                    t,
+                    cx,
+                    |this, on, _, _| this.change(move |s| s.dictation.pause_media = on),
+                )
+                .into_any_element(),
             ]))
             .child(parts::section("Text", None, t))
             .child(group(vec![
