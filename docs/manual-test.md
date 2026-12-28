@@ -17,6 +17,8 @@ automatic tests.
 - [ ] Unplug a USB microphone while speaking. What you said before arrives.
 - [ ] Switch the theme on Omarchy. The window follows, the pill stays black.
 - [ ] Log out and in with "Start when I log in" on. The key works at once.
+- [ ] With Handy and one of its models on the computer, let the setup bring them.
+      The model works, the microphone is the same, and Handy still starts.
 
 **Desktop with the GTX 1080**
 

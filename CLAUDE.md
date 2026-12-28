@@ -43,6 +43,9 @@ The first build compiles the engine (18 minutes). Install `ccache` and set
   `engine/` wraps `transcribe-cpp`: silence, splitting, language detection.
 - `recorder.rs`, `insert.rs`, `player.rs`: microphone, cursor, speakers.
 - `catalog.rs`, `recommend.rs`, `machine.rs`, `download.rs`: models.
+- `handy.rs` moves in from Handy: it finds and checks models, `handy/settings.rs`
+  translates settings, `app/handy.rs` is the hub's part. Handy's files are only
+  read.
 - `net/`: `protocol.rs` (messages), `code.rs` (pairing codes), `tls.rs`,
   `server.rs`, `client.rs`, `identity.rs` (keys and who is paired).
 - `update/`: `release.rs` (signature), `install.rs` (versions on disk),
