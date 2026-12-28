@@ -162,7 +162,10 @@ jobs:
           version="${GITHUB_REF_NAME#v}"
           gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 ||
             gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Yappr $version" --generate-notes
-          gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+          # A lost answer from GitHub ends it halfway. Trying again replaces
+          # what is there already.
+          upload() { gh release upload "$GITHUB_REF_NAME" dist/* --clobber; }
+          upload || { sleep 20; upload; } || { sleep 60; upload; }
 
   # The archive and its signature stay as they are.
   add:
@@ -180,4 +183,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: gh release upload "$TAG" dist/*.deb dist/*.rpm dist/*.pkg.tar.zst --clobber
+        run: |
+          # A lost answer from GitHub ends it halfway. Trying again replaces
+          # what is there already.
+          upload() { gh release upload "$TAG" dist/*.deb dist/*.rpm dist/*.pkg.tar.zst --clobber; }
+          upload || { sleep 20; upload; } || { sleep 60; upload; }
