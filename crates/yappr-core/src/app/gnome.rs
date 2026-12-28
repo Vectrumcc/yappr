@@ -171,7 +171,7 @@ fn command(pressed: Pressed, press: Press) -> Option<Command> {
 fn words(notice: &Notice) -> Option<(String, &'static str, Option<i64>)> {
     match notice {
         // Nothing is wrong.
-        Notice::UsingThis => None,
+        Notice::UsingThis | Notice::OnClipboard => None,
         Notice::Copied => Some((
             "Copied instead".into(),
             "Your text is on the clipboard. Paste it where you want it.",

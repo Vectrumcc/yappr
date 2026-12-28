@@ -36,6 +36,35 @@ fn speaking_types_the_words() {
 }
 
 #[test]
+fn a_script_of_your_own_gets_the_words() {
+    let mut c = Computer::new("laptop").with_model();
+    let bin = c.root.join("bin");
+    fs::create_dir(&bin).unwrap();
+    // Instead of the real clipboard.
+    let folder = c.root.display();
+    let copy = format!("#!/bin/sh\ncat > '{folder}/copied.txt'\n");
+    common::write_program(&bin.join("wl-copy"), &copy);
+    let mine = format!("#!/bin/sh\n[ $# = 0 ] && cat >> '{folder}/typed.txt'\n");
+    common::write_program(&c.root.join("home/mine"), &mine);
+    c.set("PATH", format!("{}:/usr/bin:/bin", bin.display()));
+    c.unset("YAPPR_TEST_OUTPUT");
+    c.change_settings("[dictation]\ninsert = \"script\"\nscript = \"~/mine\"");
+    c.start().dictate(0.6);
+    c.until_typed("Words from laptop.");
+    assert!(!c.root.join("copied.txt").exists());
+
+    fs::remove_file(c.root.join("home/mine")).unwrap();
+    c.dictate(0.6);
+    let copied = || fs::read_to_string(c.root.join("copied.txt")).ok();
+    let copied = until("the words on the clipboard", 20., || {
+        copied().filter(|words| !words.is_empty())
+    });
+    assert_eq!(copied.trim_end(), "Words from laptop.");
+    assert_eq!(c.typed(), "Words from laptop.");
+    assert!(!c.log().contains("Words from"));
+}
+
+#[test]
 fn only_this_user_can_read_the_files() {
     let mut c = Computer::new("laptop").with_model();
     c.start().dictate(0.6);

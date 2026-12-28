@@ -12,7 +12,7 @@ Left out on purpose for now:
 - Tray icon, and with it "Pause dictation". Closing the window leaves Yappr
   running; "Quit" is in Settings.
 - The endpoint and plugin for OpenClaw.
-- Inserting through `ydotool`, `libei` or a script of your own.
+- Inserting through `libei`.
 - Per-app styles.
 - The choice of theme. Yappr follows the system's light or dark mode.
 - A page for the vocabulary. It still works, from the settings file.
@@ -54,8 +54,22 @@ They are in the git history before 1.0. `data/` is untouched.
   used anyway. If Omarchy uses a combination itself, the lines free it first.
 - **Cancelling** is Shift and the key, or has keys of its own. If Shift is in
   the key already, Ctrl comes on top instead.
-- **Pasting** uses Ctrl+Shift+V in terminals and Ctrl+V everywhere else, sent
-  with `wtype`. The clipboard is put back afterwards.
+- **Pasting** uses Ctrl+Shift+V in terminals and Ctrl+V everywhere else, unless
+  you choose the keys yourself. The clipboard is put back afterwards.
+- **Shift+Insert** pastes the selection in many terminals and the clipboard in
+  other apps, so the text is put into both for a moment, as in Handy.
+- **The ways to insert and the tools** are those of Handy. Text only goes to
+  their standard input. An old `kwtype` can't read it there, and `ydotool` leaves
+  out everything that isn't on a US keyboard, so in these cases Yappr pastes.
+- **Another tool only takes over if the one before didn't start.** One that
+  failed or hung may have typed half of the text, and trying again would insert
+  that half twice. The text goes to the clipboard instead.
+- **`dotool` and `xdotool`** don't call it a failure when they leave characters
+  out. Yappr does, and copies the text.
+- **A script of your own** also gets the text on its standard input, unlike in
+  Handy. Nothing it prints is logged, and it's stopped after 30 seconds.
+- **"Clipboard only"** is Handy's "None". There, the text would be lost without a
+  history.
 - **The pill** opens a window only while it shows something, so an idle Yappr
   can't be in the way of anything.
 - **If the desktop goes away**, for example when you log out with lingering on,

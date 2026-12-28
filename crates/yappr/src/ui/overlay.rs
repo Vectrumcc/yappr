@@ -52,6 +52,7 @@ pub fn content(view: &View) -> Option<Content> {
             (*entry != 0).then_some(*entry),
         ),
         (Some(Notice::Copied), _) => (None, Some("Copied instead".into()), None),
+        (Some(Notice::OnClipboard), _) => (None, Some("Copied".into()), None),
         (Some(Notice::Microphone), _) => {
             (Some(Small::Failed), Some("Mic disconnected".into()), None)
         }

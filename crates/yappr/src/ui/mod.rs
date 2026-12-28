@@ -9,6 +9,7 @@ mod gnome;
 mod grades;
 mod handy;
 mod history;
+mod inserting;
 mod main_window;
 mod menu;
 mod models;

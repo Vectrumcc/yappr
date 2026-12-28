@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 use yappr_core::{
     app::Do,
     catalog::{catalog, size},
+    insert::can_type,
     languages,
     net::{client::PairError, protocol::Manage},
     recommend::{Alternative, Better, Recommendation, recommend},
@@ -53,6 +54,8 @@ fn missing_tools(gnome: bool) -> Vec<&'static str> {
         // GNOME has no use for it.
         .filter(|(program, _)| !(gnome && *program == "wtype"))
         .filter(|(program, _)| !is_installed(program))
+        // On some desktops others do its work.
+        .filter(|(program, _)| *program != "wtype" || !can_type())
         .map(|(_, package)| package)
         .collect()
 }

@@ -10,7 +10,7 @@ use yappr_core::{
     app::{App, Do, Parts},
     catalog::catalog,
     handy::{Places, Report, Stage},
-    insert::{Inserter, Outcome},
+    insert::{Inserter, Outcome, Way},
     net::identity::about_this_computer,
     paths::Paths,
     recorder::FileMicrophone,
@@ -21,7 +21,7 @@ use yappr_core::{
 struct Nowhere;
 
 impl Inserter for Nowhere {
-    fn insert(&mut self, _: &str, _: Insert) -> Outcome {
+    fn insert(&mut self, _: &str, _: &Way) -> Outcome {
         Outcome::Inserted
     }
 }

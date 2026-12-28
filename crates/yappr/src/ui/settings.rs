@@ -13,7 +13,6 @@ use yappr_core::{
     app::Do,
     languages::{self, Language},
     recorder, report,
-    settings::Insert,
     shortcuts::Shortcuts,
 };
 
@@ -190,25 +189,26 @@ impl Main {
                     .child(self.spots.mark("language"))
                     .on_click(cx.listener(|this, _, window, cx| this.open_languages(window, cx))),
             );
-        let main = cx.entity();
-        let insert = parts::row(t)
-            .pr(px(14.))
-            .child(parts::two_lines(
-                "Put text into apps by",
-                "If text goes missing in an app, try the other one",
+        let mut text_rows = self.insert_rows(t, cx);
+        text_rows.extend(self.gnome_rows(t, cx));
+        text_rows.push(
+            self.switch_row(
+                "keep-history",
+                "Keep history",
+                "Only on this computer",
+                s.dictation.keep_history,
                 t,
-            ))
-            .child(parts::segments(
-                "insert",
-                ["Typing", "Pasting"],
-                s.dictation.insert as usize,
-                true,
-                t,
-                move |n, _, cx| {
-                    let to = [Insert::Type, Insert::Paste][n];
-                    main.read(cx).change(move |s| s.dictation.insert = to);
+                cx,
+                |this, on, window, cx| {
+                    if on {
+                        this.change(|s| s.dictation.keep_history = true);
+                    } else {
+                        this.ask_to_stop_history(window, cx);
+                    }
                 },
-            ));
+            )
+            .into_any_element(),
+        );
         let (overlay, about_overlay) = if v.gnome.is_some() {
             ("Show messages", "When something goes wrong")
         } else {
@@ -217,7 +217,6 @@ impl Main {
                 "The bubble at the bottom of the screen while you speak",
             )
         };
-        let gnome = self.gnome_rows(t, cx);
         let group = |rows: Vec<AnyElement>| {
             div()
                 .flex()
@@ -236,29 +235,7 @@ impl Main {
                 language.into_any_element(),
             ]))
             .child(parts::section("Text", None, t))
-            .child(group({
-                let mut rows = vec![insert.into_any_element()];
-                rows.extend(gnome);
-                rows.push(
-                    self.switch_row(
-                        "keep-history",
-                        "Keep history",
-                        "Only on this computer",
-                        s.dictation.keep_history,
-                        t,
-                        cx,
-                        |this, on, window, cx| {
-                            if on {
-                                this.change(|s| s.dictation.keep_history = true);
-                            } else {
-                                this.ask_to_stop_history(window, cx);
-                            }
-                        },
-                    )
-                    .into_any_element(),
-                );
-                rows
-            }))
+            .child(group(text_rows))
             .child(parts::section("App", None, t))
             .child(group(vec![
                 self.switch_row(

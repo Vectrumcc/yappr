@@ -15,6 +15,8 @@ automatic tests.
       Use the new lines, and let go of the three keys in different orders. It
       stops every time, and Space still types a space afterwards.
 - [ ] Dictate into a browser, a terminal and an editor, with umlauts and accents.
+- [ ] Choose each way in Settings under "Put text into apps by" and dictate into
+      a browser and a terminal. The clipboard is the old one afterwards.
 - [ ] While you speak, the pill is visible and the app underneath keeps the
       keyboard.
 - [ ] Unplug a USB microphone while speaking. What you said before arrives.

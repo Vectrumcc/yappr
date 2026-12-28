@@ -13,7 +13,7 @@ use crate::{
     engine::{CancelToken, LocalEngine, Processor},
     handy::{Found, Outcome as FromHandy, Places},
     history::History,
-    insert::{Environment, Inserter, Outcome},
+    insert::{Environment, Inserter, Outcome, Way},
     ipc::{self, Command},
     machine,
     net::{
@@ -26,7 +26,7 @@ use crate::{
     recorder::{Levels, Microphone},
     recording::Recording,
     service,
-    settings::{self, Insert, Origin, Settings},
+    settings::{self, Origin, Settings},
     update::Updater,
     view::{self, Keys, Notice, View, explain},
     vocab,
@@ -462,7 +462,7 @@ fn microphone_thread(
 }
 
 enum Put {
-    Text { id: Id, text: String, how: Insert },
+    Text { id: Id, text: String, way: Way },
     Desktop(Environment),
 }
 
@@ -471,8 +471,8 @@ fn insert_thread(mut inserter: Box<dyn Inserter>, events: Sender<Event>) -> Send
     spawn("insert", move || {
         for order in rx {
             match order {
-                Put::Text { id, text, how } => {
-                    let outcome = inserter.insert(&text, how);
+                Put::Text { id, text, way } => {
+                    let outcome = inserter.insert(&text, &way);
                     let _ = events.send(Event::Inserted { id, outcome });
                 }
                 Put::Desktop(environment) => inserter.set_environment(environment),
@@ -1040,8 +1040,8 @@ impl Hub {
             self.drop_job(id);
             return Some(Input::Inserted(id));
         }
-        let how = self.view.settings.dictation.insert;
-        let _ = self.inserter.send(Put::Text { id, text, how });
+        let way = Way::from(&self.view.settings.dictation);
+        let _ = self.inserter.send(Put::Text { id, text, way });
         None
     }
 
@@ -1065,6 +1065,7 @@ impl Hub {
         self.look_at_gnome();
         match outcome {
             Outcome::Inserted => {}
+            Outcome::OnClipboard => self.note(Notice::OnClipboard, Some(NOTICE)),
             Outcome::Copied => self.note(Notice::Copied, Some(NOTICE)),
             Outcome::Failed => {
                 let job = self.jobs.get(&id);

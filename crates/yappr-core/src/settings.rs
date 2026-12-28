@@ -37,6 +37,10 @@ pub struct Dictation {
     /// What it's called, for when it isn't plugged in.
     pub microphone_name: Option<String>,
     pub insert: Insert,
+    /// What types and presses keys.
+    pub typing_tool: TypingTool,
+    /// The user's own script, for `Insert::Script`.
+    pub script: Option<String>,
     pub keep_history: bool,
     pub overlay: bool,
     pub max_seconds: u32,
@@ -51,10 +55,32 @@ pub enum Press {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "snake_case")]
 pub enum Insert {
     Type,
+    /// With the keys that the focused app pastes with.
     Paste,
+    CtrlV,
+    CtrlShiftV,
+    ShiftInsert,
+    /// A script of the user's own gets the text.
+    Script,
+    /// The text only goes to the clipboard.
+    None,
+}
+
+/// The program that types and presses keys.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TypingTool {
+    /// Whatever works on this desktop.
+    #[default]
+    Auto,
+    Wtype,
+    Kwtype,
+    Dotool,
+    Ydotool,
+    Xdotool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -100,6 +126,8 @@ impl Default for Dictation {
             microphone: None,
             microphone_name: None,
             insert: Insert::Type,
+            typing_tool: TypingTool::Auto,
+            script: None,
             keep_history: true,
             overlay: true,
             max_seconds: 300,
@@ -396,5 +424,51 @@ to = "GUI"
         });
         let text = toml::to_string_pretty(&settings).unwrap();
         assert_eq!(Settings::parse(&text).unwrap(), settings);
+    }
+
+    #[test]
+    fn ways_to_insert_keep_their_names() {
+        let read = |line: &str| Settings::parse(&format!("[dictation]\n{line}\n")).unwrap();
+        for (name, insert) in [
+            ("type", Insert::Type),
+            ("paste", Insert::Paste),
+            ("ctrl_v", Insert::CtrlV),
+            ("ctrl_shift_v", Insert::CtrlShiftV),
+            ("shift_insert", Insert::ShiftInsert),
+            ("script", Insert::Script),
+            ("none", Insert::None),
+        ] {
+            let mut settings = read(&format!("insert = \"{name}\""));
+            assert_eq!(settings.dictation.insert, insert);
+            settings.dictation.script = Some("~/bin/insert".into());
+            let text = toml::to_string_pretty(&settings).unwrap();
+            assert!(text.contains(&format!("insert = \"{name}\"")), "{text}");
+            assert_eq!(Settings::parse(&text).unwrap(), settings);
+        }
+        for (name, tool) in [
+            ("auto", TypingTool::Auto),
+            ("wtype", TypingTool::Wtype),
+            ("kwtype", TypingTool::Kwtype),
+            ("dotool", TypingTool::Dotool),
+            ("ydotool", TypingTool::Ydotool),
+            ("xdotool", TypingTool::Xdotool),
+        ] {
+            let settings = read(&format!("typing_tool = \"{name}\""));
+            assert_eq!(settings.dictation.typing_tool, tool);
+            let text = toml::to_string_pretty(&settings).unwrap();
+            assert!(
+                text.contains(&format!("typing_tool = \"{name}\"")),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn settings_from_before_there_were_tools_behave_the_same() {
+        let settings = Settings::parse("[dictation]\ninsert = \"paste\"\n").unwrap();
+        assert_eq!(settings.dictation.insert, Insert::Paste);
+        assert_eq!(settings.dictation.typing_tool, TypingTool::Auto);
+        assert_eq!(settings.dictation.script, None);
+        assert_eq!(Settings::default().dictation.insert, Insert::Type);
     }
 }

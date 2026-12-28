@@ -99,7 +99,11 @@ impl Gnome {
             environment,
             memory: &self.memory,
             keyboard: self.keyboard.take(),
-            terminal: None,
+            terminal: match how {
+                Insert::CtrlV => Some(false),
+                Insert::CtrlShiftV => Some(true),
+                _ => None,
+            },
             copy,
         };
         let outcome = insert(&mut ways, text, how);
@@ -119,7 +123,8 @@ struct Real<'a> {
     environment: &'a Environment,
     memory: &'a Memory,
     keyboard: Option<Keyboard>,
-    /// `None` until someone looked.
+    /// `None` until someone looked. Known from the start if the user chose
+    /// the keys.
     terminal: Option<bool>,
     copy: &'a dyn Fn(&str) -> Result<(), String>,
 }

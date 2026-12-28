@@ -194,6 +194,10 @@ impl Computer {
         self.env.push((key.into(), value.into()));
     }
 
+    pub fn unset(&mut self, key: &str) {
+        self.env.retain(|(k, _)| k != key);
+    }
+
     pub fn paths(&self) -> Paths {
         Paths {
             config: self.root.join("config/yappr"),
