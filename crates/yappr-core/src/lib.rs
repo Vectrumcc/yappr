@@ -4,6 +4,7 @@ pub mod app;
 pub mod audio;
 pub mod catalog;
 pub mod clock;
+pub mod combination;
 pub mod desktop;
 pub mod dictation;
 pub mod download;

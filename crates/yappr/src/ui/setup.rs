@@ -240,12 +240,21 @@ impl Main {
         cx.notify();
     }
 
+    /// The key was changed, so presses of the old one don't count.
+    pub fn wait_for_new_key(&mut self) {
+        let keys = self.view.keys;
+        if let Some(setup) = &mut self.setup {
+            setup.keys = keys;
+        }
+    }
+
     /// Something happened outside while a question is open.
     pub fn setup_changed(&mut self, _: &View, _: &mut Window, cx: &mut Context<Self>) {
         let v = self.view.clone();
         let Some(setup) = &self.setup else { return };
         match setup.progress.step() {
-            Step::Key => {
+            // While other keys are being chosen, the old one may be pressed.
+            Step::Key if self.picker.is_none() => {
                 let (now, then) = (v.keys, setup.keys);
                 let pressed = match v.press() {
                     Press::Hold => now.start > then.start && now.stop > then.stop,
@@ -1023,7 +1032,7 @@ impl Main {
                 self.gnome_key_question(&gnome, t, cx)
             }
             Step::Key => {
-                let key = s.dictation.key.clone();
+                let key = self.key();
                 let lines = wrapped(self.shortcuts().for_press(s.dictation.press));
                 let body = column()
                     .child(
@@ -1036,7 +1045,11 @@ impl Main {
                             .px(px(24.))
                             .rounded(px(32.))
                             .bg(t.raised)
-                            .child(heading(key.clone(), 36.)),
+                            // Long combinations have to fit as well.
+                            .child(heading(
+                                key.clone(),
+                                if key.chars().count() > 20 { 26. } else { 36. },
+                            )),
                     )
                     .child(self.title_and_line(
                         "Add your key, then press it",
@@ -1048,7 +1061,7 @@ impl Main {
                     .child(
                         self.code_line("key", &lines, false, t, cx)
                             .mt(px(28.))
-                            .w(px(500.)),
+                            .w(px(if widest(&lines) > 44 { 640. } else { 500. })),
                     )
                     .child(
                         text(format!("Waiting for {key}"), 14.)
@@ -1058,7 +1071,7 @@ impl Main {
                 let other = button("other-key", Look::Plain, Fit::Large, t)
                     .relative()
                     .child(self.spots.mark("other-key"))
-                    .child(parts::label("Other key"))
+                    .child(parts::label("Other keys"))
                     .on_click(
                         cx.listener(|this, _, window, cx| this.open_keys("other-key", window, cx)),
                     );
@@ -1699,9 +1712,16 @@ impl Main {
             return (body.into_any_element(), vec![next.into_any_element()]);
         }
         let line = if hold {
-            "Let go when you’re done.".into()
+            "Let go when you’re done."
         } else {
-            "Press it again when you’re done.".to_owned()
+            "Press it again when you’re done."
+        };
+        // A long combination would run out of the window as a title.
+        let words = self.key_words();
+        let (title, line) = if words.chars().count() <= 20 {
+            (format!("{words} and say a sentence"), line.to_owned())
+        } else {
+            ("Say a sentence".into(), format!("{words} to talk. {line}"))
         };
         let caret = div()
             .flex()
@@ -1717,11 +1737,7 @@ impl Main {
             });
         let body = column
             .child(self.speaker(Face::Logo, "Your key works!".into(), t, cx))
-            .child(self.title_and_line(
-                format!("{} and say a sentence", self.key_words()),
-                Some(line),
-                t,
-            ))
+            .child(self.title_and_line(title, Some(line), t))
             .child(screen(caret.into_any_element()));
         (body.into_any_element(), vec![skip(self, cx)])
     }
@@ -1761,15 +1777,33 @@ fn code_words(error: PairError) -> (&'static str, &'static str) {
 }
 
 /// Breaks long lines where Lua doesn't mind.
-fn wrapped(line: &str) -> String {
-    if let Some(rest) = line.strip_prefix("o.bind_hold(") {
-        let parts: Vec<_> = rest.split(", ").collect();
-        if let [key, a, b, c, d] = parts.as_slice() {
-            return format!("o.bind_hold({key},\n  {a}, {b},\n  {c}, {d}");
-        }
-    }
-    line.replace("\", hl.dsp", "\",\n  hl.dsp")
-        .replace("), { release", "),\n  { release")
+fn wrapped(lines: &str) -> String {
+    let lines: Vec<_> = lines.lines().map(wrapped_line).collect();
+    lines.join("\n")
+}
+
+fn wrapped_line(line: &str) -> String {
+    let line = match line.strip_prefix("o.bind_hold(") {
+        Some(rest) => match rest.splitn(5, ", ").collect::<Vec<_>>().as_slice() {
+            [key, a, b, c, d] => format!("o.bind_hold({key},\n  {a}, {b},\n  {c}, {d}"),
+            _ => line.to_owned(),
+        },
+        None if widest(line) > 44 => line
+            .replace("\", hl.dsp", "\",\n  hl.dsp")
+            .replace("\", \"yappr ", "\",\n  \"yappr "),
+        None => line.to_owned(),
+    };
+    line.replace("), { release", "),\n  { release")
+        .replace(", long_press", ",\n    long_press")
+        .replace("\", { ", "\",\n  { ")
+        .replace(
+            ", ignore_mods = true, non_consuming",
+            ",\n    ignore_mods = true, non_consuming",
+        )
+}
+
+fn widest(lines: &str) -> usize {
+    lines.lines().map(|l| l.chars().count()).max().unwrap_or(0)
 }
 
 /// Three numbered lines.
@@ -1811,18 +1845,36 @@ pub fn steps(lines: [&'static str; 3], width: f32, t: &Theme) -> Div {
 
 #[cfg(test)]
 mod tests {
-    use super::wrapped;
-    use yappr_core::shortcuts::Shortcuts;
+    use super::{widest, wrapped};
+    use yappr_core::{
+        settings::Dictation,
+        shortcuts::{Omarchy, Shortcuts},
+    };
 
     #[test]
     fn long_lines_are_wrapped_without_changing_them() {
-        for omarchy in [true, false] {
-            let lines = Shortcuts::new("F8", omarchy);
-            for line in [&lines.hold, &lines.once] {
-                let wrapped = wrapped(line);
-                assert!(wrapped.lines().all(|l| l.len() <= 44), "{wrapped}");
-                let squash = |s: &str| s.split_whitespace().collect::<String>();
-                assert_eq!(squash(&wrapped), squash(line));
+        let keys = [
+            ("F8", 47),
+            ("SUPER + CTRL + space", 47),
+            ("Control_R", 62),
+            ("ISO_Level3_Shift", 62),
+            ("SUPER + CTRL + ALT + SHIFT + space", 62),
+        ];
+        for (key, limit) in keys {
+            for helpers in [true, false] {
+                let dictation = Dictation {
+                    key: key.into(),
+                    ..Dictation::default()
+                };
+                let mut omarchy = Omarchy::default();
+                omarchy.helpers = helpers;
+                let lines = Shortcuts::new(&dictation, &omarchy);
+                for line in [&lines.hold, &lines.once] {
+                    let wrapped = wrapped(line);
+                    assert!(widest(&wrapped) <= limit, "{wrapped}");
+                    let squash = |s: &str| s.split_whitespace().collect::<String>();
+                    assert_eq!(squash(&wrapped), squash(line));
+                }
             }
         }
     }

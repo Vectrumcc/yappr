@@ -14,6 +14,7 @@ mod menu;
 mod models;
 mod overlay;
 mod parts;
+mod picker;
 mod settings;
 mod setup;
 mod theme;

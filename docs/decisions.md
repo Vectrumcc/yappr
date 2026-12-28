@@ -43,6 +43,17 @@ They are in the git history before 1.0. `data/` is untouched.
 - **"Try again" in the history** puts the text into the history, not at the
   cursor, because by then the cursor is somewhere else. "Retry" on the pill does
   insert it.
+- **Letting go of a combination** ends the recording in whatever order its keys
+  go up. Hyprland's plain `release` lines don't manage that, so the ones Yappr
+  shows have more options, and remember whether they started something.
+  `shortcuts.rs` explains each.
+- **A modifier on its own**, such as Right Ctrl, works too. It has to be typed,
+  because the window can't tell left from right. AltGr only counts after a
+  moment, so it still types.
+- **Risky keys**, such as a single letter or Ctrl+C, get a warning and can be
+  used anyway. If Omarchy uses a combination itself, the lines free it first.
+- **Cancelling** is Shift and the key, or has keys of its own. If Shift is in
+  the key already, Ctrl comes on top instead.
 - **Pasting** uses Ctrl+Shift+V in terminals and Ctrl+V everywhere else, sent
   with `wtype`. The clipboard is put back afterwards.
 - **The pill** opens a window only while it shows something, so an idle Yappr

@@ -14,7 +14,7 @@ use yappr_core::{
     languages::{self, Language},
     recorder, report,
     settings::Insert,
-    shortcuts::{self, Shortcuts},
+    shortcuts::Shortcuts,
 };
 
 const LICENCES: &str = include_str!("../../../../THIRD_PARTY_NOTICES.md");
@@ -140,7 +140,7 @@ impl Main {
     pub fn render_settings(&mut self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let v = self.view.clone();
         let s = &v.settings;
-        let key = v.key();
+        let key = self.key();
         let hover = t.selected;
         let shortcut = parts::with_ring(parts::row(t).id("shortcut"), t)
             .pl(px(18.))
@@ -304,7 +304,7 @@ impl Main {
     }
 
     fn ask_to_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let key = self.view.key().to_owned();
+        let key = self.key();
         let choices = vec![
             Choice {
                 label: "Cancel",
@@ -360,20 +360,8 @@ impl Main {
         .detach();
     }
 
-    pub fn open_keys(&mut self, spot: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let now = self.view.settings.dictation.key.clone();
-        let items = shortcuts::KEYS.map(|key| {
-            Item::new(key, move |this, _, _| {
-                this.change(move |s| s.dictation.key = key.to_owned())
-            })
-            .chosen(now == key)
-        });
-        let place = self.spots.below(spot);
-        self.open_menu(place, 180., None, items.into(), window, cx);
-    }
-
     pub fn shortcuts(&self) -> Shortcuts {
-        Shortcuts::new(&self.view.settings.dictation.key, self.omarchy)
+        Shortcuts::new(&self.view.settings.dictation, &self.omarchy)
     }
 
     pub fn render_shortcuts(&mut self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
@@ -407,16 +395,34 @@ impl Main {
                 t,
             ))
             .child(
-                parts::dropdown("key", v.settings.dictation.key.clone(), true, t)
+                parts::dropdown("key", self.key(), true, t)
                     .relative()
-                    .w(px(180.))
+                    .w(px(280.))
                     .child(self.spots.mark("key"))
                     .on_click(cx.listener(|this, _, window, cx| this.open_keys("key", window, cx))),
+            );
+        let cancel = v.settings.dictation.cancel_combination().friendly();
+        let cancel = parts::row(t)
+            .pr(px(14.))
+            .child(parts::two_lines(
+                "Key to cancel",
+                "For when you said something wrong",
+                t,
+            ))
+            .child(
+                parts::dropdown("cancel-key", cancel, true, t)
+                    .relative()
+                    .w(px(280.))
+                    .child(self.spots.mark("cancel-key"))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.open_cancel_keys("cancel-key", window, cx);
+                    })),
             );
         let body = div()
             .flex()
             .flex_col()
             .child(key)
+            .child(cancel.mt(px(6.)))
             .child(part("Hold to talk", "You speak while you hold the key", k.start > 0 && k.stop > 0))
             .child(self.code_line("hold", &lines.hold, false, t, cx))
             .child(part("Press to start, press to stop", "Instead of holding. Good for long texts", k.toggle > 0))

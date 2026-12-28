@@ -11,6 +11,9 @@ automatic tests.
       text appears.
 - [ ] Tap the key very briefly, ten times. Nothing gets stuck.
 - [ ] Shift and the key cancels.
+- [ ] Under Shortcuts, choose "Any other keys" and press Super + Ctrl + Space.
+      Use the new lines, and let go of the three keys in different orders. It
+      stops every time, and Space still types a space afterwards.
 - [ ] Dictate into a browser, a terminal and an editor, with umlauts and accents.
 - [ ] While you speak, the pill is visible and the app underneath keeps the
       keyboard.

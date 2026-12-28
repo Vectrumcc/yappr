@@ -97,8 +97,9 @@ Closing the window leaves Yappr running. "Quit Yappr" is in Settings, and so is
 
 Wayland doesn't let apps listen for keys, so Hyprland has to run a command.
 Yappr shows the lines for the key you chose, both during setup and in Settings
-under Shortcuts. Copy them into `~/.config/hypr/bindings.lua`. Yappr never
-changes that file itself.
+under Shortcuts. Any combination works, such as Super + Ctrl + Space: press it,
+or type it if the desktop already uses it. Copy the lines into
+`~/.config/hypr/bindings.lua`. Yappr never changes that file itself.
 
 On Omarchy they look like this:
 
@@ -111,9 +112,14 @@ And on plain Hyprland:
 
 ```lua
 hl.bind("F8", hl.dsp.exec_cmd("yappr start"))
-hl.bind("F8", hl.dsp.exec_cmd("yappr stop"), { release = true })
+hl.bind("F8", hl.dsp.exec_cmd("yappr stop"),
+  { release = true, transparent = true, ignore_mods = true, non_consuming = true })
 hl.bind("SHIFT + F8", hl.dsp.exec_cmd("yappr cancel"))
 ```
+
+For a combination like Super + Ctrl + Space the lines on plain Hyprland are
+longer, so that it stops no matter which key you let go first. Take them from
+the Shortcuts page.
 
 If you'd rather press once to start and once to stop, bind `yappr toggle`.
 

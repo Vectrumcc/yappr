@@ -48,7 +48,7 @@ impl Main {
         t: &Theme,
         cx: &mut Context<Self>,
     ) -> (AnyElement, Vec<AnyElement>) {
-        let key = self.view.key().to_owned();
+        let key = self.key();
         let by_hand = matches!(gnome.shortcut, Shortcut::Missing | Shortcut::Refused);
         let (title, line) = match &gnome.shortcut {
             Shortcut::On { .. } => (
@@ -163,16 +163,16 @@ impl Main {
         let words = |words: String| text(words, 14.).text_color(t.ink);
         let right = div().flex().flex_none().items_center().gap(px(10.));
         let right = match &gnome.shortcut {
-            Shortcut::On { can_change, .. } => right
-                .child(words(v.key().to_owned()))
-                .when(*can_change, |s| {
+            Shortcut::On { can_change, .. } => {
+                right.child(words(self.key())).when(*can_change, |s| {
                     s.child(self.ask_gnome("Change", Fit::Small, Look::Soft, t))
-                }),
+                })
+            }
             Shortcut::Off | Shortcut::Refused => right
                 .child(
-                    parts::dropdown("key", v.settings.dictation.key.clone(), true, t)
+                    parts::dropdown("key", self.key(), true, t)
                         .relative()
-                        .w(px(180.))
+                        .w(px(280.))
                         .child(self.spots.mark("key"))
                         .on_click(
                             cx.listener(|this, _, window, cx| this.open_keys("key", window, cx)),
