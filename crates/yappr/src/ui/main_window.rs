@@ -5,6 +5,7 @@ use super::{
     dot_view::{Display, SmallDisplay},
     dots::{Scene, Small},
     history::HistoryPage,
+    inserting::Inserting,
     menu::{Dialog, Item, Menu, Next, Place, Previous, Toast},
     models::ModelsPage,
     parts::{self, Icon, bold, face, icon},
@@ -98,6 +99,7 @@ pub struct Main {
     pub playing: Option<i64>,
     pub history: HistoryPage,
     pub models: ModelsPage,
+    pub inserting: Inserting,
     /// The pairing code in Computers.
     pub code: Entity<InputState>,
     pub code_problem: Option<&'static str>,
@@ -209,6 +211,7 @@ impl Main {
             meter: cx.new(|cx| SmallDisplay::new(Small::Voice, false, 5., levels, cx)),
             history: HistoryPage::new(window, cx),
             models: ModelsPage::new(window, cx),
+            inserting: Inserting::new(&view, window, cx),
             core,
             view,
             page,
@@ -280,6 +283,7 @@ impl Main {
         }
         if wanted {
             self.load_microphones(cx);
+            self.look_for_tools(cx);
         }
     }
 

@@ -6,6 +6,7 @@ mod dictation;
 mod dot_view;
 mod dots;
 mod history;
+mod inserting;
 mod main_window;
 mod menu;
 mod models;
