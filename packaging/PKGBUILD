@@ -23,7 +23,9 @@ build() {
     # makepkg's flags are for this kind of processor only in name: they don't
     # contain -march=native, and the engine picks its fastest part at runtime.
     export CARGO_TARGET_DIR="$srcdir/target" YAPPR_RELEASE=1
-    cargo build --release --locked --workspace
+    # The Rust that pacman installed. One from rustup is often first in PATH and
+    # can be too old. cargo looks for rustc in PATH too, so name both.
+    RUSTC=/usr/bin/rustc /usr/bin/cargo build --release --locked --workspace
 }
 
 check() {
