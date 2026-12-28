@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Yappr
+GenericName=Dictation
+Comment=Turn what you say into text
+Exec=yappr
+Icon=yappr
+Terminal=false
+Categories=Utility;AudioVideo;Audio;
+Keywords=speech;voice;dictation;transcribe;microphone;
+StartupNotify=true
+StartupWMClass=yappr

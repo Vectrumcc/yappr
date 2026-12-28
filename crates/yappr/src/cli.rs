@@ -1,0 +1,239 @@
+use crate::{background, fakes};
+use anyhow::{Context, Result, bail};
+use std::{
+    io::{IsTerminal, Write},
+    path::Path,
+    process::ExitCode,
+    time::{Duration, Instant},
+};
+use yappr_core::{
+    audio,
+    catalog::{self, catalog},
+    download::Store,
+    engine::{self, CancelToken, LocalEngine},
+    ipc::{self, Command},
+    paths::Paths,
+    service, settings,
+    worker::{Engine as _, Problem, Speeds},
+};
+
+/// Prints a line. Whoever reads may stop early, as `head` does.
+macro_rules! say {
+    ($($words:tt)*) => {
+        if writeln!(std::io::stdout(), $($words)*).is_err() {
+            std::process::exit(0);
+        }
+    };
+}
+
+const HELP: &str = "\
+Yappr turns what you say into text, on this computer or another one of yours.
+
+yappr                    start, or show the window
+yappr --background       start without a window
+yappr start              start recording
+yappr stop               stop and insert the text
+yappr toggle             start or stop
+yappr cancel             throw the recording away
+yappr status             what Yappr is doing
+yappr transcribe FILE    print what is said in a WAV file
+  --model ID             with this model
+yappr models             the installed models
+  list [--all]           the installed models, or every one there is
+  install ID             download one
+  remove ID              delete one
+  use ID                 transcribe with this one
+yappr serve              let your other computers use this one
+yappr pair               print a code for another computer
+yappr pair CODE          use the computer this code comes from; with - instead
+                         of the code, it is read from the input
+yappr clients            the computers that may use this one
+  list
+  revoke NAME            stop letting one in
+yappr update             install a new version that is ready
+yappr quit               stop Yappr
+";
+
+pub fn run(args: &[String]) -> ExitCode {
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    match dispatch(&args) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("yappr: {e:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn dispatch(args: &[&str]) -> Result<()> {
+    let model = |id: &str| id.to_owned();
+    match args {
+        [] => background::run(true),
+        ["--background"] => background::run(false),
+        // The old app's names keep working in people's key bindings.
+        ["start"] => tell(&Command::Start),
+        ["stop"] => tell(&Command::Stop),
+        ["toggle" | "--toggle"] => tell(&Command::Toggle),
+        ["cancel" | "--cancel"] => tell(&Command::Cancel),
+        ["status"] => tell(&Command::Status),
+        ["update"] => tell(&Command::Update),
+        ["quit"] => tell(&Command::Quit),
+        ["transcribe", file] => transcribe(Path::new(file), None),
+        ["transcribe", file, "--model", id] | ["transcribe", "--model", id, file] => {
+            transcribe(Path::new(file), Some(id))
+        }
+        ["models"] | ["models", "list"] => {
+            if ask(&Command::Models)?.is_none() {
+                let store = store(&Paths::from_env()?);
+                let installed = store.installed(catalog());
+                installed.iter().for_each(|m| say!("{}", m.id));
+                if installed.is_empty() {
+                    say!("No models are installed.");
+                }
+            }
+            Ok(())
+        }
+        ["models", "list", "--all"] => {
+            for m in catalog().speech_models() {
+                let languages = match m.language_count() {
+                    1 => "1 language".to_owned(),
+                    n => format!("{n} languages"),
+                };
+                let limited = if m.non_commercial() {
+                    ", not for paid work"
+                } else {
+                    ""
+                };
+                let size = catalog::size(m.file().size);
+                say!("{:<42} {}, {languages}, {size}{limited}", m.id, m.name);
+            }
+            Ok(())
+        }
+        ["models", "install", id] => tell_running(&Command::Install { model: model(id) }),
+        ["models", "remove", id] => tell_running(&Command::Remove { model: model(id) }),
+        ["models", "use", id] => tell_running(&Command::Use { model: model(id) }),
+        ["serve"] => tell_running(&Command::Serve),
+        ["pair"] => tell_running(&Command::Pair),
+        // Without showing the code to everyone who can list processes.
+        ["pair", "-"] => {
+            let mut code = String::new();
+            std::io::stdin().read_line(&mut code)?;
+            let code = code.trim().to_owned();
+            tell_running(&Command::Join { code })
+        }
+        ["pair", code] => tell_running(&Command::Join { code: model(code) }),
+        ["clients"] | ["clients", "list"] => tell_running(&Command::Clients),
+        ["clients", "revoke", client] => tell_running(&Command::Revoke {
+            client: model(client),
+        }),
+        ["help" | "--help" | "-h"] => {
+            say!("{}", HELP.trim_end());
+            Ok(())
+        }
+        ["--version" | "-V" | "version"] => {
+            say!("yappr {}", yappr_core::version());
+            Ok(())
+        }
+        _ => bail!("that isn't a command; see: yappr help"),
+    }
+}
+
+/// Sends a command and prints the answer. `None` if Yappr isn't running.
+fn ask(command: &Command) -> Result<Option<()>> {
+    let live = std::io::stderr().is_terminal();
+    let answer = ipc::send(&Paths::from_env()?, command, |progress| {
+        if live {
+            eprint!("\r{progress}   ");
+            let _ = std::io::stderr().flush();
+        }
+    });
+    if live && matches!(command, Command::Install { .. }) {
+        eprintln!();
+    }
+    Ok(answer?.map(|text| {
+        if !text.is_empty() {
+            say!("{text}");
+        }
+    }))
+}
+
+fn tell(command: &Command) -> Result<()> {
+    if ask(command)?.is_some() {
+        return Ok(());
+    }
+    if std::os::unix::net::UnixStream::connect(Paths::from_env()?.old_socket()).is_ok() {
+        bail!("the old Yappr is still running; quit it from its tray icon, then start the new one");
+    }
+    bail!("Yappr isn't running; start it with: yappr")
+}
+
+/// The same for commands that are worth starting Yappr for.
+fn tell_running(command: &Command) -> Result<()> {
+    if ask(command)?.is_some() {
+        return Ok(());
+    }
+    if !service::start() {
+        // During a trial only the launcher knows which version should run.
+        let program = match fakes::installed(&Paths::from_env()?) {
+            Some(installed) => installed.launcher(),
+            None => std::env::current_exe()?,
+        };
+        std::process::Command::new(program)
+            .arg("--background")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .context("Yappr can't start")?;
+    }
+    let started = Instant::now();
+    while started.elapsed() < Duration::from_secs(10) {
+        std::thread::sleep(Duration::from_millis(100));
+        if ask(command)?.is_some() {
+            return Ok(());
+        }
+    }
+    bail!("Yappr didn't start")
+}
+
+fn store(paths: &Paths) -> Store {
+    Store::new(paths.models(), &fakes::model_host())
+}
+
+fn transcribe(file: &Path, model: Option<&str>) -> Result<()> {
+    let paths = Paths::from_env()?;
+    paths.create()?;
+    let store = store(&paths);
+    let (settings, _) = settings::load(&paths)?;
+    let id = model
+        .map(str::to_owned)
+        .or(settings.model.clone())
+        .context("no model is in use; pick one with --model, or: yappr models list --all")?;
+    let model = catalog()
+        .speech_models()
+        .find(|m| m.id == id)
+        .with_context(|| format!("there is no model called {id}; see: yappr models list --all"))?;
+    if !store.is_installed(model) {
+        bail!("{id} isn't installed; run: yappr models install {id}");
+    }
+    let pcm = audio::read_wav(file)?;
+    for device in engine::describe_devices() {
+        log::debug!("device: {device}");
+    }
+    let speeds = Speeds::new(std::collections::HashMap::new(), Box::new(|_, _, _| {}));
+    let mut engine = LocalEngine::new(store, paths.data.join("vad"), speeds);
+    engine.load(&id)?;
+    let started = Instant::now();
+    let text = engine
+        .transcribe(&id, &pcm, &settings.listen_for(), &CancelToken::new())
+        .map_err(|e| match Problem::from(e) {
+            Problem::OutOfMemory => anyhow::anyhow!("there isn't enough memory for this model"),
+            other => anyhow::anyhow!("the model failed: {other:?}"),
+        })?;
+    log::debug!("took {:.2} s", started.elapsed().as_secs_f64());
+    match text {
+        Some(text) => say!("{text}"),
+        None => eprintln!("Nobody speaks in this file."),
+    }
+    Ok(())
+}

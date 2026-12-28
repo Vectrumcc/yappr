@@ -1,19 +1,27 @@
 [workspace]
-resolver = "2"
-members = ["crates/yappr-core", "src-tauri"]
+resolver = "3"
+members = ["crates/yappr-core", "crates/yappr"]
 
 [workspace.package]
-edition = "2021"
-version = "0.2.8"
+edition = "2024"
+version = "1.0.0"
+license = "MIT"
 
 [workspace.dependencies]
 anyhow = "1"
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-toml = "1.1"
-tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-dirs = "6"
-regex = "1.13"
-ureq = { version = "3.4", features = ["json"] }
+log = "0.4"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+# The engine's numeric loops live in the native modules, but resampling and
+# the tests' WAV handling are slow enough unoptimised to be worth this.
+[profile.dev.package."*"]
+opt-level = 1
+
+[profile.release]
+strip = "debuginfo"
+lto = "thin"

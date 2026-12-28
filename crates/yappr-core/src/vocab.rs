@@ -1,18 +1,14 @@
 //! The dictation vocabulary: names, jargon and acronyms the ASR has never
 //! seen, corrected on the transcript before anything else reads it.
 //!
-//! Applied immediately after ASR rather than at the end of the pipeline, so
-//! that S1-mini and the guardrail both see the corrected text -- the
-//! normalizer produces better output when the terms in front of it are real
-//! words, and the guardrail's overlap check compares like with like.
-//!
-//! Two mechanisms, because one does not cover the other's cases. See
-//! [`crate::config::VocabularyConfig`].
+//! Applied on the computer that dictates, whichever one transcribed. Two
+//! mechanisms, because one does not cover the other's cases: see
+//! [`crate::settings::Vocabulary`].
 
-use crate::config::VocabularyConfig;
+use crate::settings::Vocabulary;
 
-/// One correction that actually fired, for the debug record.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+/// One correction that was made.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Substitution {
     pub from: String,
     pub to: String,
@@ -31,18 +27,24 @@ pub struct Applied {
 /// Exact replacements run first and their output is what fuzzy matching then
 /// sees, so a replacement is the way to override a term that would otherwise
 /// be matched loosely.
-pub fn apply(cfg: &VocabularyConfig, text: &str) -> Applied {
+pub fn apply(cfg: &Vocabulary, text: &str) -> Applied {
     let mut substitutions = Vec::new();
     if !cfg.enabled {
-        return Applied { text: text.to_string(), substitutions };
+        return Applied {
+            text: text.to_string(),
+            substitutions,
+        };
     }
     let replaced = apply_replacements(cfg, text, &mut substitutions);
     let text = apply_terms(cfg, &replaced, &mut substitutions);
-    Applied { text, substitutions }
+    Applied {
+        text,
+        substitutions,
+    }
 }
 
 fn apply_replacements(
-    cfg: &VocabularyConfig,
+    cfg: &Vocabulary,
     text: &str,
     substitutions: &mut Vec<Substitution>,
 ) -> String {
@@ -52,7 +54,7 @@ fn apply_replacements(
         let re = match regex::Regex::new(&pattern) {
             Ok(re) => re,
             Err(e) => {
-                tracing::warn!(from = %r.from, error = %e, "skipping unbuildable replacement");
+                log::warn!("skipping a vocabulary replacement that can't be used: {e}");
                 continue;
             }
         };
@@ -64,7 +66,11 @@ fn apply_replacements(
             })
             .into_owned();
         for hit in hits {
-            substitutions.push(Substitution { from: hit, to: r.to.clone(), fuzzy: false });
+            substitutions.push(Substitution {
+                from: hit,
+                to: r.to.clone(),
+                fuzzy: false,
+            });
         }
         out = replaced;
     }
@@ -81,16 +87,20 @@ fn apply_replacements(
 /// there is no word boundary after a `+` followed by a space.
 fn bounded_pattern(from: &str) -> String {
     let word = |c: char| c.is_alphanumeric() || c == '_';
-    let lead = if from.chars().next().is_some_and(word) { r"\b" } else { "" };
-    let trail = if from.chars().next_back().is_some_and(word) { r"\b" } else { "" };
+    let lead = if from.chars().next().is_some_and(word) {
+        r"\b"
+    } else {
+        ""
+    };
+    let trail = if from.chars().next_back().is_some_and(word) {
+        r"\b"
+    } else {
+        ""
+    };
     format!("(?i){lead}{}{trail}", regex::escape(from))
 }
 
-fn apply_terms(
-    cfg: &VocabularyConfig,
-    text: &str,
-    substitutions: &mut Vec<Substitution>,
-) -> String {
+fn apply_terms(cfg: &Vocabulary, text: &str, substitutions: &mut Vec<Substitution>) -> String {
     if cfg.max_error_ratio <= 0.0 || cfg.terms.is_empty() {
         return text.to_string();
     }
@@ -119,7 +129,7 @@ fn apply_terms(
 
 /// The closest term within its error budget, or `None` when the token is
 /// already correct, is too far from everything, or matches nothing.
-fn best_term<'a>(cfg: &'a VocabularyConfig, core: &str) -> Option<&'a String> {
+fn best_term<'a>(cfg: &'a Vocabulary, core: &str) -> Option<&'a String> {
     let core_lower = core.to_lowercase();
     let mut best: Option<(usize, &String)> = None;
 
@@ -185,20 +195,22 @@ fn split_off_punctuation(piece: &str) -> Option<(&str, &str, &str)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::Replacement;
+    use crate::settings::Replacement;
 
-    fn vocab(terms: &[&str], replacements: &[(&str, &str)]) -> VocabularyConfig {
-        VocabularyConfig {
+    fn vocab(terms: &[&str], replacements: &[(&str, &str)]) -> Vocabulary {
+        Vocabulary {
             terms: terms.iter().map(|s| s.to_string()).collect(),
             replacements: replacements
                 .iter()
-                .map(|(f, t)| Replacement { from: f.to_string(), to: t.to_string() })
+                .map(|(f, t)| Replacement {
+                    from: f.to_string(),
+                    to: t.to_string(),
+                })
                 .collect(),
-            ..VocabularyConfig::default()
+            ..Vocabulary::default()
         }
     }
 
-    /// The real misrecognition from `~/yappr/logs/20260828-094008-643.json`.
     #[test]
     fn an_exact_replacement_is_applied() {
         let out = apply(
@@ -251,7 +263,10 @@ mod tests {
 
     #[test]
     fn punctuation_around_a_matched_token_survives() {
-        let out = apply(&vocab(&["sanity.ventures"], &[]), "Schreib an (sanity.venture).");
+        let out = apply(
+            &vocab(&["sanity.ventures"], &[]),
+            "Schreib an (sanity.venture).",
+        );
         assert_eq!(out.text, "Schreib an (sanity.ventures).");
     }
 
@@ -266,7 +281,10 @@ mod tests {
 
     #[test]
     fn a_disabled_vocabulary_changes_nothing() {
-        let cfg = VocabularyConfig { enabled: false, ..vocab(&["Hyprland"], &[("a", "b")]) };
+        let cfg = Vocabulary {
+            enabled: false,
+            ..vocab(&["Hyprland"], &[("a", "b")])
+        };
         let out = apply(&cfg, "Ich nutze Hyperland.");
         assert_eq!(out.text, "Ich nutze Hyperland.");
         assert!(out.substitutions.is_empty());
@@ -274,7 +292,7 @@ mod tests {
 
     #[test]
     fn a_zero_error_ratio_keeps_replacements_but_stops_fuzzy_matching() {
-        let cfg = VocabularyConfig {
+        let cfg = Vocabulary {
             max_error_ratio: 0.0,
             ..vocab(&["Hyprland"], &[("taeglich", "täglich")])
         };
@@ -296,13 +314,17 @@ mod tests {
                     to: "Settings-GUI".into(),
                     fuzzy: false
                 },
-                Substitution { from: "Hyperland".into(), to: "Hyprland".into(), fuzzy: true },
+                Substitution {
+                    from: "Hyperland".into(),
+                    to: "Hyprland".into(),
+                    fuzzy: true
+                },
             ]
         );
     }
 
     /// A term the ASR got right is not a correction, and reporting it as one
-    /// would bury the corrections that matter in the debug record.
+    /// would bury the corrections that matter.
     #[test]
     fn a_term_transcribed_correctly_is_not_reported_as_a_correction() {
         let out = apply(&vocab(&["Hyprland"], &[]), "Ich nutze Hyprland.");

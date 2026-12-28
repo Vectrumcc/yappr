@@ -1,95 +1,168 @@
-use std::path::PathBuf;
+//! Where everything lives, following the XDG directories.
 
-const APP: &str = "yappr";
+use anyhow::{Context, Result};
+use std::{
+    fs,
+    io::Write,
+    os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
+    path::{Path, PathBuf},
+};
 
-fn xdg_runtime() -> PathBuf {
-    std::env::var_os("XDG_RUNTIME_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir)
+/// One installation's folders. Tests make their own.
+#[derive(Debug, Clone)]
+pub struct Paths {
+    pub config: PathBuf,
+    pub data: PathBuf,
+    pub state: PathBuf,
+    pub runtime: PathBuf,
 }
 
-pub fn config_dir() -> PathBuf {
-    dirs::config_dir().expect("no config dir").join(APP)
+impl Paths {
+    pub fn from_env() -> Result<Self> {
+        let home = PathBuf::from(std::env::var_os("HOME").context("HOME isn't set")?);
+        let dir = |variable: &str, default: &str| {
+            std::env::var_os(variable)
+                .map(PathBuf::from)
+                .filter(|p| p.is_absolute())
+                .unwrap_or_else(|| home.join(default))
+                .join("yappr")
+        };
+        let runtime = std::env::var_os("XDG_RUNTIME_DIR")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .unwrap_or_else(|| {
+                // A login without a session manager. Only this user's folder
+                // will do: a shared one would let others reach the socket.
+                PathBuf::from(format!("/run/user/{}", unsafe { libc::getuid() }))
+            });
+        Ok(Self {
+            config: dir("XDG_CONFIG_HOME", ".config"),
+            data: dir("XDG_DATA_HOME", ".local/share"),
+            state: dir("XDG_STATE_HOME", ".local/state"),
+            runtime,
+        })
+    }
+
+    /// Everything below one folder.
+    pub fn under(root: &Path) -> Self {
+        Self {
+            config: root.join("config"),
+            data: root.join("data"),
+            state: root.join("state"),
+            runtime: root.join("run"),
+        }
+    }
+
+    pub fn create(&self) -> Result<()> {
+        for dir in [
+            &self.config,
+            &self.data,
+            &self.state,
+            &self.models(),
+            &self.recordings(),
+        ] {
+            private_dir(dir)?;
+        }
+        Ok(())
+    }
+
+    pub fn settings(&self) -> PathBuf {
+        self.config.join("settings.toml")
+    }
+    pub fn database(&self) -> PathBuf {
+        self.data.join("yappr.db")
+    }
+    pub fn recordings(&self) -> PathBuf {
+        self.data.join("recordings")
+    }
+    pub fn models(&self) -> PathBuf {
+        self.data.join("models")
+    }
+    /// This computer's certificate and the credentials for paired ones.
+    pub fn identity(&self) -> PathBuf {
+        self.data.join("identity")
+    }
+    pub fn socket(&self) -> PathBuf {
+        self.runtime.join("yappr-1.sock")
+    }
+    pub fn lock(&self) -> PathBuf {
+        self.runtime.join("yappr-1.lock")
+    }
+    /// The old app's socket, to notice that it is still running.
+    pub fn old_socket(&self) -> PathBuf {
+        self.runtime.join("yappr.sock")
+    }
+    /// Where the old app kept its settings, newest place first.
+    pub fn old_settings(&self) -> [PathBuf; 2] {
+        [
+            self.state.join("config.toml"),
+            self.config.join("config.toml"),
+        ]
+    }
 }
 
-/// Spec §1: the config is written by the app and read by the app, so it lives
-/// with the app's other owned state (`wizard-done`, `rejections.jsonl`) rather
-/// than in `~/.config`, which is the directory a user is invited to edit.
-///
-/// The accepted consequence: dotfile-sync setups that cover `~/.config` and not
-/// `~/.local/state` stop carrying settings between machines.
-pub fn config_file() -> PathBuf {
-    state_dir().join("config.toml")
+pub fn private_dir(path: &Path) -> Result<()> {
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(path)
+        .with_context(|| format!("can't create {}", path.display()))?;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o700))
+        .with_context(|| format!("can't protect {}", path.display()))
 }
 
-/// Where the config lived until 2026-09-02. Read exactly once per start, by
-/// `config::migrate_from_legacy`, and never written. [`config_dir`] itself
-/// stays -- `hypr.rs` and [`autostart_desktop_file`] still need it.
-pub fn legacy_config_file() -> PathBuf {
-    config_dir().join("config.toml")
+/// Replaces `path` in one step, readable by this user only.
+pub fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
+    let dir = path.parent().context("no parent folder")?;
+    let name = path.file_name().context("no file name")?.to_string_lossy();
+    let temporary = dir.join(format!(".{name}.{}.tmp", std::process::id()));
+    let written = (|| {
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&temporary)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        fs::rename(&temporary, path)
+    })();
+    if written.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    written.with_context(|| format!("can't write {}", path.display()))
 }
 
-pub fn models_dir() -> PathBuf {
-    dirs::data_local_dir().expect("no data dir").join(APP).join("models")
-}
+#[cfg(test)]
+pub mod testing {
+    use super::*;
+    use std::sync::atomic::{AtomicU32, Ordering};
 
-/// Where the OpenClaw plugin is materialized before it is linked into
-/// OpenClaw (`src-tauri/src/openclaw.rs`).
-///
-/// Next to the models rather than in the state dir, because it is the same
-/// kind of thing: data this app installs, owns and overwrites, which the
-/// user neither edits nor loses settings by deleting. It has to be a real
-/// directory on disk that outlives the click -- `openclaw plugins install
-/// --link` records this path and loads the plugin from it on every OpenClaw
-/// start, so a temporary directory would work exactly once.
-pub fn openclaw_plugin_dir() -> PathBuf {
-    dirs::data_local_dir().expect("no data dir").join(APP).join("openclaw-plugin")
-}
+    /// A folder that disappears with the test.
+    pub struct Temp(pub PathBuf);
 
-pub fn state_dir() -> PathBuf {
-    dirs::state_dir()
-        .unwrap_or_else(|| dirs::data_local_dir().expect("no data dir").join("state"))
-        .join(APP)
-}
+    impl Temp {
+        #[allow(clippy::new_without_default)]
+        pub fn new() -> Self {
+            static NEXT: AtomicU32 = AtomicU32::new(0);
+            let n = NEXT.fetch_add(1, Ordering::Relaxed);
+            let dir = std::env::temp_dir().join(format!("yappr-test-{}-{n}", std::process::id()));
+            private_dir(&dir).unwrap();
+            Self(dir)
+        }
 
-pub fn log_file() -> PathBuf {
-    state_dir().join("yappr.log")
-}
+        pub fn paths(&self) -> Paths {
+            let paths = Paths::under(&self.0);
+            paths.create().unwrap();
+            paths
+        }
+    }
 
-pub fn rejections_file() -> PathBuf {
-    state_dir().join("rejections.jsonl")
-}
-
-/// Records that a human reached the last step of the setup wizard and clicked
-/// Fertig. An empty file: it carries one bit and no format, so there is
-/// nothing to version. Deliberately not a `config.toml` key -- that would
-/// have to join a `deny_unknown_fields` struct and then show up in the
-/// settings GUI as a setting nobody should touch.
-pub fn wizard_marker() -> PathBuf {
-    state_dir().join("wizard-done")
-}
-
-pub fn runtime_socket() -> PathBuf {
-    xdg_runtime().join("yappr.sock")
-}
-
-pub fn runtime_lock() -> PathBuf {
-    xdg_runtime().join("yappr.lock")
-}
-
-/// The XDG autostart entry (design doc §9, task 16). Deliberately **not**
-/// built on [`config_dir`]: `~/.config/autostart/` is a directory shared by
-/// every autostart-capable app on the system (on this machine it already
-/// holds, among others, `Handy.desktop` and `claude-desktop.desktop`), not a
-/// subdirectory namespaced under this app the way `config_file()`'s parent
-/// is. `xdg-autostart-generator` turns whatever `.desktop` files live here
-/// into systemd user units automatically -- this project authors no unit of
-/// its own.
-pub fn autostart_desktop_file() -> PathBuf {
-    dirs::config_dir()
-        .expect("no config dir")
-        .join("autostart")
-        .join("yappr.desktop")
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -97,40 +170,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn paths_are_namespaced_under_the_app_name() {
-        assert!(config_file().ends_with("yappr/config.toml"));
-        assert!(models_dir().ends_with("yappr/models"));
-        assert!(rejections_file().ends_with("yappr/rejections.jsonl"));
-    }
-
-    /// Spec §1. The two assertions are the whole of the move: the config sits
-    /// with the state this app owns, and the path it came *from* is still
-    /// computable so `config::migrate_from_legacy` can find a pre-2026-09-02
-    /// file exactly once.
-    #[test]
-    fn the_config_lives_in_the_state_dir_and_its_old_home_is_still_reachable() {
-        assert_eq!(config_file().parent(), wizard_marker().parent());
-        assert!(legacy_config_file().starts_with(config_dir()));
-        assert_ne!(config_file(), legacy_config_file());
-    }
-
-    /// `~/.config/autostart/` is a shared directory, not this app's own
-    /// namespaced subdirectory -- unlike every other path in this file, it
-    /// must sit as a sibling of [`config_dir`], not inside it. Computing the
-    /// path is safe to test directly (it is a pure function of
-    /// `dirs::config_dir()`); nothing here reads, writes, or creates it.
-    #[test]
-    fn the_autostart_entry_lives_beside_this_apps_config_dir_not_inside_it() {
-        let p = autostart_desktop_file();
-        assert!(p.ends_with("autostart/yappr.desktop"));
-        assert!(!p.starts_with(config_dir()));
-    }
-
-    #[test]
-    fn runtime_paths_follow_xdg_runtime_dir() {
-        // Not asserting the prefix (it varies by machine); assert the file names,
-        // which the daemon and ctl must agree on exactly.
-        assert_eq!(runtime_socket().file_name().unwrap(), "yappr.sock");
-        assert_eq!(runtime_lock().file_name().unwrap(), "yappr.lock");
+    fn files_and_folders_are_private() {
+        let temp = testing::Temp::new();
+        let paths = temp.paths();
+        write_private(&paths.settings(), b"x").unwrap();
+        let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&paths.settings()), 0o600);
+        assert_eq!(mode(&paths.recordings()), 0o700);
+        assert_eq!(fs::read_dir(&paths.config).unwrap().count(), 1);
     }
 }

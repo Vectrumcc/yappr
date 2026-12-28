@@ -1,0 +1,64 @@
+# Releasing a version
+
+GitHub builds and signs the archive when you push a version tag. Yappr
+only installs archives signed with your key, so you have to make one first.
+Until then it doesn't look for updates at all, and the release workflow stops
+before it builds anything.
+
+## Once: make the key
+
+You need [minisign](https://jedisct1.github.io/minisign/). On Arch:
+
+```bash
+sudo pacman -S minisign
+```
+
+Make a key pair without a password. The password would have to lie next to the
+key in GitHub anyway.
+
+```bash
+minisign -G -W -p yappr.pub -s yappr.key
+```
+
+1. **Public key.** Open `yappr.pub`. It has two lines. Add the second one, which
+   starts with `RW`, to the end of `assets/release-key.pub` and commit that.
+   Newer versions of minisign may offer another kind of key by default. Yappr
+   needs Ed25519, and those start with `RW`.
+2. **Private key.** On GitHub, open Settings → Secrets and variables → Actions →
+   New repository secret. Name it `MINISIGN_KEY` and paste all of `yappr.key`.
+3. Keep `yappr.key` somewhere safe, outside this repository. If you lose it,
+   installed copies can't update themselves any more and everyone has to install
+   by hand once. If someone else gets it, they can sign updates.
+
+Copies built before the public key was in the repository never update
+themselves, so commit it before your first release.
+
+## Each time
+
+1. Raise `version` in `Cargo.toml`, run `cargo check` so that `Cargo.lock`
+   follows, raise `pkgver` in `packaging/PKGBUILD`, and commit.
+2. Push that commit with a tag of the same version, such as `v1.1.0`:
+
+   ```bash
+   git tag v1.1.0 && git push origin v1.1.0
+   ```
+
+3. The workflow in `.github/workflows/release.yml` checks that tag and version
+   agree, runs the tests, builds, and makes a **draft** release with
+   `yappr-1.1.0-x86_64-linux.tar.gz` and its `.minisig`.
+4. Try that archive, then publish the draft. Only then do installed copies see
+   it.
+
+A version that isn't finished, such as `1.1.0-beta.1`, is never offered as an
+update.
+
+## What Yappr checks
+
+- The signature has to be made with the key it was built with.
+- The signed comment has to name exactly this version and `x86_64-linux`, so an
+  old archive can't pass as a new one.
+- The version has to be newer than the one running.
+- The new program has to start and say its version before anything changes.
+
+A paired computer that asks another one to update sends only a version number.
+The other one downloads and checks everything itself.

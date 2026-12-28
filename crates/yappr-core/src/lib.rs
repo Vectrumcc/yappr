@@ -1,26 +1,45 @@
-pub mod asr;
-pub mod capture;
-pub mod config;
-pub mod config_write;
-pub mod debug;
-pub mod desktop;
-pub mod finish;
-pub mod gnome;
-pub mod guardrail;
-pub mod hypr;
-pub mod inject;
-pub mod lang;
-pub mod libei;
-pub mod llama;
-pub mod models;
-pub mod normalize;
+//! Everything in Yappr that has no user interface.
+
+pub mod app;
+pub mod audio;
+pub mod catalog;
+pub mod clock;
+pub mod dictation;
+pub mod download;
+pub mod engine;
+pub mod history;
+pub mod insert;
+pub mod ipc;
+pub mod languages;
+pub mod machine;
+pub mod net;
 pub mod paths;
-pub mod pipeline;
-pub mod procutil;
-pub mod proto;
-pub mod realtime;
-pub mod server;
-pub mod style;
-pub mod vad;
+pub mod player;
+pub mod recommend;
+pub mod recorder;
+pub mod recording;
+pub mod repetition;
+pub mod report;
+pub mod service;
+pub mod settings;
+pub mod setup;
+pub mod shortcuts;
+pub mod subprocess;
+pub mod update;
+pub mod view;
 pub mod vocab;
-pub mod winclass;
+pub mod worker;
+
+/// This version of Yappr. Tests of the updater can pretend to be another one,
+/// but not in a finished build.
+pub fn version() -> &'static str {
+    #[cfg(debug_assertions)]
+    {
+        static PRETENDED: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+        let pretended = PRETENDED.get_or_init(|| std::env::var("YAPPR_TEST_VERSION").ok());
+        if let Some(version) = pretended {
+            return version;
+        }
+    }
+    env!("CARGO_PKG_VERSION")
+}

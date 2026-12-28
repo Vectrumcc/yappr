@@ -1,0 +1,142 @@
+# Decisions
+
+What the plan for Yappr 1.0 left open, what was chosen, and why. The first part
+lists what the old app could do that this one can't.
+
+## Gone since the old Yappr
+
+Left out on purpose for now:
+
+- AI clean-up with S1-mini, and the check that compared its answer with the
+  original. Only the part that removes a phrase repeated over and over is left.
+- Tray icon, and with it "Pause dictation". Closing the window leaves Yappr
+  running; "Quit" is in Settings.
+- The endpoint and plugin for OpenClaw.
+- Inserting through `ydotool`, `libei` or a script of your own.
+- Per-app styles.
+- The choice of theme. Yappr follows the system's light or dark mode.
+- A page for the vocabulary. It still works, from the settings file.
+
+Also missing, because the mockup doesn't have it or nothing needs it any more:
+
+- `--settings`, `--wizard`, `--debug`, `--subscribe`, `--reload`,
+  `--print-shortcuts`, `--purge-logs`, `--update-lock`, `--bench`, `--replay`.
+  The window, `yappr status` and Settings → Shortcuts take their place.
+- Debug recordings of every dictation. Nothing you say is written to a log.
+- Capital letters and full stops added by Yappr itself. Most of the new models
+  write them themselves.
+- Lines for Hyprland's old `.conf` format. Current Hyprland uses Lua.
+- X11, which the old one supported in part.
+- The old speech models. They are in another format. Their files stay.
+- The AppImage. There is an archive with an install script instead.
+
+The old design documents described code that is gone, so they are gone as well.
+They are in the git history before 1.0. `data/` is untouched.
+
+## Dictation
+
+- **Talking again while the last one is still being transcribed** starts a new
+  recording at once. The texts are inserted in the order they were spoken.
+- **Cancel** throws away the current recording. If there is none, it stops
+  everything that isn't at the cursor yet. Text that is being inserted can't be
+  stopped halfway.
+- **"Try again" in the history** puts the text into the history, not at the
+  cursor, because by then the cursor is somewhere else. "Retry" on the pill does
+  insert it.
+- **Pasting** uses Ctrl+Shift+V in terminals and Ctrl+V everywhere else, sent
+  with `wtype`. The clipboard is put back afterwards.
+- **The pill** opens a window only while it shows something, so an idle Yappr
+  can't be in the way of anything.
+- **If the desktop goes away**, for example when you log out with lingering on,
+  the process starts itself again without a window. GPUI can't move from one
+  desktop to the next.
+- A recording can be at most 30 minutes, also from the settings file, because
+  that is what a sharing computer accepts.
+
+## Models
+
+- **`dynamic-backends`** builds one engine module per kind of processor and
+  picks the best at runtime. This is how one build works without AVX and still
+  uses AVX2. Checked with an emulated processor of each kind.
+- Whisper and similar models get at most the length they allow. Longer
+  recordings are cut at pauses.
+- The "Small" filter shows models up to 550 MB.
+- A model stays in the list to download while one of your computers doesn't have
+  it. The one in use has no delete button.
+- For models that may not be used for work, Yappr suggests a free relative. You
+  can still download the other one.
+- The estimate for your hardware compares cores, clock speed and instruction set
+  with the computer in Handy's benchmark. For graphics cards, it knows the big
+  families. Once a model is installed, it's measured.
+
+## Several computers
+
+- Every message is JSON, and audio is sent as raw samples. Both sides say which
+  version of this they speak. One version apart works.
+- **Limits of a sharing computer:** 10 seconds to sign in, 32 callers that
+  haven't yet and 8 of them per address, 2 connections per paired computer,
+  8 recordings at once and an hour of sound together per connection, 30
+  minutes per recording, 256 KiB per message. Of the 16 places in the queue, 4
+  are kept for the computer's own dictations.
+- Wrong codes are limited to 8 per address in 5 minutes and 40 in total. Wrong
+  tokens aren't: they can't be guessed, and a computer that was removed keeps
+  trying its old one, which would lock it out of pairing again.
+- Someone in your network can still keep new connections out by calling all the
+  time. Nothing they send is used, and open connections stay.
+- Only one pairing code is valid at a time, and only while Yappr runs. It has a
+  checksum, so a typo is recognised without asking anyone.
+- The code contains `name.local` and up to four addresses. Later addresses are
+  learned while connected.
+- A client answers a lost connection within 12 seconds. A dictation gives up on
+  connecting after 2 seconds, and waits 60 seconds plus ten times its length for
+  the text.
+- If the desktop is known to be off and this computer may step in, it starts at
+  once and says so on the pill.
+
+## Setup
+
+- Someone who already paired a computer isn't asked for a code.
+- Leaving the key for later skips trying it out.
+- "Start when I log in" is on after setup. It can be turned off in Settings.
+- Closing the window keeps your answers. The questions continue next time.
+- "No sound yet" appears after 5 seconds of silence.
+
+## Updates
+
+- The launcher is a small shell script. Updates never replace it, so a broken
+  version can't stop it from going back.
+- A new version counts as working once it runs, has looked at the hardware and
+  survived 2 more seconds. It has 60 seconds for that.
+- Before the trial, the history and settings are copied. Recordings aren't,
+  because new versions don't change them.
+- If a new version is undone, dictations from its few seconds of trial aren't in
+  the history. Their text was inserted as usual.
+- Starting Yappr during a trial waits until the trial is decided. Quitting
+  during one puts it off to the next start.
+- A version that didn't start isn't tried again by itself, only with "Retry".
+- Building and signing a release happen on separate machines, so no library's
+  build script gets near the private key.
+- The previous version stays on disk. Older ones are deleted.
+- `yappr update` is an extra command for computers without a screen.
+- Releases are drafts at first, so that you can try them before anyone gets
+  them.
+
+## Looks
+
+- **Dots are drawn as shapes, not as small boxes.** GPUI moves boxes to whole
+  pixels, which made the dots uneven.
+- Where the mockup and the written sizes differ, the mockup won: section titles
+  are 17, the name next to the logo 24, page and dialog titles 26.
+- The light green for "connected" is a little darker than in the mockup, to
+  reach a contrast of 4.5 to 1.
+- Playing a recording uses `pw-play`, `paplay` or `aplay`, whichever is there.
+
+## Known problems
+
+- **GPUI stops if a keyboard reports a pressed key before its layout.** This
+  only happened with a pretended keyboard on a screen that had no real one. The
+  service starts Yappr again.
+- Lines like "ICU4X data error" in the log come from a text library and mean
+  nothing.
+- A program that runs as you can read your history and pairing keys. The files
+  are closed to other users, not to your own programs.

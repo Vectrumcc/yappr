@@ -1,0 +1,129 @@
+//! Stand-ins for hardware, so the finished program can be tested on a machine
+//! without a microphone or a desktop:
+//!
+//! - `YAPPR_TEST_MICROPHONE=speech.wav` plays a file instead of listening.
+//! - `YAPPR_TEST_OUTPUT=typed.txt` appends to a file instead of typing.
+//! - `YAPPR_TEST_ENGINE=words` always understands the same words, after
+//!   `YAPPR_TEST_ENGINE_SECONDS`.
+//! - `YAPPR_TEST_NAME=laptop` is what the computer calls itself.
+//! - `YAPPR_TEST_MODEL_HOST` downloads models from somewhere else. Their
+//!   checksums still have to match.
+//!
+//! Debug builds also have some for updates, see `pretended_updater`.
+
+use std::{env, fs, io::Write, path::PathBuf, time::Duration};
+use yappr_core::{
+    app::Parts,
+    download::MODEL_HOST,
+    insert::{Desktop, Inserter, Outcome},
+    net::{identity::about_this_computer, protocol::Kind},
+    paths::Paths,
+    recorder::{FileMicrophone, Microphone, SystemMicrophone},
+    settings::Insert,
+    update::{Times, Updater, install::Installed, release::Source},
+    worker::{Engine, fake::Fixed},
+};
+
+struct File(PathBuf);
+
+impl Inserter for File {
+    fn insert(&mut self, text: &str, _: Insert) -> Outcome {
+        let written = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.0)
+            .and_then(|mut f| f.write_all(text.as_bytes()));
+        match written {
+            Ok(()) => Outcome::Inserted,
+            Err(_) => Outcome::Failed,
+        }
+    }
+}
+
+pub fn model_host() -> String {
+    env::var("YAPPR_TEST_MODEL_HOST").unwrap_or_else(|_| MODEL_HOST.to_owned())
+}
+
+/// The folder the install script made, if this program is in it.
+pub fn installed(paths: &Paths) -> Option<Installed> {
+    #[cfg(debug_assertions)]
+    if let Some(folder) = env::var_os("YAPPR_TEST_FOLDER") {
+        return Installed::find(paths, &PathBuf::from(folder));
+    }
+    Installed::find(paths, env::current_exe().ok()?.parent()?)
+}
+
+/// Only a version that the install script put in its place updates itself.
+fn updater(paths: &Paths) -> Option<Updater> {
+    #[cfg(debug_assertions)]
+    if let Some(updater) = pretended_updater(paths) {
+        return Some(updater);
+    }
+    Some(Updater {
+        installed: installed(paths)?,
+        source: Source::official()?,
+        times: Times::default(),
+    })
+}
+
+/// Another key and another place for releases. Finished builds don't have
+/// this, so nobody can talk them into anything.
+#[cfg(debug_assertions)]
+fn pretended_updater(paths: &Paths) -> Option<Updater> {
+    let seconds = |name: &str, default: Duration| {
+        env::var(name)
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .map_or(default, Duration::from_secs_f64)
+    };
+    let usual = Times::default();
+    let key = env::var("YAPPR_TEST_UPDATE_KEY").ok()?;
+    let releases = env::var("YAPPR_TEST_RELEASES").ok()?;
+    Some(Updater {
+        installed: installed(paths)?,
+        source: Source::new(&releases, &key)?,
+        times: Times {
+            between_checks: seconds("YAPPR_TEST_CHECK_SECONDS", usual.between_checks),
+            idle: seconds("YAPPR_TEST_IDLE_SECONDS", usual.idle),
+            countdown: seconds("YAPPR_TEST_COUNTDOWN_SECONDS", usual.countdown),
+            patience: seconds("YAPPR_TEST_PATIENCE_SECONDS", usual.patience),
+        },
+    })
+}
+
+pub fn parts(paths: Paths) -> Parts {
+    let microphone: Box<dyn Microphone> = match env::var_os("YAPPR_TEST_MICROPHONE") {
+        Some(file) => Box::new(FileMicrophone::new(file.into())),
+        None => Box::new(SystemMicrophone::default()),
+    };
+    let inserter: Box<dyn Inserter> = match env::var_os("YAPPR_TEST_OUTPUT") {
+        Some(file) => Box::new(File(file.into())),
+        None => Box::new(Desktop::default()),
+    };
+    let takes = env::var("YAPPR_TEST_ENGINE_SECONDS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .map_or(Duration::from_millis(50), Duration::from_secs_f64);
+    let engine = env::var("YAPPR_TEST_ENGINE")
+        .ok()
+        .map(|words| Box::new(Fixed::new(&words, takes)) as Box<dyn Engine>);
+    let mut about = about_this_computer();
+    if let Ok(name) = env::var("YAPPR_TEST_NAME") {
+        about.kind = if name.contains("laptop") {
+            Kind::Laptop
+        } else {
+            Kind::Computer
+        };
+        about.name = name;
+    }
+    let updater = updater(&paths);
+    Parts {
+        about,
+        paths,
+        microphone,
+        inserter,
+        engine,
+        model_host: model_host(),
+        updater,
+    }
+}
