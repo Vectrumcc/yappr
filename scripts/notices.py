@@ -111,7 +111,7 @@ parts = [
 many others. `scripts/notices.py` puts this list together.""",
     "## Handy",
     """The list of speech models is `catalog.json` from `@handy-computer/models`
-0.5.0. How models are ranked follows Handy as well. https://handy.computer""",
+0.5.0. How models are ranked and graded follows Handy as well. https://handy.computer""",
     "MIT License\n\nCopyright (c) 2025 CJ Pais\n\n" + STANDARD["MIT"],
     "## transcribe.cpp",
     mit,

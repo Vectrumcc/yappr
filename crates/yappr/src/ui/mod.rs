@@ -5,6 +5,7 @@ mod computers;
 mod dictation;
 mod dot_view;
 mod dots;
+mod grades;
 mod history;
 mod main_window;
 mod menu;

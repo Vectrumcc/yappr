@@ -1,6 +1,7 @@
 //! Which speech models are where, and getting more of them.
 
 use super::{
+    grades::grades,
     main_window::Main,
     menu::{Choice, Item, act},
     parts::{self, Fit, Icon, Look, button, field, icon, icon_button, text},
@@ -33,6 +34,9 @@ pub struct ModelsPage {
 
 /// What counts as a small model.
 const SMALL: u64 = 550_000_000;
+
+/// Room for the buttons of a row, so that the grades of all rows line up.
+const BUTTONS: f32 = 126.;
 
 /// Where a model is or should go. `None` is this computer.
 pub type Where = Option<String>;
@@ -247,7 +251,11 @@ impl Main {
                         .text_color(t.ink_2),
                 )
             });
-        self.scrolling(self.title("Models", t, cx), body)
+        let mut title = self.title("Models", t, cx);
+        if !v.settings.languages.is_empty() {
+            title = title.child(self.grades_button(Fit::Small, t, cx));
+        }
+        self.scrolling(title, body)
     }
 
     fn installed_row(
@@ -301,8 +309,21 @@ impl Main {
                 known.map_or_else(String::new, facts),
                 t,
             ))
-            .children(use_it)
-            .children(delete)
+            .children(grades(&key, known, &self.view.settings.languages, t))
+            .child(self.row_end().children(use_it).children(delete))
+    }
+
+    /// Where a row's buttons go.
+    fn row_end(&self) -> Div {
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_end()
+            .gap(px(12.))
+            .when(!self.view.settings.languages.is_empty(), |s| {
+                s.min_w(px(BUTTONS))
+            })
     }
 
     fn ask_to_delete(
@@ -410,19 +431,29 @@ impl Main {
             }
             _ => parts::two_lines(model.name.clone(), below, t),
         };
-        let row = parts::row(t).pr(px(14.)).child(lines);
+        // In a small window the progress gets shorter before the name does.
+        let row = parts::row(t)
+            .pr(px(14.))
+            .child(lines.min_w(px(170.)))
+            .children(grades(
+                &format!("offer-{id}"),
+                Some(model),
+                &self.view.settings.languages,
+                t,
+            ));
         if let Some((place, download)) = running {
             let place = place.clone();
             return row
-                .child(parts::progress(
+                .child(div().w(px(180.)).min_w(px(48.)).child(parts::progress(
                     download.percent(),
-                    Some(180.),
+                    None,
                     12.,
                     t.field_in_row(),
                     t,
-                ))
+                )))
                 .child(
                     text(format!("{}%", download.percent()), 13.)
+                        .flex_none()
                         .w(px(36.))
                         .text_right()
                         .text_color(t.ink_2),
@@ -447,22 +478,24 @@ impl Main {
         }
         let spot = SharedString::from(format!("download-{id}"));
         row.child(
-            button(spot.clone(), Look::Soft, Fit::Small, t)
-                .relative()
-                .child(self.spots.mark(spot.clone()))
-                .child(icon(Icon::Download, 18.))
-                .child(if failed.is_some() {
-                    "Try again"
-                } else {
-                    "Download"
-                })
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    if model.non_commercial() {
-                        this.warn_about_licence(model, spot.clone(), window, cx);
+            self.row_end().child(
+                button(spot.clone(), Look::Soft, Fit::Small, t)
+                    .relative()
+                    .child(self.spots.mark(spot.clone()))
+                    .child(icon(Icon::Download, 18.))
+                    .child(if failed.is_some() {
+                        "Try again"
                     } else {
-                        this.choose_place(model, &spot, window, cx);
-                    }
-                })),
+                        "Download"
+                    })
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if model.non_commercial() {
+                            this.warn_about_licence(model, spot.clone(), window, cx);
+                        } else {
+                            this.choose_place(model, &spot, window, cx);
+                        }
+                    })),
+            ),
         )
     }
 

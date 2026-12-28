@@ -128,6 +128,11 @@ Face, checks them, and keeps them in `~/.local/share/yappr/models`.
 The graphics card is used when it works. After installing a model, Yappr
 measures once whether the card or the processor is faster and stays with that.
 
+Every model has a grade from A to F for each of your languages, like in Handy.
+An A makes very few mistakes, and an F gets much of it wrong. A dash means that
+the model doesn't know the language, a question mark that nobody measured it.
+With more than five languages there is one grade for all of them.
+
 A few models may not be used for work. Yappr says so before it downloads one.
 
 ## Using a second computer
