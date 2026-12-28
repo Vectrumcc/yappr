@@ -23,7 +23,8 @@ Also missing, because the mockup doesn't have it or nothing needs it any more:
   `--print-shortcuts`, `--purge-logs`, `--update-lock`, `--bench`, `--replay`.
   The window, `yappr status` and Settings → Shortcuts take their place.
 - Debug recordings of every dictation. Nothing you say is written to a log.
-- Capital letters and full stops added by Yappr itself. The new models do that.
+- Capital letters and full stops added by Yappr itself. Most of the new models
+  write them themselves.
 - Lines for Hyprland's old `.conf` format. Current Hyprland uses Lua.
 - X11, which the old one supported in part.
 - The old speech models. They are in another format. Their files stay.

@@ -10,12 +10,13 @@ use std::{
 };
 use yappr_core::{insert::Environment, subprocess};
 
-const NAMES: [&str; 5] = [
+const NAMES: [&str; 6] = [
     "WAYLAND_DISPLAY",
     "XDG_RUNTIME_DIR",
     "DISPLAY",
     "XDG_CURRENT_DESKTOP",
     "HYPRLAND_INSTANCE_SIGNATURE",
+    "SWAYSOCK",
 ];
 
 /// The variables of a Wayland session that answers. Takes a moment, so not

@@ -7,6 +7,7 @@ use crate::{
     settings::Insert,
     subprocess::{self, Output},
 };
+use serde_json::Value;
 use std::{process::Command, time::Duration};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -94,17 +95,29 @@ impl Desktop {
     }
 
     fn terminal_is_focused(&self) -> bool {
-        self.run(
-            "hyprctl",
-            &["-j", "activewindow"],
-            None,
-            Duration::from_secs(1),
-        )
-        .ok()
-        .and_then(|out| serde_json::from_slice::<serde_json::Value>(&out.stdout).ok())
-        .and_then(|window| Some(is_terminal(window.get("class")?.as_str()?)))
-        .unwrap_or(false)
+        let ask = |program: &str, arguments: &[&str]| {
+            let out = self.run(program, arguments, None, Duration::from_secs(1));
+            serde_json::from_slice::<Value>(&out.ok()?.stdout).ok()
+        };
+        let class = ask("hyprctl", &["-j", "activewindow"])
+            .and_then(|window| Some(window.get("class")?.as_str()?.to_owned()))
+            .or_else(|| focused_in_sway(&ask("swaymsg", &["-r", "-t", "get_tree"])?));
+        class.is_some_and(|c| is_terminal(&c))
     }
+}
+
+/// The class of the focused window somewhere in Sway's tree.
+fn focused_in_sway(node: &Value) -> Option<String> {
+    if node["focused"] == true {
+        let class = node["app_id"].as_str();
+        let class = class.or(node["window_properties"]["class"].as_str());
+        return class.map(str::to_owned);
+    }
+    ["nodes", "floating_nodes"]
+        .iter()
+        .filter_map(|n| node[n].as_array())
+        .flatten()
+        .find_map(focused_in_sway)
 }
 
 const TERMINALS: [&str; 16] = [
@@ -346,6 +359,18 @@ mod tests {
             Some("image/png")
         );
         assert_eq!(preferred_type("\n"), None);
+    }
+
+    #[test]
+    fn sway_knows_the_focused_window() {
+        let tree = serde_json::json!({ "focused": false, "nodes": [
+            { "focused": false, "app_id": "firefox", "nodes": [] },
+            { "focused": false, "nodes": [], "floating_nodes": [
+                { "focused": true, "app_id": null, "window_properties": { "class": "XTerm" } },
+            ]},
+        ]});
+        assert_eq!(focused_in_sway(&tree).as_deref(), Some("XTerm"));
+        assert_eq!(focused_in_sway(&serde_json::json!({})), None);
     }
 
     #[test]
