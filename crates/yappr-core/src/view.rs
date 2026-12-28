@@ -27,6 +27,8 @@ pub enum Notice {
     },
     /// Typing didn't work, so the text is on the clipboard.
     Copied,
+    /// It's there because the user wants it there.
+    OnClipboard,
     Microphone,
 }
 

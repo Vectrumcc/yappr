@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 use yappr_core::{
     app::Do,
     catalog::{catalog, size},
+    insert::can_type,
     languages,
     net::{client::PairError, protocol::Manage},
     recommend::{Alternative, Better, Recommendation, recommend},
@@ -48,6 +49,8 @@ fn missing_tools() -> Vec<&'static str> {
     [("wtype", "wtype"), ("wl-copy", "wl-clipboard")]
         .into_iter()
         .filter(|(program, _)| !is_installed(program))
+        // On some desktops others do its work.
+        .filter(|(program, _)| *program != "wtype" || !can_type())
         .map(|(_, package)| package)
         .collect()
 }

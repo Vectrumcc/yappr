@@ -10,10 +10,12 @@ use std::{
 };
 use yappr_core::{insert::Environment, subprocess};
 
-const NAMES: [&str; 6] = [
+const NAMES: [&str; 7] = [
     "WAYLAND_DISPLAY",
     "XDG_RUNTIME_DIR",
     "DISPLAY",
+    // For xdotool.
+    "XAUTHORITY",
     "XDG_CURRENT_DESKTOP",
     "HYPRLAND_INSTANCE_SIGNATURE",
     "SWAYSOCK",

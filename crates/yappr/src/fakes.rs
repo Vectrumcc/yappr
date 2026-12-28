@@ -15,11 +15,10 @@ use std::{env, fs, io::Write, path::PathBuf, time::Duration};
 use yappr_core::{
     app::Parts,
     download::MODEL_HOST,
-    insert::{Desktop, Inserter, Outcome},
+    insert::{Desktop, Inserter, Outcome, Way},
     net::{identity::about_this_computer, protocol::Kind},
     paths::Paths,
     recorder::{FileMicrophone, Microphone, SystemMicrophone},
-    settings::Insert,
     update::{Times, Updater, install::Installed, release::Source},
     worker::{Engine, fake::Fixed},
 };
@@ -27,7 +26,7 @@ use yappr_core::{
 struct File(PathBuf);
 
 impl Inserter for File {
-    fn insert(&mut self, text: &str, _: Insert) -> Outcome {
+    fn insert(&mut self, text: &str, _: &Way) -> Outcome {
         let written = fs::OpenOptions::new()
             .create(true)
             .append(true)
