@@ -4,6 +4,7 @@ use super::dots::Colours;
 use ashpd::desktop::settings::{ColorScheme, ReducedMotion, Settings};
 use futures::StreamExt;
 use gpui_kit::*;
+use yappr_core::grading::Letter;
 
 #[derive(Clone, Copy)]
 pub struct Theme {
@@ -152,6 +153,19 @@ impl Theme {
         }
     }
 
+    /// Behind a model's grade, and the grade itself. The best and the worst
+    /// letter are filled, so they stand out without the colour as well.
+    pub fn grade(&self, letter: Option<Letter>) -> (Hsla, Hsla) {
+        match letter {
+            Some(Letter::A) => (self.live, self.panel),
+            Some(Letter::B) => (self.live_soft, self.live),
+            Some(Letter::C) => (self.ring_soft, self.ring),
+            Some(Letter::D) => (self.danger_soft, self.danger),
+            Some(Letter::F) => (self.danger, self.panel),
+            None => (transparent_black(), self.ink_3),
+        }
+    }
+
     /// Text on the accent and on the cream circles, dark in both themes.
     pub fn on_accent(&self) -> Hsla {
         if self.dark { self.canvas } else { self.ink }
@@ -268,6 +282,7 @@ pub fn follow_desktop(cx: &mut App) {
 mod tests {
     use super::{Theme, c};
     use gpui_kit::{Hsla, Rgba};
+    use yappr_core::grading::Letter;
 
     /// How bright a colour looks, from 0 to 1.
     fn luminance(c: Rgba) -> f32 {
@@ -327,6 +342,21 @@ mod tests {
             for (name, text, soft, below) in pairs {
                 let contrast = contrast(text, soft, below);
                 assert!(contrast >= 4.5, "{name}, dark {}: {contrast:.2}", t.dark);
+            }
+        }
+    }
+
+    #[test]
+    fn all_grades_can_be_read() {
+        for t in [Theme::dark(), Theme::light()] {
+            for letter in Letter::ALL.map(Some).into_iter().chain([None]) {
+                let (soft, ink) = t.grade(letter);
+                let contrast = contrast(ink, soft, t.raised);
+                assert!(
+                    contrast >= 4.5,
+                    "{letter:?}, dark {}: {contrast:.2}",
+                    t.dark
+                );
             }
         }
     }

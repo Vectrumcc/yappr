@@ -14,11 +14,13 @@ No account, no cloud, no telemetry.
 ![The Dictation page](docs/screenshots/dark/dictation.png)
 
 Yappr is for Linux with Wayland, and made for Hyprland. Other compositors with
-layer-shell and virtual-keyboard support, such as Sway, should work too.
+layer-shell and virtual-keyboard support, such as Sway, should work too. So does
+[GNOME](#gnome), in its own way.
 
 - [Install](#install)
 - [First start](#first-start)
 - [The key](#the-key)
+- [GNOME](#gnome)
 - [Choosing a model](#choosing-a-model)
 - [Using a second computer](#using-a-second-computer)
 - [Updates](#updates)
@@ -119,6 +121,33 @@ While you speak, a small black pill at the bottom of the screen shows that
 Yappr is listening. It never takes the keyboard. Anything shorter than 0.3
 seconds is ignored, and a recording ends by itself after 5 minutes.
 
+## GNOME
+
+GNOME doesn't let apps press keys, listen for them or show something above other
+windows. Yappr asks for what it needs instead, and never changes GNOME's
+settings itself. You need `wl-clipboard`, but not `wtype`.
+
+**The key.** With GNOME 48 or newer, click "Ask GNOME" during setup or in
+Settings under Shortcuts. GNOME then asks you, and you can pick another key
+there. Holding it to talk works. Older versions can't tell when a key is let go:
+in GNOME's Settings, open Keyboard, then Custom Shortcuts, and add one that runs
+`yappr toggle`.
+
+**Text** goes straight into the text field that has the keyboard, through the
+interface screen readers use. GNOME hides text fields until this is on:
+
+```bash
+gsettings set org.gnome.desktop.interface toolkit-accessibility true
+```
+
+Reopen your apps afterwards. In terminals, and in apps that can't be reached this
+way, Yappr pastes. GNOME asks you once whether it may. If you say no, the text
+waits on the clipboard. "Allow" in Settings asks again.
+
+After pasting, the text stays on the clipboard. There is no pill. GNOME shows
+its own microphone sign while Yappr listens, and problems appear as
+notifications.
+
 ## Choosing a model
 
 Setup and the Models page recommend one for your languages and your computer.
@@ -128,6 +157,11 @@ Face, checks them, and keeps them in `~/.local/share/yappr/models`.
 
 The graphics card is used when it works. After installing a model, Yappr
 measures once whether the card or the processor is faster and stays with that.
+
+Every model has a grade from A to F for each of your languages, like in Handy.
+An A makes very few mistakes, and an F gets much of it wrong. A dash means that
+the model doesn't know the language, a question mark that nobody measured it.
+With more than five languages there is one grade for all of them.
 
 A few models may not be used for work. Yappr says so before it downloads one.
 
@@ -304,7 +338,7 @@ Hyprland doesn't find the command. Write the full path into the binding, such
 as `/home/you/.local/bin/yappr`.
 
 **The pill says "Copied instead".** The text couldn't be typed, so it's on your
-clipboard. Check that `wtype` is installed.
+clipboard. Check that `wtype` is installed. On GNOME, see [there](#gnome).
 
 **Characters go missing in one app.** Choose "Pasting" instead of "Typing" in
 Settings.

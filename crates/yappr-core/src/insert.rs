@@ -4,6 +4,8 @@
 //! every other process.
 
 use crate::{
+    desktop,
+    gnome::{insert::Gnome, memory::Memory},
     settings::Insert,
     subprocess::{self, Output},
 };
@@ -34,6 +36,8 @@ pub type Environment = Vec<(String, String)>;
 #[derive(Default)]
 pub struct Desktop {
     environment: Environment,
+    /// GNOME offers neither of the two for typing.
+    gnome: Gnome,
 }
 
 const CLIPBOARD_TIMEOUT: Duration = Duration::from_secs(5);
@@ -46,7 +50,16 @@ const LARGEST_CLIPBOARD: usize = 16 * 1024 * 1024;
 
 impl Desktop {
     pub fn new(environment: Environment) -> Self {
-        Self { environment }
+        Self {
+            environment,
+            gnome: Gnome::default(),
+        }
+    }
+
+    /// Remembers what GNOME has been asked.
+    pub fn remembering(mut self, memory: Memory) -> Self {
+        self.gnome = Gnome::new(memory);
+        self
     }
 
     fn command(&self, program: &str) -> Command {
@@ -139,7 +152,7 @@ const TERMINALS: [&str; 16] = [
     "tilix",
 ];
 
-fn is_terminal(class: &str) -> bool {
+pub(crate) fn is_terminal(class: &str) -> bool {
     let class = class.to_lowercase();
     // Omarchy opens its terminal tools with classes such as "org.omarchy.btop".
     TERMINALS.contains(&class.as_str()) || class.starts_with("org.omarchy.")
@@ -251,6 +264,12 @@ impl Inserter for Desktop {
     }
 
     fn insert(&mut self, text: &str, how: Insert) -> Outcome {
+        if desktop::is_gnome(&self.environment) {
+            let mut gnome = std::mem::take(&mut self.gnome);
+            let outcome = gnome.insert(&self.environment, text, how, &|text| self.copy(text));
+            self.gnome = gnome;
+            return outcome;
+        }
         if how == Insert::Paste {
             return paste(self, text, BEFORE_PASTE, BEFORE_RESTORE);
         }

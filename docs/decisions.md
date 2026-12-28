@@ -53,6 +53,32 @@ They are in the git history before 1.0. `data/` is untouched.
 - A recording can be at most 30 minutes, also from the settings file, because
   that is what a sharing computer accepts.
 
+## GNOME
+
+- **Text goes into the focused field through AT-SPI first,** then by pasting with
+  the keyboard of the RemoteDesktop portal, then it stays on the clipboard. The
+  next way is only tried if the one before certainly did nothing. If an app
+  doesn't answer, or says yes and the text doesn't show up, the text is copied
+  and nothing else is tried.
+- **The portal's keyboard only pastes.** Mutter leaves out letters that aren't on
+  the current keyboard layout, without an error.
+- **The clipboard isn't put back after pasting there.** GNOME never says whether a
+  paste worked, for example with a keyboard layout that has no V. So the text can
+  still be found.
+- If something is selected, Yappr pastes, because AT-SPI would insert next to the
+  selection instead of replacing it. If two apps say they have the keyboard,
+  neither gets the text through AT-SPI.
+- **Accessibility isn't turned on by Yappr.** It shows the line that does it. While
+  it's off, Yappr doesn't look at other apps at all.
+- **The key belongs to GNOME** once it has been granted, and can only be changed
+  there. Yappr asks for it when you click, never by itself.
+- **No pill.** A normal window on GNOME can take the keyboard, and the text would
+  end up in it. Problems become notifications.
+- The keyboard's session is opened for each paste and closed after it, or GNOME
+  would show that the screen is being controlled all the time. If you allow it
+  without letting GNOME remember, it stays open until Yappr quits.
+- The answers are in `~/.local/state/yappr/gnome.json`.
+
 ## Models
 
 - **`dynamic-backends`** builds one engine module per kind of processor and
@@ -65,6 +91,11 @@ They are in the git history before 1.0. `data/` is untouched.
   it. The one in use has no delete button.
 - For models that may not be used for work, Yappr suggests a free relative. You
   can still download the other one.
+- The grades from A to F have the limits of Handy's `@handy-computer/models`
+  0.5.0, with plus and minus, so both apps say the same. They come from the same
+  measurements as the recommendation but don't change it. The window shows only
+  letters and words, no percentages. More than five languages share one grade,
+  from the geometric mean of their mistakes.
 - The estimate for your hardware compares cores, clock speed and instruction set
   with the computer in Handy's benchmark. For graphics cards, it knows the big
   families. Once a model is installed, it's measured.
