@@ -438,6 +438,7 @@ impl Hub {
             || busy
             || answering
             || !self.stops.is_empty()
+            || self.moving_in.is_some()
             || self.last_use.elapsed() < updater.times.idle
         {
             return;

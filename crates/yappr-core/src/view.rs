@@ -145,6 +145,7 @@ pub struct View {
     /// The old Yappr is still running and in the way.
     pub old_app: bool,
     pub updates: Updates,
+    pub handy: crate::handy::Shown,
     pub quitting: bool,
     /// Quitting only to come back as another version.
     pub restarting: bool,

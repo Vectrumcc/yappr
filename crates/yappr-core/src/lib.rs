@@ -7,6 +7,7 @@ pub mod clock;
 pub mod dictation;
 pub mod download;
 pub mod engine;
+pub mod handy;
 pub mod history;
 pub mod insert;
 pub mod ipc;

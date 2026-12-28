@@ -1,6 +1,7 @@
 //! The process in the background. One thread owns every decision; slow work
 //! happens on others, which report back through the same queue.
 
+mod handy;
 mod updates;
 
 use crate::{
@@ -9,6 +10,7 @@ use crate::{
     dictation::{Action, Id, Input, Machine as Dictation},
     download::{self, DownloadError, Stop, Store},
     engine::{CancelToken, LocalEngine, Processor},
+    handy::{Found, Outcome as FromHandy, Places},
     history::History,
     insert::{Environment, Inserter, Outcome},
     ipc::{self, Command},
@@ -53,6 +55,8 @@ pub struct Parts {
     pub model_host: String,
     /// `None` if something else takes care of new versions.
     pub updater: Option<Updater>,
+    /// Where to look for Handy.
+    pub handy: Places,
 }
 
 type Change = Box<dyn FnOnce(&mut Settings) + Send>;
@@ -112,6 +116,11 @@ pub enum Do {
     /// Updates everything that still needs it.
     Update,
     UpdateLater,
+    /// Takes over Handy's models, and its settings if asked to.
+    TakeOver {
+        settings: bool,
+    },
+    StopTakingOver,
     /// The window system is up, or there is none.
     Ready,
     Dismiss,
@@ -157,6 +166,11 @@ enum Event {
     Paired(Result<Paired, PairError>, PairAnswer),
     Autostart(bool),
     OldApp(bool),
+    HandyFound(Option<Found>),
+    /// In percent.
+    MovingIn(u32),
+    /// `None` if it was stopped.
+    MovedIn(Option<FromHandy>),
 }
 
 type Watcher = Box<dyn Fn() + Send + Sync>;
@@ -236,7 +250,7 @@ impl App {
             let cache = parts.paths.data.join("vad");
             Box::new(LocalEngine::new(store.clone(), cache, speeds.clone()))
         });
-        let unload = Duration::from_secs(settings.dictation.unload_model_after_seconds.max(5));
+        let unload = unload_after(&settings);
         let worker = Worker::start(engine, settings.model.clone(), unload);
 
         let levels = Levels::default();
@@ -261,6 +275,7 @@ impl App {
             autostart: false,
             old_app: false,
             updates: Default::default(),
+            handy: Default::default(),
             quitting: false,
             restarting: false,
             settings,
@@ -299,6 +314,8 @@ impl App {
             runtime,
             history,
             updating,
+            handy: parts.handy,
+            moving_in: None,
             listening: false,
             trying: false,
             notice_until: None,
@@ -358,6 +375,10 @@ impl App {
             (code.to_string(), left)
         })
     }
+}
+
+fn unload_after(settings: &Settings) -> Duration {
+    Duration::from_secs(settings.dictation.unload_model_after_seconds.max(5))
 }
 
 enum Hear {
@@ -515,6 +536,9 @@ struct Hub {
     runtime: tokio::runtime::Runtime,
     history: Arc<Mutex<History>>,
     updating: updates::Updating,
+    handy: Places,
+    /// Stops taking over from Handy, while that runs.
+    moving_in: Option<Stop>,
     listening: bool,
     trying: bool,
     notice_until: Option<Instant>,
@@ -547,7 +571,10 @@ impl Hub {
             self.real,
         );
         let old_socket = self.paths.old_socket();
+        let (handy, store) = (self.handy.clone(), self.store.clone());
         spawn("look around", move || {
+            crate::handy::clean_up(&store);
+            let _ = events.send(Event::HandyFound(handy.look(catalog(), &store)));
             let _ = events.send(Event::OldApp(
                 std::os::unix::net::UnixStream::connect(old_socket).is_ok(),
             ));
@@ -691,6 +718,9 @@ impl Hub {
                 }
                 self.view.old_app = running;
             }
+            Event::HandyFound(found) => self.view.handy.found = found,
+            Event::MovingIn(percent) => self.moving_in(percent),
+            Event::MovedIn(outcome) => self.moved_in(outcome),
         }
     }
 
@@ -762,6 +792,8 @@ impl Hub {
                 let _ = self.update_everything();
             }
             Do::UpdateLater => self.updating.later(),
+            Do::TakeOver { settings } => self.take_over(settings),
+            Do::StopTakingOver => self.stop_taking_over(),
             Do::Ready => self.updating.ready(),
             Do::Dismiss => self.dismiss(),
             Do::Quit => self.quit(),
@@ -772,6 +804,7 @@ impl Hub {
         let _ = self.microphone.send(Hear::Stop { id: None });
         self.jobs.values().for_each(|j| j.cancel.cancel());
         self.stops.values().for_each(Stop::stop);
+        self.stop_taking_over();
         self.view.quitting = true;
     }
 
@@ -791,6 +824,10 @@ impl Hub {
         }
         if before.model != after.model {
             self.worker.use_model(after.model.clone());
+        }
+        let idle = |s: &Settings| s.dictation.unload_model_after_seconds;
+        if idle(&before) != idle(&after) {
+            self.worker.unload_after(unload_after(&after));
         }
         if before.listen_for() != after.listen_for() {
             self.get_detector();
