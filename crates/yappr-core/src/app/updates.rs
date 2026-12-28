@@ -431,7 +431,10 @@ impl Hub {
 
     fn update_when_idle(&mut self, updater: &Updater, busy: bool) {
         let answering = self.view.settings.setup.is_some();
-        if self.updating.run.is_some()
+        // A failed run for some other version doesn't stand in the way.
+        let taken =
+            |r: &Run| !r.is_over() || Some(&r.plan.version) == self.updating.waiting.as_ref();
+        if self.updating.run.as_ref().is_some_and(taken)
             || busy
             || answering
             || !self.stops.is_empty()
@@ -453,7 +456,10 @@ impl Hub {
             return Err("this Yappr doesn't update itself; use what you installed it with");
         }
         let times = self.updating.times();
-        if let Some(run) = &self.updating.run {
+        let waiting = self.updating.waiting.as_ref();
+        if let Some(run) = &self.updating.run
+            && (!run.is_over() || waiting.is_none_or(|w| *w <= run.plan.version))
+        {
             let version = run.plan.version.clone();
             if run.is_over() && run.show(Instant::now()).stage == Stage::Failed {
                 self.updating.kept.refused = None;
@@ -547,7 +553,13 @@ impl Hub {
             if !remote.is_connected() || remote.status.version.is_empty() {
                 continue;
             }
-            if run::is_at_least(&remote.status.version, version) {
+            // One that didn't start there isn't tried at every start of this
+            // computer again.
+            let hopeless = matches!(&remote.status.update, Update::Failed {
+                version: failed,
+                problem: UpdateProblem::DidntStart | UpdateProblem::NotPossible,
+            } if *failed == version.to_string());
+            if hopeless || run::is_at_least(&remote.status.version, version) {
                 done.push(id.clone());
             } else if self.updating.reminded.insert(id.clone())
                 && let Some(remote) = self.remotes.get(id)

@@ -22,12 +22,15 @@ use futures_util::{SinkExt, StreamExt};
 use std::{
     collections::HashMap,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 use tokio::{
     net::{TcpListener, TcpStream},
-    sync::{Notify, Semaphore, mpsc, watch},
+    sync::{Notify, OwnedSemaphorePermit, Semaphore, mpsc, watch},
     time::timeout,
 };
 use tokio_rustls::{TlsAcceptor, server::TlsStream};
@@ -50,10 +53,18 @@ pub const CODE_LIFETIME: Duration = Duration::from_secs(600);
 /// Nobody dictates longer than this in one go.
 pub const LONGEST_RECORDING: Duration = Duration::from_secs(1800);
 const SIGN_IN_TIME: Duration = Duration::from_secs(10);
-const MOST_CONNECTIONS: usize = 32;
-/// Recordings and transcriptions one client may have at the same time.
-const MOST_PER_CLIENT: usize = 8;
-/// Wrong codes or tokens, per address and in total, in `ATTEMPT_WINDOW`.
+/// Callers that haven't said who they are, in total and per address. They have
+/// places of their own, so strangers can't keep paired computers out for long.
+const MOST_STRANGERS: usize = 32;
+const STRANGERS_EACH: usize = 8;
+/// One in use, and one left over from before the network changed.
+const CONNECTIONS_EACH: usize = 2;
+/// Recordings and transcriptions per connection at the same time, and how
+/// much sound they may hold together.
+const MOST_AT_ONCE: usize = 8;
+const MOST_SOUND: Duration = Duration::from_secs(2 * LONGEST_RECORDING.as_secs());
+/// Wrong codes, per address and in total, in `ATTEMPT_WINDOW`. Tokens are too
+/// long to guess, and a computer that was removed keeps trying its old one.
 const ATTEMPTS_EACH: usize = 8;
 const ATTEMPTS_ALL: usize = 40;
 const ATTEMPT_WINDOW: Duration = Duration::from_secs(300);
@@ -76,10 +87,57 @@ struct Shared {
     status: watch::Receiver<Status>,
     code: Mutex<Option<OpenCode>>,
     /// Open connections by client.
-    connected: Mutex<HashMap<u64, (String, Arc<Notify>)>>,
+    connected: Mutex<HashMap<u64, (String, Arc<Bye>)>>,
+    /// Nobody may stay or come in any more.
+    closed: AtomicBool,
+    strangers: Mutex<HashMap<IpAddr, usize>>,
     failures: Mutex<Vec<(IpAddr, Instant)>>,
     /// Held by every connection that sends audio or waits for its text.
     working: Arc<()>,
+}
+
+/// Tells a connection to end.
+#[derive(Default)]
+struct Bye {
+    notify: Notify,
+    /// Its computer isn't paired any more.
+    removed: AtomicBool,
+}
+
+/// A place for someone who hasn't signed in yet.
+struct Stranger {
+    shared: Arc<Shared>,
+    ip: IpAddr,
+    _place: OwnedSemaphorePermit,
+}
+
+impl Stranger {
+    fn arrive(shared: &Arc<Shared>, places: &Arc<Semaphore>, ip: IpAddr) -> Option<Self> {
+        let place = places.clone().try_acquire_owned().ok()?;
+        let mut strangers = lock(&shared.strangers);
+        let here = strangers.entry(ip).or_default();
+        if *here >= STRANGERS_EACH {
+            return None;
+        }
+        *here += 1;
+        Some(Self {
+            shared: shared.clone(),
+            ip,
+            _place: place,
+        })
+    }
+}
+
+impl Drop for Stranger {
+    fn drop(&mut self) {
+        let mut strangers = lock(&self.shared.strangers);
+        if let Some(here) = strangers.get_mut(&self.ip) {
+            *here -= 1;
+            if *here == 0 {
+                strangers.remove(&self.ip);
+            }
+        }
+    }
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -119,6 +177,8 @@ impl Server {
             status,
             code: Mutex::default(),
             connected: Mutex::default(),
+            closed: AtomicBool::new(false),
+            strangers: Mutex::default(),
             failures: Mutex::default(),
             working: Arc::default(),
         });
@@ -171,11 +231,17 @@ impl Server {
         let known = self.shared.clients.remove(client)?;
         for (id, bye) in lock(&self.shared.connected).values() {
             if id == client {
-                bye.notify_one();
+                bye.removed.store(true, Ordering::Relaxed);
+                bye.notify.notify_one();
             }
         }
         self.shared.host.clients_changed();
         Ok(known)
+    }
+
+    #[cfg(test)]
+    pub fn connections(&self) -> usize {
+        lock(&self.shared.connected).len()
     }
 
     #[cfg(test)]
@@ -189,14 +255,16 @@ impl Server {
 impl Drop for Server {
     fn drop(&mut self) {
         self.accepting.abort();
+        // Before looking at the list: whoever joins it later sees this.
+        self.shared.closed.store(true, Ordering::SeqCst);
         for (_, bye) in lock(&self.shared.connected).values() {
-            bye.notify_one();
+            bye.notify.notify_one();
         }
     }
 }
 
 async fn accept(listener: TcpListener, acceptor: TlsAcceptor, shared: Arc<Shared>) {
-    let places = Arc::new(Semaphore::new(MOST_CONNECTIONS));
+    let places = Arc::new(Semaphore::new(MOST_STRANGERS));
     let mut number = 0;
     loop {
         number += 1;
@@ -208,14 +276,13 @@ async fn accept(listener: TcpListener, acceptor: TlsAcceptor, shared: Arc<Shared
                 continue;
             }
         };
-        let Ok(place) = places.clone().try_acquire_owned() else {
+        let ip = address.ip().to_canonical();
+        let Some(stranger) = Stranger::arrive(&shared, &places, ip) else {
             continue;
         };
         let (acceptor, shared) = (acceptor.clone(), shared.clone());
         tokio::spawn(async move {
-            let _place = place;
-            let ip = address.ip().to_canonical();
-            if let Err(e) = connection(stream, ip, acceptor, &shared, number).await {
+            if let Err(e) = connection(stream, stranger, acceptor, &shared, number).await {
                 log::debug!("connection {number} ended: {e:#}");
             }
             if lock(&shared.connected).remove(&number).is_some() {
@@ -230,6 +297,9 @@ pub(super) fn socket_config() -> WebSocketConfig {
         .max_message_size(Some(LARGEST_MESSAGE))
         .max_frame_size(Some(LARGEST_MESSAGE))
         .read_buffer_size(32 << 10)
+        // Without a limit, someone who sends pings and never reads the answers
+        // could fill the memory.
+        .max_write_buffer_size(1 << 20)
 }
 
 async fn send(socket: &mut Socket, message: &ToClient) -> Result<()> {
@@ -251,7 +321,7 @@ async fn receive(socket: &mut Socket) -> Result<ToServer> {
 
 async fn connection(
     stream: TcpStream,
-    ip: IpAddr,
+    stranger: Stranger,
     acceptor: TlsAcceptor,
     shared: &Arc<Shared>,
     number: u64,
@@ -261,12 +331,24 @@ async fn connection(
         let stream = acceptor.accept(stream).await?;
         let mut socket =
             tokio_tungstenite::accept_async_with_config(stream, Some(socket_config())).await?;
-        let client = sign_in(&mut socket, ip, shared).await?;
+        let client = sign_in(&mut socket, stranger.ip, shared).await?;
         anyhow::Ok((socket, client))
     };
     let (socket, client) = timeout(SIGN_IN_TIME, signing_in).await??;
-    let bye = Arc::new(Notify::new());
-    lock(&shared.connected).insert(number, (client.clone(), bye.clone()));
+    drop(stranger);
+    let bye = Arc::new(Bye::default());
+    {
+        let mut connected = lock(&shared.connected);
+        connected.insert(number, (client.clone(), bye.clone()));
+        let mut mine: Vec<_> = connected.iter().filter(|(_, c)| c.0 == client).collect();
+        mine.sort_by_key(|(number, _)| **number);
+        for (_, (_, old)) in mine.iter().rev().skip(CONNECTIONS_EACH) {
+            old.notify.notify_one();
+        }
+    }
+    if shared.closed.load(Ordering::SeqCst) {
+        bail!("not shared any more");
+    }
     // Removed while signing in.
     if !shared.clients.list().iter().any(|c| c.id == client) {
         bail!("removed");
@@ -281,13 +363,13 @@ async fn connection(
     };
     let result = session.run(socket, &bye).await;
     // Nobody is left to read the text.
-    session.jobs.values().for_each(CancelToken::cancel);
+    session.jobs.values().for_each(|(job, _)| job.cancel());
     result
 }
 
 /// Finds out who is calling. Audio isn't accepted before this is done.
 async fn sign_in(socket: &mut Socket, ip: IpAddr, shared: &Shared) -> Result<String> {
-    let ToServer::Hello { protocol, version } = receive(socket).await? else {
+    let ToServer::Hello { protocol, .. } = receive(socket).await? else {
         bail!("it didn't say hello");
     };
     let hello = ToClient::Hello {
@@ -296,14 +378,15 @@ async fn sign_in(socket: &mut Socket, ip: IpAddr, shared: &Shared) -> Result<Str
     };
     send(socket, &hello).await?;
     if let Err(reason) = compatible(protocol) {
-        log::warn!("a computer with Yappr {version} can't connect: the versions are too far apart");
+        // Not the version it says it has: a stranger could write anything.
+        log::debug!("the versions are too far apart");
         return refuse(socket, reason).await;
-    }
-    if too_many_failures(shared, ip) {
-        return refuse(socket, Refusal::TooManyAttempts).await;
     }
     let (client, credentials) = match receive(socket).await? {
         ToServer::Pair { secret, about } => {
+            if too_many_failures(shared, ip) {
+                return refuse(socket, Refusal::TooManyAttempts).await;
+            }
             if !use_code(shared, &secret) {
                 lock(&shared.failures).push((ip, Instant::now()));
                 return refuse(socket, Refusal::BadCode).await;
@@ -319,7 +402,6 @@ async fn sign_in(socket: &mut Socket, ip: IpAddr, shared: &Shared) -> Result<Str
         } => {
             let given = Credentials { client, token };
             if !shared.clients.check(&given) {
-                lock(&shared.failures).push((ip, Instant::now()));
                 return refuse(socket, Refusal::NotPaired).await;
             }
             shared.clients.used(&given.client, Some(about));
@@ -383,12 +465,13 @@ struct Session {
     shared: Arc<Shared>,
     client: String,
     recordings: HashMap<u64, Incoming>,
-    jobs: HashMap<u64, CancelToken>,
+    /// With the number of samples.
+    jobs: HashMap<u64, (CancelToken, usize)>,
     working: Option<Arc<()>>,
 }
 
 impl Session {
-    async fn run(&mut self, mut socket: Socket, bye: &Notify) -> Result<()> {
+    async fn run(&mut self, mut socket: Socket, bye: &Bye) -> Result<()> {
         let (answers, mut answered) = mpsc::unbounded_channel::<(u64, Answer)>();
         let mut status = self.shared.status.clone();
         let first = status.borrow_and_update().clone();
@@ -397,8 +480,11 @@ impl Session {
             let idle = self.recordings.is_empty() && self.jobs.is_empty();
             self.working = (!idle).then(|| self.shared.working.clone());
             tokio::select! {
-                () = bye.notified() => {
-                    let _ = send(&mut socket, &ToClient::Refused { reason: Refusal::NotPaired }).await;
+                () = bye.notify.notified() => {
+                    if bye.removed.load(Ordering::Relaxed) {
+                        let reason = Refusal::NotPaired;
+                        let _ = send(&mut socket, &ToClient::Refused { reason }).await;
+                    }
                     let _ = socket.close(None).await;
                     return Ok(());
                 }
@@ -439,7 +525,7 @@ impl Session {
         match message {
             ToServer::Start { id, languages } => {
                 self.forget(id);
-                if self.recordings.len() + self.jobs.len() >= MOST_PER_CLIENT {
+                if self.recordings.len() + self.jobs.len() >= MOST_AT_ONCE {
                     let problem = Problem::Busy;
                     return Some(ToClient::Failed { id, problem });
                 }
@@ -457,7 +543,7 @@ impl Session {
                 }
                 self.shared.clients.used(&self.client, None);
                 let cancel = CancelToken::new();
-                self.jobs.insert(id, cancel.clone());
+                self.jobs.insert(id, (cancel.clone(), recording.pcm.len()));
                 let answers = answers.clone();
                 self.shared.host.transcribe(Job {
                     pcm: Arc::new(recording.pcm),
@@ -486,13 +572,15 @@ impl Session {
 
     fn forget(&mut self, id: u64) {
         self.recordings.remove(&id);
-        if let Some(cancel) = self.jobs.remove(&id) {
+        if let Some((cancel, _)) = self.jobs.remove(&id) {
             cancel.cancel();
         }
     }
 
     fn audio(&mut self, bytes: &[u8]) -> Result<Option<ToClient>> {
         let (id, pcm) = decode_audio(bytes).context("damaged audio")?;
+        let recordings = self.recordings.values().map(|r| r.pcm.len());
+        let all: usize = recordings.chain(self.jobs.values().map(|j| j.1)).sum();
         // Audio for something already cancelled may still be on its way.
         let Some(recording) = self.recordings.get_mut(&id) else {
             return Ok(None);
@@ -500,6 +588,11 @@ impl Session {
         if recording.pcm.len() + pcm.len() > audio::samples(LONGEST_RECORDING.as_secs_f64()) {
             self.recordings.remove(&id);
             let problem = Problem::TooLong;
+            return Ok(Some(ToClient::Failed { id, problem }));
+        }
+        if all + pcm.len() > audio::samples(MOST_SOUND.as_secs_f64()) {
+            self.recordings.remove(&id);
+            let problem = Problem::Busy;
             return Ok(Some(ToClient::Failed { id, problem }));
         }
         recording.pcm.extend(pcm);

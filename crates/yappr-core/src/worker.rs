@@ -129,6 +129,8 @@ impl Speeds {
 
 /// Waiting dictations, at most. More would mean minutes of delay.
 pub const LONGEST_QUEUE: usize = 16;
+/// Of these, places that only this computer's own dictations get.
+const RESERVED: usize = 4;
 
 #[derive(Default)]
 struct State {
@@ -183,10 +185,19 @@ impl Worker {
 
     /// Puts a dictation at the end of the line.
     pub fn submit(&self, job: Job) {
+        self.queue(job, LONGEST_QUEUE);
+    }
+
+    /// The same for a paired computer.
+    pub fn submit_for_others(&self, job: Job) {
+        self.queue(job, LONGEST_QUEUE - RESERVED);
+    }
+
+    fn queue(&self, job: Job, most: usize) {
         let mut state = self.0.lock();
         let problem = if state.model.is_none() {
             Problem::NoModel
-        } else if state.jobs.len() >= LONGEST_QUEUE {
+        } else if state.jobs.len() >= most {
             Problem::Busy
         } else {
             if let Some(measuring) = &state.measuring {

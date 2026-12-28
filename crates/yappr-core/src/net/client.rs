@@ -129,6 +129,18 @@ pub struct Remote {
 }
 
 impl Remote {
+    /// Signs in once more, next to the connection this keeps.
+    #[cfg(test)]
+    pub(super) async fn sign_in_again(&self) -> Result<impl Sized + use<>, PairError> {
+        let server = lock(&self.shared.server).clone();
+        let hello = ToServer::SignIn {
+            client: server.credentials.client.clone(),
+            token: server.credentials.token.clone(),
+            about: self.shared.about.clone(),
+        };
+        connect(server.addresses.clone(), unhex(&server.fingerprint), hello).await
+    }
+
     pub fn start(
         runtime: &Handle,
         server: Server,

@@ -73,9 +73,16 @@ They are in the git history before 1.0. `data/` is untouched.
 
 - Every message is JSON, and audio is sent as raw samples. Both sides say which
   version of this they speak. One version apart works.
-- **Limits of a sharing computer:** 10 seconds to sign in, 32 connections, 8
-  recordings at once per computer, 30 minutes per recording, 256 KiB per
-  message, 8 failed attempts per address in 5 minutes and 40 in total.
+- **Limits of a sharing computer:** 10 seconds to sign in, 32 callers that
+  haven't yet and 8 of them per address, 2 connections per paired computer,
+  8 recordings at once and an hour of sound together per connection, 30
+  minutes per recording, 256 KiB per message. Of the 16 places in the queue, 4
+  are kept for the computer's own dictations.
+- Wrong codes are limited to 8 per address in 5 minutes and 40 in total. Wrong
+  tokens aren't: they can't be guessed, and a computer that was removed keeps
+  trying its old one, which would lock it out of pairing again.
+- Someone in your network can still keep new connections out by calling all the
+  time. Nothing they send is used, and open connections stay.
 - Only one pairing code is valid at a time, and only while Yappr runs. It has a
   checksum, so a typo is recognised without asking anyone.
 - The code contains `name.local` and up to four addresses. Later addresses are
@@ -102,7 +109,13 @@ They are in the git history before 1.0. `data/` is untouched.
   survived 2 more seconds. It has 60 seconds for that.
 - Before the trial, the history and settings are copied. Recordings aren't,
   because new versions don't change them.
+- If a new version is undone, dictations from its few seconds of trial aren't in
+  the history. Their text was inserted as usual.
+- Starting Yappr during a trial waits until the trial is decided. Quitting
+  during one puts it off to the next start.
 - A version that didn't start isn't tried again by itself, only with "Retry".
+- Building and signing a release happen on separate machines, so no library's
+  build script gets near the private key.
 - The previous version stays on disk. Older ones are deleted.
 - `yappr update` is an extra command for computers without a screen.
 - Releases are drafts at first, so that you can try them before anyone gets

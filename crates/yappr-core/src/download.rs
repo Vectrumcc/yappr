@@ -61,6 +61,8 @@ pub fn agent() -> ureq::Agent {
         .user_agent("yappr")
         .timeout_connect(Some(Duration::from_secs(20)))
         .timeout_recv_response(Some(Duration::from_secs(60)))
+        // A connection that died while the laptop slept says nothing.
+        .timeout_per_read(Some(Duration::from_secs(30)))
         .http_status_as_error(false)
         .build()
         .into()

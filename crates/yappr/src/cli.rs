@@ -45,7 +45,8 @@ yappr models             the installed models
   use ID                 transcribe with this one
 yappr serve              let your other computers use this one
 yappr pair               print a code for another computer
-yappr pair CODE          use the computer this code comes from
+yappr pair CODE          use the computer this code comes from; with - instead
+                         of the code, it is read from the input
 yappr clients            the computers that may use this one
   list
   revoke NAME            stop letting one in
@@ -113,6 +114,13 @@ fn dispatch(args: &[&str]) -> Result<()> {
         ["models", "use", id] => tell_running(&Command::Use { model: model(id) }),
         ["serve"] => tell_running(&Command::Serve),
         ["pair"] => tell_running(&Command::Pair),
+        // Without showing the code to everyone who can list processes.
+        ["pair", "-"] => {
+            let mut code = String::new();
+            std::io::stdin().read_line(&mut code)?;
+            let code = code.trim().to_owned();
+            tell_running(&Command::Join { code })
+        }
         ["pair", code] => tell_running(&Command::Join { code: model(code) }),
         ["clients"] | ["clients", "list"] => tell_running(&Command::Clients),
         ["clients", "revoke", client] => tell_running(&Command::Revoke {
@@ -165,7 +173,12 @@ fn tell_running(command: &Command) -> Result<()> {
         return Ok(());
     }
     if !service::start() {
-        std::process::Command::new(std::env::current_exe()?)
+        // During a trial only the launcher knows which version should run.
+        let program = match fakes::installed(&Paths::from_env()?) {
+            Some(installed) => installed.launcher(),
+            None => std::env::current_exe()?,
+        };
+        std::process::Command::new(program)
             .arg("--background")
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())

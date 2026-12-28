@@ -30,7 +30,8 @@ impl Installed {
             .then_some(installed)
     }
 
-    fn launcher(&self) -> PathBuf {
+    /// What starts the right version, even during a trial.
+    pub fn launcher(&self) -> PathBuf {
         self.app.join("launcher")
     }
     fn trial(&self) -> PathBuf {
@@ -98,6 +99,18 @@ impl Installed {
         fs::read_to_string(self.trying()).is_ok_and(|t| t.lines().next() == Some(crate::version()))
     }
 
+    /// Quitting early says nothing about whether this version works. Without
+    /// this the launcher would take it for a failure and go back.
+    pub fn postpone(&self) {
+        if self.is_trial()
+            && let Err(e) =
+                write_private(&self.trial(), format!("{}\n", crate::version()).as_bytes())
+                    .and_then(|()| Ok(fs::remove_file(self.trying())?))
+        {
+            log::warn!("the trial can't be put off: {e:#}");
+        }
+    }
+
     /// The running version works, so it stays.
     pub fn confirm(&self) -> Result<()> {
         let before = fs::read_link(self.current())
@@ -123,7 +136,8 @@ impl Installed {
     pub fn take_failed(&self) -> Option<Version> {
         let text = fs::read_to_string(self.failed()).ok()?;
         let _ = fs::remove_file(self.failed());
-        let _ = fs::remove_dir_all(self.backup());
+        // Only if it's empty. Otherwise something couldn't be put back.
+        let _ = fs::remove_dir(self.backup());
         let version = text.lines().next()?.parse().ok()?;
         self.remove(&version);
         Some(version)

@@ -10,7 +10,7 @@ use std::{
     fs,
     io::{BufRead, BufReader, Cursor, Write},
     net::{TcpListener, TcpStream},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
 
@@ -376,6 +376,54 @@ fn a_power_cut_during_the_trial_is_undone() {
     laptop.start();
     until_says(&laptop, "Yappr 1.0.0: ready");
     until_says(&laptop, "failed on laptop (DidntStart)");
+    assert_eq!(laptop.history().len(), 1);
+}
+
+#[test]
+fn quitting_during_the_trial_is_not_a_failure() {
+    let github = GitHub::new();
+    github.release(NEW, &pretend(NEW));
+    let mut laptop = github.computer("laptop");
+    laptop.start();
+    until_says(&laptop, "is ready");
+    laptop.run(&["update"]);
+    until_says(&laptop, "Yappr 1.1.0");
+    let app = laptop.paths().data.join("app");
+    assert!(app.join("trying").exists());
+    laptop.run(&["quit"]);
+    assert!(laptop.wait_for_exit());
+    assert!(app.join("trial").exists() && !app.join("trying").exists());
+    assert_eq!(current(&laptop), PathBuf::from("versions/1.0.0"));
+    laptop.start();
+    until_says(&laptop, "Yappr 1.1.0: ready");
+    until("the end of the trial", 20., || {
+        (current(&laptop) == Path::new("versions/1.1.0")).then_some(())
+    });
+}
+
+#[test]
+fn nobody_gets_in_the_way_of_a_trial() {
+    let github = GitHub::new();
+    // Slow to start, so everyone else would be faster.
+    let slow = pretend(NEW).replacen('\n', "\nsleep 2\n", 1);
+    github.release(NEW, &slow);
+    let mut laptop = github.computer("laptop");
+    laptop.start();
+    laptop.dictate(0.6);
+    laptop.until_typed("Words from laptop.");
+    until_says(&laptop, "is ready");
+    laptop.run(&["update"]);
+    let trying = laptop.paths().data.join("app/trying");
+    until("the trial", 20., || trying.exists().then_some(()));
+    // The app's icon, and a command that starts Yappr if it isn't running.
+    std::thread::scope(|scope| {
+        let icon = scope.spawn(|| laptop.try_run(&["--background"]));
+        let command = scope.spawn(|| laptop.try_run(&["serve"]));
+        assert!(icon.join().unwrap().status.success());
+        assert!(command.join().unwrap().status.success());
+    });
+    assert_eq!(current(&laptop), PathBuf::from("versions/1.1.0"));
+    until_says(&laptop, "Yappr 1.1.0: ready");
     assert_eq!(laptop.history().len(), 1);
 }
 

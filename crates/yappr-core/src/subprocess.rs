@@ -53,8 +53,18 @@ pub fn run(mut command: Command, stdin: Option<&[u8]>, timeout: Duration) -> io:
     let stderr = child.stderr.take().map(collect);
     loop {
         if let Some(status) = child.try_wait()? {
-            std::thread::sleep(Duration::from_millis(10));
-            let take = |buffer: Option<Arc<Mutex<Vec<u8>>>>| {
+            // On a busy computer the rest of the output takes a moment. A
+            // program that says nothing may have left a child behind.
+            let ended = Instant::now();
+            while !(is_done(&stdout) && is_done(&stderr)) {
+                let quiet = is_empty(&stdout) && is_empty(&stderr);
+                let patience = if quiet { 30 } else { 1000 };
+                if ended.elapsed() >= Duration::from_millis(patience) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            let take = |buffer: Collected| {
                 buffer.map_or_else(Vec::new, |b| {
                     b.lock().map(|b| b.clone()).unwrap_or_default()
                 })
@@ -75,6 +85,19 @@ pub fn run(mut command: Command, stdin: Option<&[u8]>, timeout: Duration) -> io:
         }
         std::thread::sleep(Duration::from_millis(5));
     }
+}
+
+type Collected = Option<Arc<Mutex<Vec<u8>>>>;
+
+/// The thread that fills it lets go of it at the end.
+fn is_done(buffer: &Collected) -> bool {
+    buffer.as_ref().is_none_or(|b| Arc::strong_count(b) == 1)
+}
+
+fn is_empty(buffer: &Collected) -> bool {
+    buffer
+        .as_ref()
+        .is_none_or(|b| b.lock().is_ok_and(|b| b.is_empty()))
 }
 
 fn collect(mut pipe: impl Read + Send + 'static) -> Arc<Mutex<Vec<u8>>> {
@@ -110,6 +133,18 @@ mod tests {
         let mut command = Command::new("sh");
         command.args(["-c", script]);
         command
+    }
+
+    #[test]
+    fn all_of_a_long_output_arrives() {
+        for _ in 0..20 {
+            let out = run(
+                sh("head -c 3000000 /dev/zero"),
+                None,
+                Duration::from_secs(5),
+            );
+            assert_eq!(out.unwrap().stdout.len(), 3_000_000);
+        }
     }
 
     #[test]

@@ -292,6 +292,60 @@ fn a_removed_laptop_is_out_at_once() {
 }
 
 #[test]
+fn a_removed_laptop_can_be_paired_again() {
+    let (desktop, laptop) = together("hi", 0);
+    let id = desktop.server().connected()[0].clone();
+    desktop.server().revoke(&id).unwrap();
+    laptop.wait_for(Link::Refused(Refusal::NotPaired));
+    // It keeps trying its old token, and that isn't guessing.
+    for _ in 0..12 {
+        let result = desktop.runtime.block_on(laptop.remote.sign_in_again());
+        assert_eq!(result.err(), Some(PairError::Refused(Refusal::NotPaired)));
+    }
+    let code = desktop.code(desktop.port);
+    let result = desktop.runtime.block_on(pair(&code, about("laptop")));
+    assert!(result.is_ok());
+}
+
+#[test]
+fn a_computer_has_two_connections_at_most() {
+    let (desktop, laptop) = together("hi", 0);
+    let sign_in = || desktop.runtime.block_on(laptop.remote.sign_in_again());
+    let more: Vec<_> = (0..4).map(|_| sign_in()).collect();
+    assert!(more.iter().all(Result::is_ok));
+    let started = std::time::Instant::now();
+    while desktop.server().connections() > 2 {
+        assert!(started.elapsed() < SOON);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn nobody_stays_connected_when_sharing_is_turned_off() {
+    let (mut desktop, laptop) = together("hi", 0);
+    // Off, and not "removed".
+    desktop.turn_off();
+    laptop.wait_for(Link::Off);
+    // Some are still signing in when it happens.
+    for pause in 0..12 {
+        desktop.turn_on();
+        let handle = desktop.runtime.handle().clone();
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| handle.block_on(laptop.remote.sign_in_again()).is_ok());
+            }
+            std::thread::sleep(Duration::from_millis(pause));
+            desktop.turn_off();
+        });
+        let started = std::time::Instant::now();
+        while Arc::strong_count(&desktop.desk) > 1 {
+            assert!(started.elapsed() < SOON, "someone is still there");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+
+#[test]
 fn a_different_certificate_is_refused() {
     let (mut desktop, laptop) = together("hi", 0);
     desktop.turn_off();

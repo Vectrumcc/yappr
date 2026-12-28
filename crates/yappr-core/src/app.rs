@@ -477,7 +477,7 @@ struct Door {
 
 impl Host for Door {
     fn transcribe(&self, job: Job) {
-        self.worker.submit(job);
+        self.worker.submit_for_others(job);
     }
     fn prepare(&self) {
         self.worker.prepare();

@@ -237,6 +237,7 @@ mod tests {
     fn a_socket_left_behind_does_not_get_in_the_way() {
         let temp = Temp::new();
         let paths = temp.paths();
+        private_dir(paths.socket().parent().unwrap()).unwrap();
         drop(UnixListener::bind(paths.socket()).unwrap());
         assert!(paths.socket().exists());
         assert_eq!(send(&paths, &Command::Status, |_| {}).unwrap(), None);

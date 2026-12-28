@@ -17,6 +17,9 @@ pub fn run(window: bool) -> Result<()> {
     let paths = Paths::from_env()?;
     paths.create()?;
     let Some(listener) = Listener::bind(&paths)? else {
+        if let Some(installed) = fakes::installed(&paths) {
+            installed.postpone();
+        }
         if window {
             ipc::send(&paths, &ipc::Command::Show, |_| {})?;
         }
@@ -39,6 +42,9 @@ pub fn run(window: bool) -> Result<()> {
         return Err(installed.restart(end.with_window).into());
     }
     if end.wanted {
+        if let Some(installed) = installed {
+            installed.postpone();
+        }
         return Ok(());
     }
     // The desktop went away and took the window system with it. Starting

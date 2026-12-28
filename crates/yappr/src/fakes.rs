@@ -44,15 +44,23 @@ pub fn model_host() -> String {
     env::var("YAPPR_TEST_MODEL_HOST").unwrap_or_else(|_| MODEL_HOST.to_owned())
 }
 
+/// The folder the install script made, if this program is in it.
+pub fn installed(paths: &Paths) -> Option<Installed> {
+    #[cfg(debug_assertions)]
+    if let Some(folder) = env::var_os("YAPPR_TEST_FOLDER") {
+        return Installed::find(paths, &PathBuf::from(folder));
+    }
+    Installed::find(paths, env::current_exe().ok()?.parent()?)
+}
+
 /// Only a version that the install script put in its place updates itself.
 fn updater(paths: &Paths) -> Option<Updater> {
     #[cfg(debug_assertions)]
     if let Some(updater) = pretended_updater(paths) {
         return Some(updater);
     }
-    let program = env::current_exe().ok()?;
     Some(Updater {
-        installed: Installed::find(paths, program.parent()?)?,
+        installed: installed(paths)?,
         source: Source::official()?,
         times: Times::default(),
     })
@@ -72,7 +80,7 @@ fn pretended_updater(paths: &Paths) -> Option<Updater> {
     let key = env::var("YAPPR_TEST_UPDATE_KEY").ok()?;
     let releases = env::var("YAPPR_TEST_RELEASES").ok()?;
     Some(Updater {
-        installed: Installed::find(paths, &PathBuf::from(env::var_os("YAPPR_TEST_FOLDER")?))?,
+        installed: installed(paths)?,
         source: Source::new(&releases, &key)?,
         times: Times {
             between_checks: seconds("YAPPR_TEST_CHECK_SECONDS", usual.between_checks),
