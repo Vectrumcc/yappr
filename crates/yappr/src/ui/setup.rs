@@ -869,16 +869,17 @@ impl Main {
                         572.,
                         t,
                     ))
-                    .child(
-                        self.code_line("share", &code, false, t, cx)
-                            .mt(px(12.))
-                            .w(px(572.)),
-                    )
+                    .when(v.sharing_problem.is_none(), |body| {
+                        let line = self.code_line("share", &code, false, t, cx);
+                        body.child(line.mt(px(12.)).w(px(572.)))
+                    })
                     .child(
                         text(
-                            v.sharing_problem
-                                .clone()
-                                .unwrap_or_else(|| "Waiting for the first computer".into()),
+                            if v.sharing_problem.is_some() {
+                                parts::CANT_SHARE
+                            } else {
+                                "Waiting for the first computer"
+                            },
                             14.,
                         )
                         .mt(px(16.))

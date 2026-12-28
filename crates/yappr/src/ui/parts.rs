@@ -170,6 +170,9 @@ pub fn label(words: impl Into<SharedString>) -> SharedString {
     words.into()
 }
 
+/// The details are in the log and in `yappr status`.
+pub const CANT_SHARE: &str = "Another program is in the way. Restart this computer and try again";
+
 /// A button that can't be used right now.
 pub fn faded(button: Stateful<Div>, fade: bool) -> Stateful<Div> {
     if fade {

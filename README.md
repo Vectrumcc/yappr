@@ -303,6 +303,10 @@ that it's shared. Then check the firewall and that both are in the same
 network. If the desktop was installed again, forget it on the laptop and pair
 them anew.
 
+**"Another program is in the way" when sharing.** Something else already uses
+port 7411. `ss -tlnp | grep 7411` shows what it is. You can also choose another
+`port` under `[computers]` in the settings file, before pairing.
+
 **After installing with the script, `yappr` isn't found.** Add `~/.local/bin` to
 your `PATH`.
 

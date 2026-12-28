@@ -377,11 +377,9 @@ impl Main {
             "Let my other computers use this one"
         };
         let below = match &v.sharing_problem {
-            Some(problem) => problem.clone(),
-            None if on => {
-                "They send their voice here and get the text back. Nothing is kept".into()
-            }
-            None => "They send their voice here and get the text back".to_owned(),
+            Some(_) => parts::CANT_SHARE,
+            None if on => "They send their voice here and get the text back. Nothing is kept",
+            None => "They send their voice here and get the text back",
         };
         let clients: Vec<_> = v
             .clients
