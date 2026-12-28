@@ -56,7 +56,7 @@ impl Machine {
         let on_gpu = gpu.unwrap_or(0.) > cpu.unwrap_or(0.);
         let estimate = if on_gpu { gpu } else { cpu };
         let realtime = self.measured.get(&model.id).copied().or(estimate)?;
-        (realtime > 0.).then(|| (speech / realtime, on_gpu))
+        (realtime > 0.).then_some((speech / realtime, on_gpu))
     }
 
     pub fn fits(&self, model: &Model) -> bool {
