@@ -127,8 +127,9 @@ pub fn installed(paths: &Paths) -> Option<Installed> {
 /// Only a version that the install script put in its place updates itself.
 fn updater(paths: &Paths) -> Option<Updater> {
     #[cfg(debug_assertions)]
-    if let Some(updater) = pretended_updater(paths) {
-        return Some(updater);
+    if env::var_os("YAPPR_TEST_RELEASES").is_some() {
+        // Even if that gives none. The real key and GitHub are not for tests.
+        return pretended_updater(paths);
     }
     Some(Updater {
         installed: installed(paths)?,
