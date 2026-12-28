@@ -28,7 +28,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential cmake clang glslc spirv-headers libvulkan-dev \
             libasound2-dev libfontconfig-dev libfreetype-dev libxkbcommon-dev \
-            libxkbcommon-x11-dev libwayland-dev
+            libwayland-dev
       - name: Rust
         run: rustup toolchain install stable --profile minimal && rustup default stable
       - name: Test

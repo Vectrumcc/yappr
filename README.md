@@ -36,7 +36,7 @@ needed. Installing takes the same steps on every computer. There is no
 separate server version.
 
 ```bash
-sudo pacman -S --needed wtype wl-clipboard vulkan-icd-loader alsa-lib libxkbcommon-x11
+sudo pacman -S --needed wtype wl-clipboard vulkan-icd-loader alsa-lib libxkbcommon wayland
 ```
 
 For the graphics card, also install its Vulkan driver: `nvidia-utils`,
@@ -311,13 +311,13 @@ your `PATH`.
 On Arch:
 
 ```bash
-sudo pacman -S --needed base-devel git rust clang cmake shaderc spirv-headers vulkan-headers vulkan-icd-loader alsa-lib fontconfig freetype2 libxcb libxkbcommon libxkbcommon-x11 wayland
+sudo pacman -S --needed base-devel git rust clang cmake shaderc spirv-headers vulkan-headers vulkan-icd-loader alsa-lib fontconfig freetype2 libxkbcommon wayland
 ```
 
 On Ubuntu 24.04, with Rust from [rustup.rs](https://rustup.rs):
 
 ```bash
-sudo apt install build-essential cmake clang glslc spirv-headers libvulkan-dev libasound2-dev libfontconfig-dev libfreetype-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev
+sudo apt install build-essential cmake clang glslc spirv-headers libvulkan-dev libasound2-dev libfontconfig-dev libfreetype-dev libxkbcommon-dev libwayland-dev
 ```
 
 ```bash

@@ -21,7 +21,7 @@ fail() {
 missing="$(ldd "$here/yappr" "$here"/lib/libtranscribe.so* | sed -n 's/^[[:space:]]*\(.*\) => not found.*/\1/p' | sort -u)"
 [ -z "$missing" ] || fail "these libraries are missing:
 $missing
-On Arch: sudo pacman -S --needed @ARCH_PACKAGES@"
+On Arch: sudo pacman -S --needed alsa-lib libgcc libstdc++ libxkbcommon vulkan-icd-loader wayland"
 
 version="$("$here/yappr" --version | sed -n 's/^yappr //p')"
 [ -n "$version" ] || fail "yappr doesn't start on this computer"

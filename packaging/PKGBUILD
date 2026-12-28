@@ -10,8 +10,9 @@ pkgdesc="Push-to-talk dictation for Linux, on one computer or several"
 arch=(x86_64)
 url="https://github.com/johannSo/yappr"
 license=(MIT)
-depends=(alsa-lib fontconfig freetype2 gcc-libs glibc libxcb libxkbcommon libxkbcommon-x11 vulkan-icd-loader wayland wl-clipboard wtype)
-makedepends=(clang cmake rust shaderc spirv-headers vulkan-headers)
+# wayland is loaded at runtime. wl-clipboard and wtype are programs it runs.
+depends=(alsa-lib glibc hicolor-icon-theme libgcc libstdc++ libxkbcommon vulkan-icd-loader wayland wl-clipboard wtype)
+makedepends=(clang cmake fontconfig freetype2 rust shaderc spirv-headers vulkan-headers)
 optdepends=('vulkan-driver: transcribe on the graphics card')
 options=(!lto !debug)
 
@@ -28,7 +29,9 @@ build() {
 check() {
     cd "$_checkout"
     export CARGO_TARGET_DIR="$srcdir/target"
-    [ "$("$CARGO_TARGET_DIR/release/yappr" --version)" = "yappr $pkgver" ]
+    # It finds its libraries only next to it, as it will be installed.
+    scripts/stage.sh "$srcdir/try/bin" "$srcdir/try/lib/yappr"
+    [ "$("$srcdir/try/bin/yappr" --version)" = "yappr $pkgver" ]
 }
 
 package() {
