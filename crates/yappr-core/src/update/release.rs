@@ -263,9 +263,22 @@ fn unpack_into(file: &Path, version: &Version, folder: &Path) -> Result<PathBuf,
         .map_err(problem)?;
     let inside = folder.join(format!("yappr-{version}"));
     // Finds out about missing libraries while nothing has changed yet.
-    let mut command = Command::new(inside.join("yappr"));
-    command.arg("--version");
-    let output = subprocess::run(command, None, Duration::from_secs(20));
+    let program = inside.join("yappr");
+    let ask = || {
+        let mut command = Command::new(&program);
+        command.arg("--version");
+        subprocess::run(command, None, Duration::from_secs(20))
+    };
+    let mut output = ask();
+    // A helper started while the file was written holds it open for a moment.
+    for _ in 0..40 {
+        let busy = |e: &io::Error| e.kind() == io::ErrorKind::ExecutableFileBusy;
+        if !output.as_ref().is_err_and(busy) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+        output = ask();
+    }
     let says = output.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned());
     match says {
         Ok(says) if says == format!("yappr {version}") => Ok(inside),

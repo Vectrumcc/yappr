@@ -68,9 +68,18 @@ pub fn pretend(version: &str) -> String {
 }
 
 pub fn write_program(file: &Path, text: &str) {
-    use std::os::unix::fs::PermissionsExt;
-    fs::write(file, text).unwrap();
-    fs::set_permissions(file, fs::Permissions::from_mode(0o755)).unwrap();
+    let draft = file.with_extension("draft");
+    fs::write(&draft, text).unwrap();
+    install_program(&draft, file);
+    fs::remove_file(draft).unwrap();
+}
+
+/// Copied by another process: if this one had the file open while another
+/// test starts something, that would hold it open, and it couldn't be run.
+fn install_program(from: &Path, to: &Path) {
+    let mut command = Command::new("install");
+    let copied = command.arg("-m755").arg(from).arg(to).status();
+    assert!(copied.unwrap().success());
 }
 
 pub fn free_port() -> u16 {
@@ -176,7 +185,7 @@ impl Computer {
         write_program(&folder.join("yappr"), &pretend(version));
         std::os::unix::fs::symlink(format!("versions/{version}"), app.join("current")).unwrap();
         let launcher = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packaging/launcher.sh");
-        fs::copy(launcher, app.join("launcher")).unwrap();
+        install_program(&launcher, &app.join("launcher"));
         self.program = app.join("launcher");
     }
 

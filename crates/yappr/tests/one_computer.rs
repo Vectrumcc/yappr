@@ -225,6 +225,9 @@ fn a_real_model_understands_real_speech() {
         Some(c.typed()).filter(|t| !t.is_empty())
     });
     assert!(text.to_lowercase().contains("fellow americans"), "{text}");
+    let unpacked = c.paths().data.join("vad/silero-vad-v6.2.gguf");
+    let mode = fs::metadata(unpacked).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
 
     let file = common::speech("jfk.wav").display().to_string();
     let text = c.run(&["transcribe", &file, "--model", common::MODEL]);

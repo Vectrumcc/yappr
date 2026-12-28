@@ -7,7 +7,7 @@ pub use local::LocalEngine;
 
 use crate::audio;
 use crate::catalog::LanguagePlan;
-use anyhow::{Context, Result};
+use anyhow::Result;
 use segments::Span;
 use std::path::Path;
 use std::sync::OnceLock;
@@ -265,10 +265,7 @@ impl Vad {
         let current = std::fs::metadata(&path).is_ok_and(|m| m.len() == VAD_MODEL.len() as u64);
         if !current {
             crate::paths::private_dir(cache_dir)?;
-            let temporary = cache_dir.join(format!(".silero-vad-{}.part", std::process::id()));
-            std::fs::write(&temporary, VAD_MODEL)
-                .and_then(|()| std::fs::rename(&temporary, &path))
-                .with_context(|| format!("can't write {}", path.display()))?;
+            crate::paths::write_private(&path, VAD_MODEL)?;
         }
         let model = Model::load_with(
             &path,
