@@ -1,0 +1,604 @@
+//! Working together with other computers.
+
+use super::{
+    main_window::Main,
+    menu::{Choice, act},
+    parts::{self, Face, Fit, Icon, Look, button, face, field, heading, icon, text},
+    theme::{CODE, DISPLAY, Theme},
+};
+use component::input::Input;
+use gpui_kit::{prelude::*, *};
+use yappr_core::{
+    app::Do,
+    clock,
+    net::{
+        client::{Link, PairError},
+        protocol::Refusal,
+    },
+    settings::Settings,
+    view::{Client, Remote},
+};
+
+/// What went wrong with a pairing code, and what to do.
+pub fn explain_pairing(error: PairError) -> &'static str {
+    match error {
+        PairError::NotACode => "That isn’t a code. Copy all of it on the other computer.",
+        PairError::Unreachable => {
+            "The other computer doesn’t answer. Is Yappr running there, on the same network?"
+        }
+        PairError::WrongCertificate => {
+            "A different computer answered. Copy a new code on the other one."
+        }
+        PairError::Refused(refusal) => explain_refusal(refusal),
+    }
+}
+
+fn explain_refusal(refusal: Refusal) -> &'static str {
+    match refusal {
+        Refusal::YouAreTooOld => "This computer needs a newer Yappr first.",
+        Refusal::IAmTooOld => "The other computer needs a newer Yappr first.",
+        Refusal::BadCode => {
+            "That code has expired. Codes work once, for 10 minutes. Copy a new one."
+        }
+        Refusal::NotPaired => {
+            "It doesn’t know this computer any more. Pair it again with a new code."
+        }
+        Refusal::TooManyAttempts => "Too many wrong codes. Wait 5 minutes and try again.",
+        Refusal::Other => "The other computer said no. Copy a new code there and try again.",
+    }
+}
+
+fn round(symbol: Icon, size: f32, background: Hsla, ink: Hsla) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(size))
+        .rounded_full()
+        .bg(background)
+        .text_color(ink)
+        .child(icon(symbol, size * 0.44))
+}
+
+/// A pair of computers with the dots between them.
+pub fn big_circle(symbol: Icon, colour: Hsla, t: &Theme) -> Div {
+    round(symbol, 104., colour, t.on_accent())
+}
+
+impl Main {
+    pub fn pair(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let code = self.code.read(cx).value().trim().to_owned();
+        if code.is_empty() || self.pairing {
+            return;
+        }
+        self.pairing = true;
+        self.code_problem = None;
+        let (tx, rx) = futures::channel::oneshot::channel();
+        self.core.act(Do::Pair {
+            code,
+            answer: Box::new(move |result| {
+                let _ = tx.send(result);
+            }),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = rx.await.unwrap_or(Err(PairError::Unreachable));
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.pairing = false;
+                match result {
+                    Ok(()) => {
+                        this.code
+                            .update(cx, |code, cx| code.set_value("", window, cx));
+                        this.paired_in_setup(cx);
+                    }
+                    Err(e) => {
+                        log::info!("pairing didn't work: {e}");
+                        this.code_problem = Some(explain_pairing(e));
+                        this.code_failed_in_setup(e, cx);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub fn render_computers(
+        &mut self,
+        t: &Theme,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let v = self.view.clone();
+        let mut body = div().flex().flex_col();
+        if let Some(remote) = v.chosen() {
+            body = body.child(self.picture(remote, t));
+        }
+        let sharing_first = v.remotes.is_empty() && v.settings.computers.share;
+        if sharing_first {
+            body = body.child(self.sharing(t, cx));
+        }
+        if !v.remotes.is_empty() {
+            let rows: Vec<_> = v
+                .remotes
+                .iter()
+                .map(|r| self.remote_row(r, t, cx))
+                .collect();
+            body = body
+                .child(parts::section("Transcribe on", None, t).mt(px(6.)))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.))
+                        .children(rows)
+                        .child(self.this_row(t, cx))
+                        .children(v.chosen().map(|r| {
+                            let on = v.settings.computers.step_in;
+                            let title =
+                                format!("Switch to this {} when {} is off", v.noun(), r.about.name);
+                            parts::row(t)
+                                .child(parts::two_lines(
+                                    title.clone(),
+                                    "Otherwise the recording waits in History",
+                                    t,
+                                ))
+                                .child(parts::toggle("step-in", on, title, t).on_click(
+                                    cx.listener(move |this, _, _, _| {
+                                        this.change(move |s| s.computers.step_in = !on)
+                                    }),
+                                ))
+                        })),
+                );
+        }
+        if !sharing_first {
+            body = body
+                .child(parts::section(
+                    "Add a computer",
+                    Some("On the other one, open Computers and copy its code".into()),
+                    t,
+                ))
+                .child(self.code_field("Pair", t, cx))
+                .children(
+                    self.code_problem
+                        .map(|p| text(p, 13.).px(px(20.)).pt(px(8.)).text_color(t.danger)),
+                )
+                .child(self.sharing(t, cx).mt(px(6.)));
+        }
+        self.scrolling(self.title("Computers", t, cx), body)
+    }
+
+    pub fn code_field(&self, label: &'static str, t: &Theme, cx: &mut Context<Self>) -> Div {
+        let wrong = self.code_problem.is_some();
+        let empty = self.code.read(cx).value().trim().is_empty();
+        div()
+            .flex()
+            .gap(px(8.))
+            .child(
+                field(t)
+                    .flex_1()
+                    .when(wrong, |s| s.border_color(t.danger))
+                    .child(Input::new(&self.code).appearance(false)),
+            )
+            .child(
+                parts::faded(
+                    button("pair", Look::Soft, Fit::Large, t),
+                    empty || self.pairing,
+                )
+                .child(if self.pairing { "Connecting" } else { label })
+                .on_click(cx.listener(|this, _, window, cx| this.pair(window, cx))),
+            )
+    }
+
+    /// The two computers and what goes back and forth.
+    fn picture(&self, remote: &Remote, t: &Theme) -> Div {
+        let v = &self.view;
+        let up = matches!(remote.link, Link::Connected | Link::Connecting);
+        let person = |circle: Div, name: String, below: &'static str, ink: Hsla| {
+            div()
+                .flex()
+                .flex_col()
+                .flex_none()
+                .items_center()
+                .w(px(190.))
+                .child(circle)
+                .child(heading(name, 22.).mt(px(10.)).text_color(ink))
+                .child(text(below, 14.).text_color(t.ink_2))
+        };
+        let here = big_circle(Icon::for_kind(v.about.kind), t.cream(), t);
+        let there = Icon::for_kind(remote.about.kind);
+        let there = if up {
+            big_circle(there, t.accent, t)
+        } else {
+            round(there, 104., t.raised, t.ink_3).relative().child(
+                div()
+                    .absolute()
+                    .right(px(-8.))
+                    .bottom(px(-4.))
+                    .p(px(3.))
+                    .rounded(px(12.))
+                    .bg(t.field)
+                    .child(face(Face::Upset, 38.)),
+            )
+        };
+        let (here_does, there_does, ink) = match remote.link {
+            Link::Connected => ("You speak here", "Transcribes here", t.ink),
+            Link::Connecting => ("You speak here", "Connecting", t.ink),
+            Link::Off if v.is_stepping_in() => ("Does both for now", "Off", t.ink_3),
+            Link::Off => ("Keeps your recordings", "Off", t.ink_3),
+            _ if v.is_stepping_in() => ("Does both for now", "Pair it again", t.ink_3),
+            _ => ("Keeps your recordings", "Pair it again", t.ink_3),
+        };
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .h(px(212.))
+            .gap(px(8.))
+            .rounded(px(40.))
+            .bg(t.field)
+            .overflow_hidden()
+            .child(person(here, v.about.name.clone(), here_does, t.ink))
+            .child(div().pb(px(52.)).child(self.link.clone()))
+            .child(person(there, remote.about.name.clone(), there_does, ink))
+    }
+
+    fn remote_row(
+        &self,
+        remote: &Remote,
+        t: &Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let v = &self.view;
+        let id = remote.id.clone();
+        let chosen = v.settings.computers.transcribe_on.as_ref() == Some(&id);
+        let (tag, below) = match remote.link {
+            Link::Connected if chosen => {
+                (Some(parts::tag("in use", t.live, t.live_soft)), "Connected")
+            }
+            Link::Connected => (None, "Connected"),
+            Link::Connecting => (None, "Connecting"),
+            Link::Off => (
+                Some(parts::tag("off", t.ring, t.ring_soft)),
+                "Turn it on, or check the network. Yappr reconnects by itself",
+            ),
+            Link::Refused(refusal) => (
+                Some(parts::tag("not connected", t.danger, t.danger_soft)),
+                explain_refusal(refusal),
+            ),
+            Link::WrongCertificate => (
+                Some(parts::tag("not connected", t.danger, t.danger_soft)),
+                "It isn’t the computer you paired, or it was set up anew. If that was you, forget it and pair it again",
+            ),
+        };
+        let name = div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .child(remote.about.name.clone())
+            .children(tag);
+        let use_it = (!chosen).then(|| {
+            let id = id.clone();
+            button(
+                SharedString::from(format!("use-{id}")),
+                Look::Soft,
+                Fit::Small,
+                t,
+            )
+            .child("Use")
+            .on_click(cx.listener(move |this, _, _, _| {
+                let id = id.clone();
+                this.change(move |s| s.computers.transcribe_on = Some(id));
+            }))
+        });
+        let name_ = remote.about.name.clone();
+        parts::row(t)
+            .pl(px(12.))
+            .child(round(
+                Icon::for_kind(remote.about.kind),
+                38.,
+                t.selected,
+                t.accent_ink,
+            ))
+            .child(parts::two_lines(name, below, t))
+            .children(use_it)
+            .child(
+                button(
+                    SharedString::from(format!("forget-{id}")),
+                    Look::Plain,
+                    Fit::Small,
+                    t,
+                )
+                .child("Forget")
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.ask_to_forget(&id, &name_, window, cx)
+                })),
+            )
+    }
+
+    fn ask_to_forget(&mut self, id: &str, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let noun = self.view.noun();
+        let used = self.view.settings.computers.transcribe_on.as_deref() == Some(id);
+        let first = match (used, self.view.works_alone()) {
+            (true, true) => format!("This {noun} will do the transcribing. "),
+            (true, false) => {
+                format!("This {noun} will do the transcribing, but it needs a model first. ")
+            }
+            (false, _) => String::new(),
+        };
+        let id = id.to_owned();
+        let choices = vec![
+            Choice {
+                label: "Cancel",
+                look: Look::Soft,
+                act: act(|_, _, _| {}),
+            },
+            Choice {
+                label: "Forget",
+                look: Look::Danger,
+                act: act(move |this, _, _| {
+                    this.core.act(Do::Forget {
+                        computer: id.clone(),
+                    })
+                }),
+            },
+        ];
+        self.ask(
+            format!("Forget {name}?"),
+            format!("{first}To use {name} again, you need a new code from it."),
+            440.,
+            choices,
+            window,
+            cx,
+        );
+    }
+
+    fn this_row(&self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let v = &self.view;
+        let chosen = v.settings.computers.transcribe_on.is_none();
+        let tag = if chosen {
+            Some("in use")
+        } else if v.is_stepping_in() {
+            Some("in use for now")
+        } else {
+            None
+        };
+        let below = match (v.works_alone(), v.chosen().or(v.remotes.first())) {
+            (true, Some(remote)) => format!("Works without {}", remote.about.name),
+            (true, None) => "Works by itself".into(),
+            (false, _) => "Needs a model first".into(),
+        };
+        let show_use = !chosen && !v.is_stepping_in();
+        let name = div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .child(format!("This {}", v.noun()))
+            .children(tag.map(|tag| parts::tag(tag, t.live, t.live_soft)));
+        parts::row(t)
+            .pl(px(12.))
+            .child(round(
+                Icon::for_kind(v.about.kind),
+                38.,
+                t.selected,
+                t.accent_ink,
+            ))
+            .child(parts::two_lines(name, below, t))
+            .when(show_use, |row| {
+                row.pr(px(14.)).child(
+                    button("use-this", Look::Soft, Fit::Small, t)
+                        .child("Use")
+                        .on_click(cx.listener(|this, _, _, _| {
+                            this.change(|s: &mut Settings| s.computers.transcribe_on = None)
+                        })),
+                )
+            })
+    }
+
+    fn sharing(&self, t: &Theme, cx: &mut Context<Self>) -> Div {
+        let v = &self.view;
+        let on = v.settings.computers.share;
+        let title = if v.is_laptop() {
+            "Let my other computers use this laptop"
+        } else {
+            "Let my other computers use this one"
+        };
+        let below = match &v.sharing_problem {
+            Some(problem) => problem.clone(),
+            None if on => {
+                "They send their voice here and get the text back. Nothing is kept".into()
+            }
+            None => "They send their voice here and get the text back".to_owned(),
+        };
+        let clients: Vec<_> = v
+            .clients
+            .iter()
+            .map(|c| self.client_row(c, t, cx))
+            .collect();
+        div()
+            .flex()
+            .flex_col()
+            .child(parts::section("Sharing", None, t))
+            .child(
+                parts::row(t)
+                    .child(parts::two_lines(title, below, t))
+                    .child(parts::toggle("share", on, title, t).on_click(cx.listener(
+                        move |this, _, _, _| {
+                            this.change(move |s| s.computers.share = !on);
+                        },
+                    ))),
+            )
+            .when(on, |s| {
+                s.children(self.share_card(t, cx))
+                    .when(!clients.is_empty(), |s| {
+                        s.child(parts::section("Paired", None, t).mt(px(10.)))
+                            .child(div().flex().flex_col().gap(px(6.)).children(clients))
+                    })
+            })
+    }
+
+    /// The code to paste on the other computer, with the time it has left.
+    fn share_card(&self, t: &Theme, cx: &mut Context<Self>) -> Option<Div> {
+        let (code, left) = self.core.code()?;
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .mt(px(8.))
+                .p(px(28.))
+                .rounded(px(32.))
+                .bg(t.raised)
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(heading("Pair a computer", 24.).text_color(t.ink))
+                        .child(self.time_left(left, t)),
+                )
+                .child(
+                    text(
+                        "Paste this into Yappr on the other computer. It works once.",
+                        15.,
+                    )
+                    .mt(px(4.))
+                    .text_color(t.ink_2),
+                )
+                .child(self.code_line("code", &code, true, t, cx).mt(px(18.))),
+        )
+    }
+
+    pub fn time_left(&self, left: std::time::Duration, t: &Theme) -> Div {
+        div()
+            .flex()
+            .items_center()
+            .h(px(34.))
+            .px(px(15.))
+            .rounded_full()
+            .bg(t.ring_soft)
+            .text_color(t.ring)
+            .font_family(DISPLAY)
+            .font_weight(FontWeight::MEDIUM)
+            .text_size(px(16.))
+            .line_height(relative(1.))
+            .child(clock::countdown(left))
+    }
+
+    /// Something to copy into another place.
+    pub fn code_line(
+        &self,
+        id: &'static str,
+        words: &str,
+        in_card: bool,
+        t: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let copied = words.to_owned();
+        let lines = words.lines().count();
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(12.))
+            .min_h(px(54.))
+            .pl(px(22.))
+            .pr(px(8.))
+            .py(px(6.))
+            .when(lines == 1, |s| s.rounded_full())
+            .when(lines > 1, |s| s.rounded(px(24.)))
+            .bg(if in_card { t.field_in_row() } else { t.field })
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .font_family(CODE)
+                    .font_weight(FontWeight::NORMAL)
+                    .text_size(px(13.))
+                    .line_height(px(21.))
+                    .text_color(t.ink)
+                    .children(
+                        words
+                            .lines()
+                            .map(|l| div().truncate().child(l.to_owned()))
+                            .collect::<Vec<_>>(),
+                    ),
+            )
+            .child(
+                button(
+                    SharedString::from(format!("copy-{id}")),
+                    Look::Main,
+                    Fit::Small,
+                    t,
+                )
+                .child(icon(Icon::Copy, 18.))
+                .child("Copy")
+                .on_click(cx.listener(move |this, _, _, cx| this.copy(copied.clone(), cx))),
+            )
+    }
+
+    fn client_row(
+        &self,
+        client: &Client,
+        t: &Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let (id, name) = (client.id.clone(), client.about.name.clone());
+        let title = div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .child(name.clone())
+            .when(client.connected, |s| {
+                s.child(parts::tag("connected", t.live, t.live_soft))
+            });
+        parts::row(t)
+            .pl(px(12.))
+            .child(round(
+                Icon::for_kind(client.about.kind),
+                38.,
+                t.selected,
+                t.accent_ink,
+            ))
+            .child(parts::two_lines(
+                title,
+                format!("Last used {}", clock::ago(client.last_used)),
+                t,
+            ))
+            .child(
+                button(
+                    SharedString::from(format!("remove-{id}")),
+                    Look::Plain,
+                    Fit::Small,
+                    t,
+                )
+                .child("Remove")
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    let id = id.clone();
+                    let choices = vec![
+                        Choice {
+                            label: "Cancel",
+                            look: Look::Soft,
+                            act: act(|_, _, _| {}),
+                        },
+                        Choice {
+                            label: "Remove",
+                            look: Look::Danger,
+                            act: act(move |this, _, _| {
+                                this.core.act(Do::Revoke { client: id.clone() })
+                            }),
+                        },
+                    ];
+                    this.ask(
+                        format!("Remove {name}?"),
+                        "It can’t use this computer any more until you pair it again.",
+                        440.,
+                        choices,
+                        window,
+                        cx,
+                    );
+                })),
+            )
+    }
+}
