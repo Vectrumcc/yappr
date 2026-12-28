@@ -161,6 +161,8 @@ pub struct Dialog {
     pub title: SharedString,
     pub body: SharedString,
     pub width: f32,
+    /// Between the words and the buttons.
+    pub more: Option<fn(&Theme) -> AnyElement>,
     pub choices: Vec<Choice>,
     pub focus: FocusHandle,
     pub before: Option<FocusHandle>,
@@ -254,6 +256,7 @@ impl Main {
             title: title.into(),
             body: body.into(),
             width,
+            more: None,
             choices,
             focus: focus.clone(),
             before: window.focused(cx),
@@ -517,6 +520,7 @@ impl Main {
                     .line_height(px(23.))
                     .text_color(t.ink_2),
             )
+            .children(dialog.more.map(|more| more(&t)))
             .child(
                 div()
                     .flex()

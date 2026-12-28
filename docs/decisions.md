@@ -65,6 +65,11 @@ They are in the git history before 1.0. `data/` is untouched.
   it. The one in use has no delete button.
 - For models that may not be used for work, Yappr suggests a free relative. You
   can still download the other one.
+- The grades from A to F have the limits of Handy's `@handy-computer/models`
+  0.5.0, with plus and minus, so both apps say the same. They come from the same
+  measurements as the recommendation but don't change it. The window shows only
+  letters and words, no percentages. More than five languages share one grade,
+  from the geometric mean of their mistakes.
 - The estimate for your hardware compares cores, clock speed and instruction set
   with the computer in Handy's benchmark. For graphics cards, it knows the big
   families. Once a model is installed, it's measured.
