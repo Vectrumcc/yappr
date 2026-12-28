@@ -208,7 +208,7 @@ impl Levels {
 
     /// Whether anything louder than a quiet room came in.
     pub fn heard_something(&self) -> bool {
-        self.lock().levels.iter().any(|l| *l > 0.3)
+        self.lock().levels.iter().any(|l| *l > 0.17)
     }
 }
 
@@ -217,7 +217,9 @@ fn level(pcm: &[f32]) -> f32 {
     let mean = pcm.iter().map(|s| s * s).sum::<f32>() / pcm.len().max(1) as f32;
     let decibels = 10. * mean.max(1e-10).log10();
     // Speech at a desk is around -40 to -18 dB.
-    (0.05 + (decibels + 52.) / 40.).clamp(0.05, 1.15)
+    // The curve keeps loud and quiet syllables apart.
+    let loud = ((decibels + 52.) / 38.).max(0.);
+    (0.05 + loud.powf(1.6)).min(1.15)
 }
 
 #[cfg(test)]
@@ -237,7 +239,7 @@ mod tests {
         let (count, recent) = levels.recent();
         assert_eq!((count, recent.len()), (24, 24));
         assert!(
-            recent[..8].iter().all(|l| (0.5..1.15).contains(l)),
+            recent[..8].iter().all(|l| (0.4..1.15).contains(l)),
             "{recent:?}"
         );
         assert_eq!(recent[8], 0.05);

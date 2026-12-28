@@ -538,7 +538,8 @@ impl Main {
         let related = catalog()
             .speech_models()
             .filter(free)
-            .find(|m| m.name.starts_with(&model.name) || m.family == model.family);
+            .filter(|m| m.name.starts_with(&model.name) || m.family == model.family)
+            .max_by_key(|m| m.name.starts_with(&model.name));
         let related = related.or_else(|| {
             let machine = self.view.machine.as_ref()?;
             recommend(catalog(), machine, &self.view.settings.languages).map(|r| r.model)
@@ -553,7 +554,7 @@ impl Main {
             },
             Choice {
                 label: "Download anyway",
-                look: Look::Main,
+                look: Look::Soft,
                 act: act(move |this, window, cx| this.choose_place(model, &spot, window, cx)),
             },
         ];

@@ -8,7 +8,7 @@ use super::{
     menu::Item,
     models::Where,
     parts::{self, Face, Fit, Icon, Look, bold, button, face, field, heading, icon, text},
-    theme::{CODE, DISPLAY, Theme},
+    theme::{DISPLAY, Theme},
 };
 use component::input::Input;
 use gpui_kit::{prelude::*, *};
@@ -366,7 +366,12 @@ impl Main {
             .flex_col()
             .items_center()
             .mt(px(26.))
-            .child(heading(title, 36.).text_center().text_color(t.ink))
+            .child(
+                heading(title, 36.)
+                    .text_center()
+                    .whitespace_nowrap()
+                    .text_color(t.ink),
+            )
             .children(line.map(|l| {
                 text(l, 16.)
                     .mt(px(10.))
@@ -399,7 +404,7 @@ impl Main {
             .w(px(244.))
             .h(px(244.))
             .pt(px(28.))
-            .px(px(20.))
+            .px(px(16.))
             .rounded(px(40.))
             .bg(t.raised)
             .cursor_pointer()
@@ -543,7 +548,7 @@ impl Main {
                 };
                 let body = column()
                     .child(face(Face::Calm, 96.))
-                    .child(self.title_and_line(title, Some(line.into()), t).w(px(420.)))
+                    .child(self.title_and_line(title, Some(line.into()), t).w(px(360.)))
                     .child(
                         self.code_line(
                             "tools",
@@ -1216,7 +1221,7 @@ impl Main {
             };
             let body = column()
                 .child(face(which, 96.))
-                .child(self.title_and_line(title, Some(line.into()), t).w(px(420.)));
+                .child(self.title_and_line(title, Some(line.into()), t).w(px(360.)));
             let next = (!looking).then(|| {
                 self.next_button("Continue", Look::Soft, t)
                     .on_click(cx.listener(|this, _, _, cx| this.go_on(|_| {}, cx)))
@@ -1416,7 +1421,6 @@ impl Main {
         let input = field(t)
             .w(px(500.))
             .mt(px(12.))
-            .font_family(CODE)
             .border_color(if wrong { t.danger } else { t.accent_ink })
             .child(Input::new(&self.code).appearance(false));
         let column = div().flex().flex_col().items_center();
@@ -1424,7 +1428,7 @@ impl Main {
             let (title, line) = code_words(error);
             column
                 .child(face(Face::Upset, 96.))
-                .child(self.title_and_line(title, Some(line.into()), t).w(px(500.)))
+                .child(self.title_and_line(title, Some(line.into()), t).w(px(360.)))
                 .child(input.mt(px(32.)))
         } else {
             column
@@ -1545,7 +1549,6 @@ impl Main {
 
     fn try_question(&mut self, t: &Theme, cx: &mut Context<Self>) -> (AnyElement, Vec<AnyElement>) {
         let v = self.view.clone();
-        let key = &v.settings.dictation.key;
         let hold = v.settings.dictation.press == Press::Hold;
         let column = div().flex().flex_col().items_center();
         let skip = |this: &Self, cx: &mut Context<Self>| {
@@ -1619,7 +1622,7 @@ impl Main {
         let line = if hold {
             "Let go when you’re done.".into()
         } else {
-            format!("Press {key} again when you’re done.")
+            "Press it again when you’re done.".to_owned()
         };
         let caret = div()
             .flex()
@@ -1628,11 +1631,10 @@ impl Main {
             .text_color(t.ink_3)
             .child(div().w(px(3.)).h(px(26.)).rounded_full().bg(t.accent_ink))
             .child(match v.phase {
-                yappr_core::view::Phase::Recording => "Listening",
                 yappr_core::view::Phase::Transcribing | yappr_core::view::Phase::Inserting => {
                     "Writing"
                 }
-                yappr_core::view::Phase::Idle => "Your words appear here",
+                _ => "Your words appear here",
             });
         let body = column
             .child(self.speaker(Face::Logo, "Your key works!".into(), t, cx))

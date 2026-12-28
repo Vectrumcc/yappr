@@ -930,6 +930,10 @@ impl Hub {
                 self.input(Input::Transcribed { id, text });
             }
             Err(Problem::Cancelled) => {}
+            // The questions say themselves that the model is on its way.
+            Err(Problem::NoModel) if self.trying => {
+                self.input(Input::Transcribed { id, text: None });
+            }
             Err(problem) if !local && can_step_in && problem != Problem::TooLong => {
                 log::info!("the other computer can't do it ({problem:?}); doing it here");
                 job.local = true;

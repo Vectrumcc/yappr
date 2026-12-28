@@ -336,11 +336,12 @@ pub fn dropdown(
 }
 
 pub fn progress(percent: u32, width: Option<f32>, height: f32, back: Hsla, t: &Theme) -> Div {
-    let inside = height - 4.;
+    let edge = if height > 20. { 4. } else { 2. };
+    let inside = height - 2. * edge;
     let bar = div()
         .flex_none()
         .h(px(height))
-        .p(px(2.))
+        .p(px(edge))
         .rounded_full()
         .bg(back)
         .child(

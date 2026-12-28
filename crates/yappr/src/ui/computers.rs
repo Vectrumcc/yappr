@@ -478,7 +478,7 @@ impl Main {
             .pr(px(8.))
             .py(px(6.))
             .when(lines == 1, |s| s.rounded_full())
-            .when(lines > 1, |s| s.rounded(px(24.)))
+            .when(lines > 1, |s| s.rounded(px(24.)).pr(px(16.)).py(px(16.)))
             .bg(if in_card { t.field_in_row() } else { t.field })
             .child(
                 div()
