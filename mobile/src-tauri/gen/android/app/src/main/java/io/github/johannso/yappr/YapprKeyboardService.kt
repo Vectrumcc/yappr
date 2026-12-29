@@ -1,18 +1,15 @@
 package io.github.johannso.yappr
 
-import android.Manifest
 import android.annotation.SuppressLint
-import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.content.res.ColorStateList
-import android.content.res.Configuration
-import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.inputmethodservice.InputMethodService
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
+import android.text.InputType
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
@@ -23,59 +20,46 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.LinearLayout
-import android.widget.ProgressBar
 import android.widget.TextView
-import org.json.JSONObject
-import kotlin.math.min
+import android.widget.Toast
+import kotlin.math.roundToInt
 
 /**
- * The Yappr keyboard: a microphone where the keys would be. What it hears is
- * transcribed on the paired computer and typed into the focused text field.
- *
- * It is connected only while it's on screen. The link itself is in
- * [PhoneLink]; the pairing it uses is the app's.
+ * The Yappr keyboard: the dots and a button to talk, where the letters would
+ * be. What it hears is typed into the focused text field.
  */
 class YapprKeyboardService : InputMethodService() {
-  private enum class Phase { IDLE, RECORDING, TRANSCRIBING }
-
   private val main = Handler(Looper.getMainLooper())
-  private val link = PhoneLink.keyboard
-  private var linkState = "connecting"
-  private var computer: String? = null
-  private var phase = Phase.IDLE
-  /** A passing message, shown in place of the status until it times out. */
+  private lateinit var dictation: Dictation
+  /** A line that is shown for a moment instead of the usual one. */
   private var notice: String? = null
   private val clearNotice = Runnable { notice = null; render() }
-  private var recorder: Recorder? = null
 
   private var status: TextView? = null
-  private var mic: ImageButton? = null
-  private var halo: View? = null
-  private var spinner: ProgressBar? = null
+  private var dots: DotsView? = null
+  private var talk: TextView? = null
   private var cancel: ImageButton? = null
-  private var palette = Palette(false)
+  private var look = Theme.dark
+
+  override fun onCreate() {
+    super.onCreate()
+    dictation = Dictation(this, Phone.Place.KEYBOARD, ::render, ::say, ::type)
+  }
 
   // Views
 
-  private class Palette(night: Boolean) {
-    val background = if (night) 0xFF2C2B29.toInt() else 0xFFFBFBFB.toInt()
-    val text = if (night) 0xFFFBFBFB.toInt() else 0xFF0F0F0F.toInt()
-    val accent = 0xFFDA5893.toInt()
-    val recording = if (night) 0xFFF87171.toInt() else 0xFFDC2626.toInt()
-    fun ink(alpha: Int) = Color.argb(alpha, Color.red(text), Color.green(text), Color.blue(text))
-  }
+  private fun dp(value: Float) = (value * resources.displayMetrics.density).roundToInt()
+  private fun dp(value: Int) = dp(value.toFloat())
 
-  private fun dp(value: Int) = (value * resources.displayMetrics.density + 0.5f).toInt()
-
-  private fun round(color: Int, radius: Int? = null) = GradientDrawable().apply {
-    if (radius == null) shape = GradientDrawable.OVAL else cornerRadius = dp(radius).toFloat()
+  private fun round(color: Int, radius: Int) = GradientDrawable().apply {
+    cornerRadius = dp(radius).toFloat()
     setColor(color)
   }
 
   private fun key(icon: Int, label: Int, onTap: () -> Unit) = ImageButton(this).apply {
     setImageResource(icon)
-    imageTintList = ColorStateList.valueOf(palette.ink(0xB3))
-    background = round(palette.ink(0x14), 12)
+    imageTintList = ColorStateList.valueOf(look.ink2)
+    background = round(look.raised, 23)
     contentDescription = getString(label)
     setOnClickListener {
       it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
@@ -85,14 +69,10 @@ class YapprKeyboardService : InputMethodService() {
 
   @SuppressLint("ClickableViewAccessibility")
   override fun onCreateInputView(): View {
-    val night = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
-      Configuration.UI_MODE_NIGHT_YES
-    palette = Palette(night)
-
+    look = Theme.of(this)
     val root = LinearLayout(this).apply {
       orientation = LinearLayout.VERTICAL
-      setBackgroundColor(palette.background)
-      setPadding(0, 0, 0, dp(8))
+      setBackgroundColor(look.panel)
     }
     // Room for the gesture bar where the keyboard is drawn behind it.
     root.setOnApplyWindowInsetsListener { view, insets ->
@@ -101,65 +81,59 @@ class YapprKeyboardService : InputMethodService() {
       } else {
         @Suppress("DEPRECATION") insets.systemWindowInsetBottom
       }
-      view.setPadding(0, 0, 0, dp(8) + bottom)
+      view.setPadding(dp(8), dp(8), dp(8), dp(8) + bottom)
       insets
     }
 
-    // A hairline, so the keyboard doesn't run into a page of the same colour.
-    val edge = View(this).apply { setBackgroundColor(palette.ink(0x1F)) }
-    root.addView(edge, LinearLayout.LayoutParams(-1, maxOf(1, dp(1) / 2)))
-
+    val field = FrameLayout(this).apply { background = round(look.field, 28) }
+    dots = DotsView(this, look).also {
+      field.addView(
+        it,
+        FrameLayout.LayoutParams(-1, dp(98), Gravity.TOP).apply {
+          topMargin = dp(10)
+          marginStart = dp(12)
+          marginEnd = dp(12)
+        },
+      )
+    }
     status = TextView(this).apply {
-      textSize = 15f
-      setTextColor(palette.ink(0xB3))
+      textSize = 14f
+      typeface = Fonts.text(context)
+      setTextColor(look.ink2)
       gravity = Gravity.CENTER
       maxLines = 2
       accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
     }
-    root.addView(
+    field.addView(
       status,
-      LinearLayout.LayoutParams(-1, dp(40)).apply {
-        topMargin = dp(10)
-        marginStart = dp(8)
+      FrameLayout.LayoutParams(-1, dp(42), Gravity.BOTTOM).apply {
+        bottomMargin = dp(4)
+        marginStart = dp(16)
+        marginEnd = dp(16)
+      },
+    )
+    cancel = key(R.drawable.ic_keyboard_close, R.string.keyboard_cancel) { dictation.cancel() }
+    field.addView(
+      cancel,
+      FrameLayout.LayoutParams(dp(44), dp(44), Gravity.TOP or Gravity.END).apply {
+        topMargin = dp(8)
         marginEnd = dp(8)
       },
     )
+    root.addView(field, LinearLayout.LayoutParams(-1, dp(156)))
 
-    val stage = FrameLayout(this)
-    halo = View(this).apply {
-      background = round(palette.accent)
-      alpha = 0.3f
-      visibility = View.INVISIBLE
-    }
-    stage.addView(halo, FrameLayout.LayoutParams(dp(84), dp(84), Gravity.CENTER))
-    mic = ImageButton(this).apply {
-      setImageResource(R.drawable.ic_keyboard_mic)
-      imageTintList = ColorStateList.valueOf(Color.WHITE)
-      scaleType = android.widget.ImageView.ScaleType.CENTER_INSIDE
-      setPadding(dp(24), dp(24), dp(24), dp(24))
-      elevation = dp(3).toFloat()
+    talk = TextView(this).apply {
+      textSize = 18f
+      typeface = Fonts.display(context)
+      gravity = Gravity.CENTER
+      setOnTouchListener { view, event -> onTalk(view, event) }
+      // For those who don't use their fingers on the screen itself.
       setOnClickListener {
-        it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-        onMic()
+        if (dictation.phase == Dictation.Phase.RECORDING) dictation.stop() else begin()
       }
     }
-    stage.addView(mic, FrameLayout.LayoutParams(dp(84), dp(84), Gravity.CENTER))
-    spinner = ProgressBar(this).apply {
-      indeterminateTintList = ColorStateList.valueOf(Color.WHITE)
-      elevation = dp(4).toFloat()
-      visibility = View.GONE
-    }
-    stage.addView(spinner, FrameLayout.LayoutParams(dp(40), dp(40), Gravity.CENTER))
-    cancel = key(R.drawable.ic_keyboard_close, R.string.keyboard_cancel) { cancelDictation() }
-    stage.addView(
-      cancel,
-      FrameLayout.LayoutParams(dp(48), dp(48), Gravity.CENTER_VERTICAL or Gravity.END).apply {
-        marginEnd = dp(28)
-      },
-    )
-    root.addView(stage, LinearLayout.LayoutParams(-1, dp(124)))
+    root.addView(talk, LinearLayout.LayoutParams(-1, dp(60)).apply { topMargin = dp(8) })
 
-    val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
     val switch = key(R.drawable.ic_keyboard_keyboard, R.string.keyboard_switch) { switchKeyboard() }
     switch.setOnLongClickListener {
       getSystemService(InputMethodManager::class.java).showInputMethodPicker()
@@ -168,95 +142,99 @@ class YapprKeyboardService : InputMethodService() {
     val space = TextView(this).apply {
       text = getString(R.string.keyboard_space)
       textSize = 14f
+      typeface = Fonts.text(context)
       gravity = Gravity.CENTER
-      setTextColor(palette.ink(0x80))
-      background = round(palette.ink(0x14), 12)
+      setTextColor(look.ink3)
+      background = round(look.raised, 23)
       setOnClickListener {
         it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
         currentInputConnection?.commitText(" ", 1)
       }
     }
-    val backspace = key(R.drawable.ic_keyboard_backspace, R.string.keyboard_backspace) {}
-    // Deletes on touch, then keeps deleting while held.
+    val enter = key(R.drawable.ic_keyboard_enter, R.string.keyboard_enter) { pressEnter() }
+    val row = LinearLayout(this)
+    val gap = dp(6)
+    row.addView(switch, LinearLayout.LayoutParams(dp(56), dp(46)))
+    row.addView(space, LinearLayout.LayoutParams(0, dp(46), 1f).apply { marginStart = gap })
+    row.addView(backspace(), LinearLayout.LayoutParams(dp(56), dp(46)).apply { marginStart = gap })
+    row.addView(enter, LinearLayout.LayoutParams(dp(56), dp(46)).apply { marginStart = gap })
+    root.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+
+    render()
+    return root
+  }
+
+  /** Deletes when touched, and goes on while it's held. */
+  @SuppressLint("ClickableViewAccessibility")
+  private fun backspace(): View {
+    val key = key(R.drawable.ic_keyboard_backspace, R.string.keyboard_backspace) {}
     val repeat = object : Runnable {
       override fun run() {
         deleteBackward()
         main.postDelayed(this, 50)
       }
     }
-    backspace.setOnTouchListener { view, event ->
+    key.setOnTouchListener { view, event ->
       when (event.actionMasked) {
         MotionEvent.ACTION_DOWN -> {
           view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-          view.isPressed = true
           deleteBackward()
           main.postDelayed(repeat, 400)
         }
-        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-          view.isPressed = false
-          main.removeCallbacks(repeat)
-        }
+        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> main.removeCallbacks(repeat)
       }
       true
     }
-    val enter = key(R.drawable.ic_keyboard_enter, R.string.keyboard_enter) { pressEnter() }
+    return key
+  }
 
-    val gap = dp(6)
-    row.addView(switch, LinearLayout.LayoutParams(dp(52), dp(48)))
-    row.addView(space, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginStart = gap })
-    row.addView(backspace, LinearLayout.LayoutParams(dp(52), dp(48)).apply { marginStart = gap })
-    row.addView(enter, LinearLayout.LayoutParams(dp(52), dp(48)).apply { marginStart = gap })
-    root.addView(
-      row,
-      LinearLayout.LayoutParams(-1, -2).apply {
-        marginStart = dp(8)
-        marginEnd = dp(8)
+  /** Draws how things are. Whatever changes them calls this. */
+  private fun render() {
+    val talk = talk ?: return
+    val phase = dictation.phase
+    val name = Phone.computer ?: getString(R.string.your_computer)
+    status?.text = notice ?: when {
+      phase == Dictation.Phase.RECORDING -> getString(R.string.listening)
+      phase == Dictation.Phase.WRITING -> getString(R.string.writing)
+      isPassword() -> getString(R.string.keyboard_password)
+      Phone.link == "unpaired" -> getString(R.string.unpaired)
+      Phone.link == "not-paired" || Phone.link == "wrong-computer" ->
+        getString(R.string.pair_again, name)
+      Phone.link == "phone-too-old" -> getString(R.string.phone_too_old)
+      Phone.link == "computer-too-old" -> getString(R.string.computer_too_old, name)
+      !dictation.microphoneAllowed() -> getString(R.string.needs_microphone)
+      Phone.link == "connecting" -> getString(R.string.connecting, name)
+      Phone.link == "off" -> getString(R.string.computer_off, name)
+      else -> getString(R.string.appears_here)
+    }
+    dots?.scene = when (phase) {
+      Dictation.Phase.RECORDING -> DotsView.Scene.VOICE
+      Dictation.Phase.WRITING -> DotsView.Scene.WRITING
+      else -> DotsView.Scene.IDLE
+    }
+    val recording = phase == Dictation.Phase.RECORDING
+    talk.text = getString(
+      when {
+        recording -> R.string.done
+        dictation.needsApp() -> R.string.open_yappr
+        else -> R.string.hold_and_speak
       },
     )
-
-    render()
-    return root
+    talk.background = round(if (recording) look.live else look.ink, 30)
+    talk.setTextColor(look.panel)
+    talk.alpha = if (phase == Dictation.Phase.WRITING || isPassword()) 0.4f else 1f
+    cancel?.visibility =
+      if (phase == Dictation.Phase.IDLE) View.INVISIBLE else View.VISIBLE
   }
 
-  /** Draws the current state. Everything that changes it calls this. */
-  private fun render() {
-    val mic = mic ?: return
-    val name = computer ?: getString(R.string.keyboard_your_computer)
-    val microphoneAllowed = microphoneAllowed()
-
-    status?.text = notice ?: when {
-      phase == Phase.RECORDING -> getString(R.string.keyboard_listening)
-      phase == Phase.TRANSCRIBING -> getString(R.string.keyboard_transcribing)
-      linkState == "unpaired" -> getString(R.string.keyboard_unpaired)
-      linkState == "rejected" -> getString(R.string.keyboard_rejected)
-      linkState == "incompatible" -> getString(R.string.keyboard_incompatible)
-      !microphoneAllowed -> getString(R.string.keyboard_needs_microphone)
-      linkState == "connecting" -> getString(R.string.keyboard_connecting, name)
-      linkState == "offline" -> getString(R.string.keyboard_offline, name)
-      else -> getString(R.string.keyboard_tap_to_dictate)
+  private fun say(message: String) {
+    if (!onScreen) {
+      Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+      return
     }
-
-    val recording = phase == Phase.RECORDING
-    val transcribing = phase == Phase.TRANSCRIBING
-    val ready = linkState == "connected" && microphoneAllowed
-    mic.background = round(if (recording) palette.recording else palette.accent)
-    mic.setImageResource(if (recording) R.drawable.ic_keyboard_stop else R.drawable.ic_keyboard_mic)
-    mic.imageAlpha = if (transcribing) 0 else 255
-    mic.alpha = if (ready || phase != Phase.IDLE) 1f else 0.4f
-    mic.isEnabled = !transcribing
-    mic.contentDescription =
-      getString(if (recording) R.string.keyboard_finish else R.string.keyboard_dictate)
-    spinner?.visibility = if (transcribing) View.VISIBLE else View.GONE
-    cancel?.visibility = if (phase == Phase.IDLE) View.INVISIBLE else View.VISIBLE
-    if (!recording) {
-      halo?.visibility = View.INVISIBLE
-    }
-  }
-
-  private fun say(message: Int) {
-    notice = getString(message)
+    notice = message
     main.removeCallbacks(clearNotice)
-    main.postDelayed(clearNotice, 3500)
+    main.postDelayed(clearNotice, 4000)
     render()
   }
 
@@ -265,26 +243,25 @@ class YapprKeyboardService : InputMethodService() {
   override fun onWindowShown() {
     super.onWindowShown()
     setOnScreen(true)
-    link.listener = ::onLinkEvent
-    linkState = "connecting"
-    // Where the app keeps the pairing (`desktop_path` in src-tauri/src/lib.rs).
-    link.open(dataDir.resolve("desktop.json").absolutePath)
+    dictation.open()
+    render()
+  }
+
+  override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
+    super.onStartInputView(info, restarting)
     render()
   }
 
   override fun onWindowHidden() {
     super.onWindowHidden()
     setOnScreen(false)
-    cancelDictation()
-    link.close()
     notice = null
+    dictation.close()
   }
 
   override fun onDestroy() {
-    recorder?.stop(send = false)
-    recorder = null
-    link.close()
-    link.listener = null
+    dictation.close()
+    Phone.listen(Phone.Place.KEYBOARD, null)
     setOnScreen(false)
     super.onDestroy()
   }
@@ -296,121 +273,65 @@ class YapprKeyboardService : InputMethodService() {
     return true
   }
 
-  // A dictation keyboard has nothing to show full screen in landscape.
   override fun onEvaluateFullscreenMode() = false
 
-  // Dictation
+  // Talking
 
-  private fun microphoneAllowed() =
-    checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+  private var pressedAt = 0L
+  /** This press began the recording, so letting go may end it. */
+  private var began = false
 
-  private fun onMic() {
-    when {
-      phase == Phase.RECORDING -> finishDictation()
-      phase == Phase.TRANSCRIBING -> {}
-      linkState == "unpaired" || linkState == "rejected" || linkState == "incompatible" -> openApp()
-      // A keyboard can't ask for a permission; the app can.
-      !microphoneAllowed() -> openApp()
-      linkState != "connected" -> link.retry()
-      else -> startDictation()
+  /** Held, it records until it's let go. Tapped, until the next tap. */
+  private fun onTalk(view: View, event: MotionEvent): Boolean {
+    when (event.actionMasked) {
+      MotionEvent.ACTION_DOWN -> {
+        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+        pressedAt = SystemClock.elapsedRealtime()
+        began = dictation.phase != Dictation.Phase.RECORDING && begin()
+      }
+      MotionEvent.ACTION_UP -> {
+        val held = SystemClock.elapsedRealtime() - pressedAt > TAP
+        if (dictation.phase == Dictation.Phase.RECORDING && (held || !began)) dictation.stop()
+      }
+      MotionEvent.ACTION_CANCEL -> if (began) dictation.stop()
     }
+    return true
   }
 
-  private fun startDictation() {
-    val started = Recorder(link) { level -> main.post { showLevel(level) } }
-    if (!started.start()) {
-      say(R.string.keyboard_microphone_failed)
-      return
+  private fun begin(): Boolean {
+    if (dictation.phase == Dictation.Phase.WRITING || isPassword()) return false
+    if (dictation.needsApp()) {
+      openApp()
+      return false
     }
     main.removeCallbacks(clearNotice)
     notice = null
-    recorder = started
-    phase = Phase.RECORDING
-    halo?.visibility = View.VISIBLE
-    render()
+    return dictation.start(private = isPrivate())
   }
 
-  private fun finishDictation() {
-    // The recorder sends what it still holds, then tells the computer to
-    // transcribe.
-    recorder?.stop(send = true)
-    recorder = null
-    phase = Phase.TRANSCRIBING
-    render()
-  }
-
-  private fun cancelDictation() {
-    if (phase == Phase.IDLE) return
-    recorder?.stop(send = false)
-    recorder = null
-    link.cancel()
-    phase = Phase.IDLE
-    render()
-  }
-
-  private fun showLevel(level: Float) {
-    if (phase != Phase.RECORDING) return
-    val scale = 1f + min(1f, level * 6f) * 0.45f
-    halo?.animate()?.scaleX(scale)?.scaleY(scale)?.setDuration(90)?.start()
-  }
-
-  private fun onLinkEvent(event: JSONObject) {
-    when (event.optString("type")) {
-      "link" -> {
-        linkState = event.optString("state")
-        if (!event.isNull("name")) computer = event.optString("name")
-        if (linkState != "connected" && phase != Phase.IDLE) {
-          // What was said went down with the connection.
-          recorder?.stop(send = false)
-          recorder = null
-          phase = Phase.IDLE
-          say(R.string.keyboard_connection_lost)
-        }
-        render()
-      }
-      "final" -> {
-        if (phase != Phase.TRANSCRIBING) return
-        phase = Phase.IDLE
-        val text = event.optString("text").trim()
-        if (text.isEmpty()) say(R.string.keyboard_nothing_heard) else type(text)
-        render()
-      }
-      "error" -> {
-        val code = event.optString("code")
-        if (code == "too_long" && phase == Phase.RECORDING) {
-          // The computer has stopped listening and is transcribing what it
-          // got; the text follows.
-          recorder?.stop(send = false)
-          recorder = null
-          phase = Phase.TRANSCRIBING
-          say(R.string.keyboard_too_long)
-          return
-        }
-        if (phase == Phase.IDLE) return
-        recorder?.stop(send = false)
-        recorder = null
-        phase = Phase.IDLE
-        say(
-          when (code) {
-            "busy" -> R.string.keyboard_busy
-            "no_model" -> R.string.keyboard_no_model
-            "too_long" -> R.string.keyboard_too_long
-            else -> R.string.keyboard_failed
-          },
-        )
-      }
+  /** Nothing that is said aloud should become a password. */
+  private fun isPassword(): Boolean {
+    val type = currentInputEditorInfo?.inputType ?: return false
+    val variation = type and InputType.TYPE_MASK_VARIATION
+    return when (type and InputType.TYPE_MASK_CLASS) {
+      InputType.TYPE_CLASS_TEXT -> variation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
+        variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD ||
+        variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+      InputType.TYPE_CLASS_NUMBER -> variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD
+      else -> false
     }
   }
 
+  /** The app asks for nothing to be remembered, as in a private tab. */
+  private fun isPrivate() = (currentInputEditorInfo?.imeOptions ?: 0) and
+    EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0
+
   // Typing
 
-  /** Types a transcript at the cursor, set off from the word before it. */
-  private fun type(text: String) {
-    val input = currentInputConnection ?: return
-    val before = input.getTextBeforeCursor(1, 0)
-    val joins = !before.isNullOrEmpty() && !before[0].isWhitespace() &&
-      before[0] !in "([{\"'" && text[0] !in ".,!?;:)"
-    input.commitText(if (joins) " $text" else text, 1)
+  private fun type(text: String): Boolean {
+    if (!onScreen || isPassword()) return false
+    val input = currentInputConnection ?: return false
+    return input.commitText(Words.spaced(text, input.getTextBeforeCursor(1, 0)?.lastOrNull()), 1)
   }
 
   private fun deleteBackward() {
@@ -447,7 +368,7 @@ class YapprKeyboardService : InputMethodService() {
     startActivity(
       Intent(this, MainActivity::class.java)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        .putExtra(MainActivity.EXTRA_KEYBOARD_SETUP, true),
+        .putExtra(MainActivity.EXTRA_SETUP, true),
     )
   }
 
@@ -458,6 +379,9 @@ class YapprKeyboardService : InputMethodService() {
   }
 
   companion object {
+    /** Shorter than this is a tap. */
+    private const val TAP = 350L
+
     /** Whether this keyboard is the one up. The bubble stays away while it is. */
     @Volatile var onScreen = false
       private set

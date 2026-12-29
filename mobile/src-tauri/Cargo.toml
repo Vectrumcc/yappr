@@ -1,8 +1,8 @@
 [package]
 name = "yappr-mobile"
 version = "1.0.0"
-description = "Yappr: dictate on your phone, transcribe on your computer"
-edition = "2021"
+description = "Yappr for Android: speak on the phone, type there or on the computer"
+edition = "2024"
 license = "MIT"
 publish = false
 
@@ -14,18 +14,19 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-handy-link = { path = "../handy-link", features = ["client"] }
+yappr-dots = { path = "../../crates/yappr-dots" }
+yappr-link = { path = "../../crates/yappr-link" }
+yappr-phone = { path = "../../crates/yappr-phone" }
 tauri = { version = "2.12", features = [] }
 tauri-plugin-barcode-scanner = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tokio = { version = "1.43.0", features = ["sync", "time", "macros"] }
 log = "0.4"
 
-# The keyboard is an Android service, called straight from Kotlin.
+# The keyboard and the bubble are Android services, called straight from Kotlin.
 [target.'cfg(target_os = "android")'.dependencies]
+android_logger = { version = "0.15", default-features = false }
 jni = "0.21"
-tokio = { version = "1.43.0", features = ["rt-multi-thread"] }
 
 [profile.release]
 lto = true

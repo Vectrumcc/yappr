@@ -80,6 +80,8 @@ android {
     buildFeatures {
         buildConfig = true
     }
+    // The desktop's fonts, for the keyboard and the bubble.
+    sourceSets.getByName("main").assets.srcDir("../../../../../assets/fonts")
 }
 
 kotlin {

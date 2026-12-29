@@ -9,7 +9,9 @@ import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.provider.Settings
+import android.view.HapticFeedbackConstants
 import android.view.View
+import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
@@ -22,11 +24,21 @@ class MainActivity : TauriActivity() {
   /** Set when the keyboard sent the user here to finish setting it up. */
   @Volatile private var setupRequested = false
   private var permissionAskedAt = 0L
+  private lateinit var dictation: Dictation
+  private var page: WebView? = null
+  @Volatile private var bottom = 0
 
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
+    // Before the screens, so that they find everything ready.
+    Phone.open(this)
+    dictation = Dictation(this, Phone.Place.APP, ::render, ::say) { text ->
+      // There is no cursor here.
+      Phone.copy(text)
+      true
+    }
     super.onCreate(savedInstanceState)
-    setupRequested = intent?.getBooleanExtra(EXTRA_KEYBOARD_SETUP, false) == true
+    setupRequested = intent?.getBooleanExtra(EXTRA_SETUP, false) == true
 
     // Edge to edge, Android no longer resizes the window for the keyboard;
     // it slides the whole page up instead, status bar and all. Make room for
@@ -35,6 +47,10 @@ class MainActivity : TauriActivity() {
     ViewCompat.setOnApplyWindowInsetsListener(content) { view, insets ->
       val keyboard = insets.getInsets(WindowInsetsCompat.Type.ime())
       view.setPadding(0, 0, 0, keyboard.bottom)
+      val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars()).bottom
+      // With the keyboard up, that already makes the room.
+      bottom = if (keyboard.bottom > 0) 0 else (bars / resources.displayMetrics.density).toInt()
+      tell("bottom", bottom)
       insets
     }
 
@@ -43,12 +59,75 @@ class MainActivity : TauriActivity() {
 
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
-    if (intent.getBooleanExtra(EXTRA_KEYBOARD_SETUP, false)) setupRequested = true
+    if (intent.getBooleanExtra(EXTRA_SETUP, false)) setupRequested = true
   }
 
   override fun onWebViewCreate(webView: WebView) {
     // The page only ever loads the app's own bundled files.
     webView.addJavascriptInterface(SetupBridge(), "YapprSetup")
+    webView.addJavascriptInterface(DictationBridge(), "YapprDictation")
+    page = webView
+  }
+
+  override fun onStart() {
+    super.onStart()
+    dictation.open()
+  }
+
+  /** Nobody speaks to an app that isn't there. What was said still counts. */
+  override fun onStop() {
+    dictation.close()
+    super.onStop()
+  }
+
+  override fun onDestroy() {
+    Phone.listen(Phone.Place.APP, null)
+    super.onDestroy()
+  }
+
+  private fun tell(name: String, detail: Any) {
+    page?.evaluateJavascript(
+      "window.dispatchEvent(new CustomEvent('$name', { detail: $detail }))", null,
+    )
+  }
+
+  private fun render() {
+    val phase = dictation.phase
+    if (phase == Dictation.Phase.RECORDING) {
+      window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    } else {
+      window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+    tell("dictation", JSONObject.quote(phase.name.lowercase()))
+  }
+
+  private fun say(message: String) = tell("say", JSONObject.quote(message))
+
+  /** The button on the Dictation page. */
+  private inner class DictationBridge {
+    @JavascriptInterface
+    fun start(toComputer: Boolean) = runOnUiThread {
+      if (!dictation.microphoneAllowed()) {
+        requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQUEST_FROM_SETUP)
+        permissionAskedAt = SystemClock.elapsedRealtime()
+      } else {
+        dictation.start(toComputer)
+      }
+    }
+
+    @JavascriptInterface
+    fun stop() = runOnUiThread { dictation.stop() }
+
+    @JavascriptInterface
+    fun cancel() = runOnUiThread { dictation.cancel() }
+
+    @JavascriptInterface
+    fun copy(text: String) = runOnUiThread { Phone.copy(text) }
+
+    @JavascriptInterface
+    fun feel() = runOnUiThread {
+      page?.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+    }
   }
 
   // From Android 17 on, an app can't reach anything on the local network
@@ -93,10 +172,14 @@ class MainActivity : TauriActivity() {
   }
 
   /**
-   * What the keyboard setup screen (`src/screens/KeyboardSetup.tsx`) needs
+   * What the keyboard setup screen (`src/setup`) needs
    * from Android. The WebView calls these off the main thread.
    */
   private inner class SetupBridge {
+    /** The height of the gesture bar. The page isn't always told. */
+    @JavascriptInterface
+    fun bottom() = bottom
+
     /** Where setup stands, as JSON. */
     @JavascriptInterface
     fun status(): String {
@@ -171,7 +254,7 @@ class MainActivity : TauriActivity() {
   }
 
   companion object {
-    const val EXTRA_KEYBOARD_SETUP = "keyboard_setup"
+    const val EXTRA_SETUP = "setup"
     private const val LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
     private const val REQUEST_AT_LAUNCH = 4701
     private const val REQUEST_FROM_SETUP = 4702

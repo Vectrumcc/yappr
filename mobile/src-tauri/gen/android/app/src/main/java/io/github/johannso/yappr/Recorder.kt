@@ -4,20 +4,21 @@ import android.annotation.SuppressLint
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
-import kotlin.math.sqrt
 
-/**
- * The microphone, as the computer wants it: 16 kHz mono 16-bit PCM, sent a
- * tenth of a second at a time.
- */
-class Recorder(private val link: PhoneLink, private val onLevel: (Float) -> Unit) {
+/** The microphone, a tenth of a second at a time. One for each recording. */
+class Recorder(private val id: Long) {
   @Volatile private var running = false
-  private var sendStop = false
+  private var finish = false
   private var finished = false
-  private var record: AudioRecord? = null
 
+  /** False if the microphone can't be had, for example during a call. */
   @SuppressLint("MissingPermission")
   fun start(): Boolean {
+    pretended()?.let { speech ->
+      running = true
+      Thread({ play(speech) }, "yappr-mic").start()
+      return true
+    }
     val smallest = AudioRecord.getMinBufferSize(
       RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
     )
@@ -31,36 +32,29 @@ class Recorder(private val link: PhoneLink, private val onLevel: (Float) -> Unit
     } catch (_: Exception) {
       return false
     }
-    if (record.state != AudioRecord.STATE_INITIALIZED) {
-      record.release()
-      return false
-    }
     try {
-      record.startRecording()
+      if (record.state == AudioRecord.STATE_INITIALIZED) record.startRecording()
     } catch (_: Exception) {
-      record.release()
-      return false
+      // Looked at below.
     }
     if (record.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
       record.release()
       return false
     }
-    this.record = record
     running = true
-    link.start()
     Thread({ pump(record) }, "yappr-mic").start()
     return true
   }
 
-  /** Stops recording. With [send], the computer is told to transcribe. */
+  /** Closes the microphone. With [send], what was heard becomes text. */
   fun stop(send: Boolean) {
     synchronized(this) {
-      // If the microphone gave out early, nobody is left to say so.
       if (finished) {
-        if (send) link.stop()
+        // The microphone gave out before. What it did hear still counts.
+        if (send) Phone.stop(id)
         return
       }
-      sendStop = send
+      finish = send
       running = false
     }
   }
@@ -71,26 +65,45 @@ class Recorder(private val link: PhoneLink, private val onLevel: (Float) -> Unit
       val read = record.read(samples, 0, FRAME)
       if (read <= 0) break
       val bytes = ByteArray(read * 2)
-      var energy = 0.0
       for (i in 0 until read) {
         val sample = samples[i].toInt()
         bytes[i * 2] = sample.toByte()
         bytes[i * 2 + 1] = (sample shr 8).toByte()
-        energy += sample.toDouble() * sample
       }
-      link.sendAudio(bytes)
-      onLevel((sqrt(energy / read) / 32768.0).toFloat())
+      Phone.audio(id, bytes)
     }
     try {
       record.stop()
     } catch (_: Exception) {
     }
     record.release()
+    end()
+  }
+
+  private fun end() {
     synchronized(this) {
       finished = true
-      // After the last audio, so the computer has all of it.
-      if (sendStop) link.stop()
+      // After the last sound, so that all of it is there.
+      if (finish) Phone.stop(id)
     }
+  }
+
+  /** For emulators, whose microphone hears nothing. Only in debug builds. */
+  private fun pretended(): ByteArray? {
+    if (!BuildConfig.DEBUG) return null
+    return Phone.pretendedSpeech()?.takeIf { it.exists() }?.readBytes()
+  }
+
+  /** As fast as someone would say it, and then silence. */
+  private fun play(speech: ByteArray) {
+    var at = 0
+    while (running) {
+      Thread.sleep(100)
+      val end = minOf(at + FRAME * 2, speech.size)
+      Phone.audio(id, speech.copyOfRange(at, end).copyOf(FRAME * 2))
+      at = end
+    }
+    end()
   }
 
   private companion object {

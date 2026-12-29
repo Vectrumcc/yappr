@@ -7,3 +7,5 @@ src-tauri/target
 keystore.properties
 # Tauri writes these with every build.
 src-tauri/gen/schemas
+dots/target
+src/dots.wasm

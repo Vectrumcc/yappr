@@ -1,13 +1,9 @@
 package io.github.johannso.yappr
 
-import android.Manifest
 import android.accessibilityservice.AccessibilityService
 import android.annotation.SuppressLint
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.PixelFormat
 import android.graphics.Rect
@@ -28,7 +24,7 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import android.widget.TextView
-import org.json.JSONObject
+import android.widget.Toast
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
@@ -37,7 +33,8 @@ import kotlin.math.min
  * The floating bubble: a microphone at the side of the screen whenever a
  * text field is in use, whatever the keyboard. Tap it to dictate and tap
  * again to finish, or hold it and talk. What it hears is transcribed on the
- * paired computer and typed into the field.
+ * paired computer and typed into the field. It is the desktop's pill, only
+ * that this one can be touched.
  *
  * It is an accessibility service because only one can know that a text field
  * has focus, draw over other apps without a further permission, and type
@@ -49,17 +46,11 @@ import kotlin.math.min
  * the touches.
  */
 class YapprBubbleService : AccessibilityService() {
-  private enum class Phase { IDLE, RECORDING, TRANSCRIBING }
-
   private val main = Handler(Looper.getMainLooper())
-  private val link = PhoneLink.bubble
-  private var linkOpen = false
-  private var linkState = "connecting"
-  private var computer: String? = null
-  private var phase = Phase.IDLE
+  private lateinit var dictation: Dictation
+  private var listening = false
   /** Recording only for as long as the finger stays down. */
   private var holding = false
-  private var recorder: Recorder? = null
 
   private lateinit var overlays: WindowManager
   private lateinit var blob: Blob
@@ -88,7 +79,7 @@ class YapprBubbleService : AccessibilityService() {
       saved.getInt("side", 1),
       clampY(saved.getFloat("y", 0.42f) * blob.screenHeight),
     )
-    link.listener = ::onLinkEvent
+    dictation = Dictation(this, Phone.Place.BUBBLE, ::render, ::say, ::type)
     YapprKeyboardService.onScreenChanged = { main.post(::checkFocus) }
     checkFocus()
   }
@@ -126,12 +117,9 @@ class YapprBubbleService : AccessibilityService() {
 
   private fun shutDown() {
     main.removeCallbacksAndMessages(null)
-    recorder?.stop(send = false)
-    recorder = null
-    phase = Phase.IDLE
-    link.close()
-    linkOpen = false
-    link.listener = null
+    if (listening) dictation.close()
+    listening = false
+    Phone.listen(Phone.Place.BUBBLE, null)
     YapprKeyboardService.onScreenChanged = null
     shown = false
     removeWindows()
@@ -144,7 +132,7 @@ class YapprBubbleService : AccessibilityService() {
   private fun checkFocus() {
     val wanted = textFieldInUse()
     // Something being said is seen through, wherever the focus went.
-    if (wanted || phase != Phase.IDLE || blob.dragging || dragPending) show() else hide()
+    if (wanted || dictation.phase != Dictation.Phase.IDLE || blob.dragging || dragPending) show() else hide()
   }
 
   private fun textFieldInUse(): Boolean {
@@ -164,12 +152,9 @@ class YapprBubbleService : AccessibilityService() {
   }
 
   private fun show() {
-    main.removeCallbacks(closeLink)
-    if (!linkOpen) {
-      linkOpen = true
-      linkState = "connecting"
-      // Where the app keeps the pairing (`desktop_path` in src-tauri/src/lib.rs).
-      link.open(dataDir.resolve("desktop.json").absolutePath)
+    if (!listening) {
+      listening = true
+      dictation.open()
     }
     if (shown) return
     shown = true
@@ -185,14 +170,9 @@ class YapprBubbleService : AccessibilityService() {
     blob.hiding = true
     hideLabel()
     animate()
-    // Text fields come and go; the connection waits a while for the next.
-    main.postDelayed(closeLink, 20_000)
-  }
-
-  private val closeLink = Runnable {
-    if (shown || phase != Phase.IDLE) return@Runnable
-    link.close()
-    linkOpen = false
+    // The connection waits a while for the next text field, see `leave` in Rust.
+    listening = false
+    dictation.close()
   }
 
   // Windows
@@ -347,7 +327,7 @@ class YapprBubbleService : AccessibilityService() {
       dock?.invalidate()
       stage?.invalidate()
 
-      val busy = phase != Phase.IDLE
+      val busy = dictation.phase != Dictation.Phase.IDLE
       if (blob.settled && !busy && !dragPending) {
         animating = false
         lastFrame = 0L
@@ -430,7 +410,8 @@ class YapprBubbleService : AccessibilityService() {
           blob.dragging -> drop()
           holding -> {
             holding = false
-            if (cancelled) cancelDictation() else finishDictation()
+            // Taken away by Android in the middle of a word: it still counts.
+            dictation.stop()
           }
           !longPressed && !cancelled -> hit?.performClick()
         }
@@ -458,173 +439,56 @@ class YapprBubbleService : AccessibilityService() {
     checkFocus()
   }
 
-  private fun unavailable() =
-    linkState == "unpaired" || linkState == "rejected" || linkState == "incompatible" ||
-      !microphoneAllowed()
-
   private fun onTap() {
     hit?.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-    when {
-      phase == Phase.RECORDING -> finishDictation()
-      phase == Phase.TRANSCRIBING -> {
-        cancelDictation()
-        say(getString(R.string.bubble_cancelled))
-      }
-      else -> startOrExplain(hold = false)
+    when (dictation.phase) {
+      Dictation.Phase.RECORDING -> dictation.stop()
+      Dictation.Phase.WRITING -> cancelDictation()
+      Dictation.Phase.IDLE -> begin(hold = false)
     }
   }
 
   private fun onLongPress() {
     longPressed = true
     hit?.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-    when (phase) {
-      // A way out of a dictation started with a tap.
-      Phase.RECORDING, Phase.TRANSCRIBING -> {
-        cancelDictation()
-        say(getString(R.string.bubble_cancelled))
-      }
-      Phase.IDLE -> startOrExplain(hold = true)
-    }
+    // The way out of a dictation that was started with a tap.
+    if (dictation.phase == Dictation.Phase.IDLE) begin(hold = true) else cancelDictation()
   }
 
-  private fun startOrExplain(hold: Boolean) {
-    val name = computer ?: getString(R.string.keyboard_your_computer)
-    when {
-      // A service can't ask for a permission or pair; the app can.
-      unavailable() -> openApp()
-      linkState == "connected" -> startDictation(hold)
-      linkState == "connecting" -> say(getString(R.string.keyboard_connecting, name))
-      else -> {
-        link.retry()
-        say(getString(R.string.bubble_offline, name))
-      }
-    }
-  }
-
-  // Dictation
-
-  private fun microphoneAllowed() =
-    checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-
-  private fun startDictation(hold: Boolean) {
-    val started = Recorder(link) { level -> main.post { blob.level = min(1f, level * 6f) } }
-    if (!started.start()) {
-      say(getString(R.string.keyboard_microphone_failed))
-      return
-    }
+  private fun begin(hold: Boolean) {
+    // A service can't ask for a permission or pair. The app can.
+    if (dictation.needsApp()) return openApp()
     hideLabel()
-    recorder = started
-    holding = hold
-    phase = Phase.RECORDING
-    render()
-  }
-
-  private fun finishDictation() {
-    if (phase != Phase.RECORDING) return
-    // The recorder sends what it still holds, then tells the computer to
-    // transcribe.
-    recorder?.stop(send = true)
-    recorder = null
-    holding = false
-    phase = Phase.TRANSCRIBING
-    render()
+    holding = dictation.start() && hold
+    if (holding && Phone.link == "off") {
+      say(getString(R.string.computer_off, Phone.computer ?: getString(R.string.your_computer)))
+    }
   }
 
   private fun cancelDictation() {
-    if (phase == Phase.IDLE) return
-    recorder?.stop(send = false)
-    recorder = null
-    link.cancel()
-    endDictation()
-  }
-
-  private fun endDictation() {
-    recorder?.stop(send = false)
-    recorder = null
     holding = false
-    phase = Phase.IDLE
-    render()
-    checkFocus()
+    dictation.cancel()
+    say(getString(R.string.cancelled))
   }
 
-  private fun onLinkEvent(event: JSONObject) {
-    when (event.optString("type")) {
-      "link" -> {
-        linkState = event.optString("state")
-        if (!event.isNull("name")) computer = event.optString("name")
-        if (linkState != "connected" && phase != Phase.IDLE) {
-          // What was said went down with the connection.
-          endDictation()
-          say(getString(R.string.keyboard_connection_lost))
-        }
-        render()
-      }
-      "final" -> {
-        if (phase != Phase.TRANSCRIBING) return
-        val text = event.optString("text").trim()
-        when {
-          text.isEmpty() -> say(getString(R.string.keyboard_nothing_heard))
-          !type(text) -> {
-            getSystemService(ClipboardManager::class.java)
-              .setPrimaryClip(ClipData.newPlainText(getString(R.string.app_name), text))
-            say(getString(R.string.bubble_copied))
-          }
-        }
-        endDictation()
-      }
-      "error" -> {
-        val code = event.optString("code")
-        if (code == "too_long" && phase == Phase.RECORDING) {
-          // The computer has stopped listening and is transcribing what it
-          // got; the text follows.
-          recorder?.stop(send = false)
-          recorder = null
-          holding = false
-          phase = Phase.TRANSCRIBING
-          say(getString(R.string.keyboard_too_long))
-          render()
-          return
-        }
-        if (phase == Phase.IDLE) return
-        endDictation()
-        say(
-          getString(
-            when (code) {
-              "busy" -> R.string.keyboard_busy
-              "no_model" -> R.string.keyboard_no_model
-              "too_long" -> R.string.keyboard_too_long
-              else -> R.string.keyboard_failed
-            },
-          ),
-        )
-      }
-    }
-  }
-
-  /** Shows the current state on the bubble. Everything that changes it calls this. */
+  /** Shows how things are. Whatever changes them calls this. */
   private fun render() {
+    val phase = dictation.phase
+    if (phase != Dictation.Phase.RECORDING) holding = false
     blob.look = when {
-      phase == Phase.RECORDING -> if (holding) Blob.Look.HOLDING else Blob.Look.RECORDING
-      phase == Phase.TRANSCRIBING -> Blob.Look.BUSY
-      linkState == "connected" && microphoneAllowed() -> Blob.Look.IDLE
-      else -> Blob.Look.UNAVAILABLE
+      phase == Dictation.Phase.RECORDING -> Blob.Look.RECORDING
+      phase == Dictation.Phase.WRITING -> Blob.Look.WRITING
+      dictation.needsApp() || Phone.link == "off" -> Blob.Look.UNAVAILABLE
+      else -> Blob.Look.IDLE
     }
-    if (phase != Phase.RECORDING) blob.level = 0f
     hit?.contentDescription = getString(
-      if (phase == Phase.RECORDING) R.string.keyboard_finish else R.string.bubble_dictate,
+      if (phase == Dictation.Phase.RECORDING) R.string.done else R.string.bubble_dictate,
     )
     if (shown) animate()
+    if (phase == Dictation.Phase.IDLE) checkFocus()
   }
 
   // Typing
-
-  /** Sets a transcript off from the character before it. */
-  private fun spaced(text: String, before: Char?) =
-    if (before != null && !before.isWhitespace() && before !in "([{\"'" && text[0] !in ".,!?;:)") {
-      " $text"
-    } else {
-      text
-    }
 
   /** Types a transcript into the focused text field. False if it can't. */
   private fun type(text: String): Boolean {
@@ -638,7 +502,7 @@ class YapprBubbleService : AccessibilityService() {
             val at = it.selectionStart
             if (at in 1..it.text.length) it.text[at - 1] else null
           }
-          input.commitText(spaced(text, before), 1, null)
+          input.commitText(Words.spaced(text, before), 1, null)
           return true
         }
       }
@@ -653,7 +517,7 @@ class YapprBubbleService : AccessibilityService() {
         start = current.length
         end = current.length
       }
-      val typed = spaced(text, current.getOrNull(start - 1))
+      val typed = Words.spaced(text, current.getOrNull(start - 1))
       val replaced = field.performAction(
         AccessibilityNodeInfo.ACTION_SET_TEXT,
         Bundle().apply {
@@ -682,7 +546,7 @@ class YapprBubbleService : AccessibilityService() {
     startActivity(
       Intent(this, MainActivity::class.java)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        .putExtra(MainActivity.EXTRA_KEYBOARD_SETUP, true),
+        .putExtra(MainActivity.EXTRA_SETUP, true),
     )
   }
 
@@ -691,17 +555,22 @@ class YapprBubbleService : AccessibilityService() {
   private val hideLabelLater = Runnable { hideLabel() }
 
   private fun say(message: String) {
-    if (!shown || blob.dragging || dragPending) return
+    if (!shown) {
+      Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+      return
+    }
+    if (blob.dragging || dragPending) return
     hideLabel()
     val text = TextView(this).apply {
       text = message
       textSize = 14f
-      setTextColor(0xFFFBFBFB.toInt())
+      typeface = Fonts.text(context)
+      setTextColor(Theme.dark.onPill)
       maxLines = 3
       setPadding(dp(14f).toInt(), dp(9f).toInt(), dp(14f).toInt(), dp(9f).toInt())
       background = GradientDrawable().apply {
         cornerRadius = dp(18f)
-        setColor(0xF02C2B29.toInt())
+        setColor(Theme.dark.pill)
       }
       accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
     }

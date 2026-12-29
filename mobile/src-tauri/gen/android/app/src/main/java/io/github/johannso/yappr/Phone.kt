@@ -1,61 +1,161 @@
 package io.github.johannso.yappr
 
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
+import android.content.Context
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PersistableBundle
+import android.provider.Settings
+import android.widget.Toast
 import org.json.JSONObject
 
 /**
- * A connection to the computer for something that runs outside the app's
- * window: the keyboard or the floating bubble. Each has its own. The work is
- * done in Rust (`src-tauri/src/keyboard.rs`); this passes calls down and
- * events back up.
+ * The way into Rust, where everything is decided (`src-tauri/src/android.rs`,
+ * `crates/yappr-phone`). The app, the keyboard and the bubble share it.
+ *
+ * Everything here belongs to the main thread, except [audio].
  */
-class PhoneLink private constructor(private val id: Int) {
-  /** Called on the main thread with each event. Events are JSON with a `type`. */
-  var listener: ((JSONObject) -> Unit)? = null
+object Phone {
+  /** Where someone speaks. The numbers are the same in `android.rs`. */
+  enum class Place(val key: String) { APP("app"), KEYBOARD("keyboard"), BUBBLE("bubble") }
+
+  interface Listener {
+    /** The connection or a setting changed: see [link]. */
+    fun onLink() {}
+    /** Puts text at the cursor. False if it certainly isn't there. */
+    fun type(text: String): Boolean
+    fun onEvent(event: JSONObject)
+  }
 
   private val main = Handler(Looper.getMainLooper())
-  private var listening = false
+  private val listeners = mutableMapOf<Place, Listener>()
+  private var started = false
+  private lateinit var app: Context
 
-  /** Connects to the computer paired in [desktopFile], and reconnects as needed. */
-  fun open(desktopFile: String) {
-    if (!listening) {
-      listening = true
-      Thread({
-        while (true) {
-          val json = nativeNextEvent(id) ?: break
-          val event = try { JSONObject(json) } catch (_: Exception) { continue }
-          main.post { listener?.invoke(event) }
-        }
-      }, "yappr-link-events-$id").apply { isDaemon = true }.start()
-    }
-    nativeOpen(id, desktopFile)
+  /** `unpaired`, `connecting`, `connected`, `off` and so on. */
+  var link = "connecting"
+    private set
+  var computer: String? = null
+    private set
+
+  init {
+    System.loadLibrary("yappr_mobile_lib")
   }
 
-  fun close() = nativeClose(id)
-  fun retry() = nativeRetry(id)
-  fun start() = nativeStart(id)
-  fun stop() = nativeStop(id)
-  fun cancel() = nativeCancel(id)
-  fun sendAudio(pcm: ByteArray) = nativeSendAudio(id, pcm)
-
-  companion object {
-    init {
-      // The same library the app runs on. Loading it doesn't start the app.
-      System.loadLibrary("yappr_mobile_lib")
-    }
-
-    // Numbered as `CHANNELS` is in keyboard.rs.
-    val keyboard = PhoneLink(0)
-    val bubble = PhoneLink(1)
-
-    @JvmStatic private external fun nativeOpen(id: Int, path: String)
-    @JvmStatic private external fun nativeClose(id: Int)
-    @JvmStatic private external fun nativeRetry(id: Int)
-    @JvmStatic private external fun nativeNextEvent(id: Int): String?
-    @JvmStatic private external fun nativeStart(id: Int)
-    @JvmStatic private external fun nativeStop(id: Int)
-    @JvmStatic private external fun nativeCancel(id: Int)
-    @JvmStatic private external fun nativeSendAudio(id: Int, pcm: ByteArray)
+  /** Has to come before anything else. Only the first time does something. */
+  fun open(context: Context) {
+    if (started) return
+    app = context.applicationContext
+    val dir = app.dataDir.resolve("yappr").absolutePath
+    if (!nativeOpen(dir, name())) return
+    started = true
+    nativeSnapshot()?.let { remember(JSONObject(it)) }
+    Thread({
+      while (true) {
+        val event = JSONObject(nativeNextEvent() ?: break)
+        main.post { dispatch(event) }
+      }
+    }, "yappr-events").apply { isDaemon = true }.start()
   }
+
+  /** `files/speech.pcm`, 16 kHz with 16 bits, see `mobile/README.md`. */
+  fun pretendedSpeech() = if (started) app.filesDir.resolve("speech.pcm") else null
+
+  /** What its owner calls this phone. */
+  private fun name(): String {
+    val given = try {
+      Settings.Global.getString(app.contentResolver, Settings.Global.DEVICE_NAME)
+    } catch (_: SecurityException) {
+      null
+    }
+    return given?.takeIf { it.isNotBlank() } ?: Build.MODEL ?: "phone"
+  }
+
+  fun listen(place: Place, listener: Listener?) {
+    if (listener == null) listeners.remove(place) else listeners[place] = listener
+  }
+
+  private fun remember(snapshot: JSONObject) {
+    link = snapshot.optString("link")
+    computer = if (snapshot.isNull("computer")) null else snapshot.optString("computer")
+  }
+
+  private fun dispatch(event: JSONObject) {
+    val type = event.optString("type")
+    if (type == "link") {
+      remember(event)
+      listeners.values.toList().forEach { it.onLink() }
+      return
+    }
+    val place = Place.entries.find { it.key == event.optString("place") } ?: return
+    val listener = listeners[place]
+    if (type == "text") {
+      val text = event.optString("text")
+      val typed = listener?.type(text) == true
+      if (!typed) copy(text)
+      nativeTyped(event.optLong("id"))
+      event.put("copied", !typed)
+    } else if (type == "there" && !event.isNull("text")) {
+      copy(event.optString("text"))
+      event.put("copied", true)
+    }
+    if (listener != null) {
+      listener.onEvent(event)
+    } else if (event.optBoolean("copied")) {
+      // Whoever recorded it is gone. Without this nobody would know.
+      Toast.makeText(app, R.string.copied, Toast.LENGTH_LONG).show()
+    }
+  }
+
+  fun copy(text: String) {
+    val clip = ClipData.newPlainText(app.getString(R.string.app_name), text)
+    // Android shows what is copied, and this may be private.
+    clip.description.extras = PersistableBundle().apply {
+      putBoolean(
+        if (Build.VERSION.SDK_INT >= 33) ClipDescription.EXTRA_IS_SENSITIVE
+        else "android.content.extra.IS_SENSITIVE",
+        true,
+      )
+    }
+    app.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
+  }
+
+  /** Someone is on the screen and may want to speak. */
+  fun enter(place: Place) = nativeEnter(place.ordinal)
+  fun leave(place: Place) = nativeLeave(place.ordinal)
+  fun reconnect() = nativeReconnect()
+
+  /** The recording's number, or 0 if there can't be one now. */
+  fun start(place: Place, toComputer: Boolean, private: Boolean) =
+    nativeStart(place.ordinal, toComputer, private)
+  /** 16 kHz, one channel, 16 bits. From the microphone's thread. */
+  fun audio(id: Long, pcm: ByteArray) = nativeAudio(id, pcm)
+  fun stop(id: Long) = nativeStop(id)
+  fun cancel(id: Long) = nativeCancel(id)
+
+  fun levels() = nativeLevels()
+  fun dots(scene: Int, frame: Float, part: Float, colours: FloatArray): FloatArray? =
+    nativeDots(scene, frame, part, colours)
+  fun smallDots(state: Int, frame: Float, part: Float): FloatArray? =
+    nativeSmallDots(state, frame, part)
+
+  @JvmStatic private external fun nativeOpen(dir: String, name: String): Boolean
+  @JvmStatic private external fun nativeNextEvent(): String?
+  @JvmStatic private external fun nativeSnapshot(): String?
+  @JvmStatic private external fun nativeEnter(place: Int)
+  @JvmStatic private external fun nativeLeave(place: Int)
+  @JvmStatic private external fun nativeReconnect()
+  @JvmStatic private external fun nativeStart(place: Int, toComputer: Boolean, private: Boolean): Long
+  @JvmStatic private external fun nativeAudio(id: Long, pcm: ByteArray)
+  @JvmStatic private external fun nativeStop(id: Long)
+  @JvmStatic private external fun nativeCancel(id: Long)
+  @JvmStatic private external fun nativeTyped(id: Long)
+  @JvmStatic private external fun nativeLevels(): Long
+  @JvmStatic private external fun nativeDots(
+    scene: Int, frame: Float, part: Float, colours: FloatArray,
+  ): FloatArray?
+  @JvmStatic private external fun nativeSmallDots(state: Int, frame: Float, part: Float): FloatArray?
 }

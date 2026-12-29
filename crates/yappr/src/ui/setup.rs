@@ -927,17 +927,19 @@ impl Main {
                             .child(steps(
                                 [
                                     "Open Yappr on your phone or the other computer",
-                                    "A computer asks. Pick “Several computers”, then “Another one”",
+                                    "On a computer, pick “Several computers”, then “Another one”",
                                     "Scan or paste this code. It works for 10 minutes",
                                 ],
                                 if v.sharing_problem.is_none() {
-                                    392.
+                                    424.
                                 } else {
                                     616.
                                 },
                                 t,
                             ))
-                            .when(v.sharing_problem.is_none(), |s| s.children(qr(&code, t))),
+                            .when(v.sharing_problem.is_none(), |s| {
+                                s.children(qr(&code, t).map(|q| q.mt(px(30.))))
+                            }),
                     )
                     .when(v.sharing_problem.is_none(), |body| {
                         let line = self.code_line("share", &code, false, t, cx);

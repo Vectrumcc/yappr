@@ -1,6 +1,5 @@
 package io.github.johannso.yappr
 
-import android.animation.ArgbEvaluator
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
@@ -20,7 +19,7 @@ import kotlin.math.sqrt
 
 /**
  * The bubble's body: a ball that clings to a side of the screen like a drop
- * of water. Pulled away, the water between them stretches into a neck, thins
+ * of water, in the black of the desktop's pill and with its dots. Pulled away, the water between them stretches into a neck, thins
  * and lets go; brought back, it merges again.
  *
  * Everything is in screen coordinates. [YapprBubbleService] moves it and
@@ -33,8 +32,10 @@ import kotlin.math.sqrt
  * when the ball is dragged off and the merge when it comes back.
  */
 class Blob(context: Context) {
-  enum class Look { IDLE, UNAVAILABLE, RECORDING, HOLDING, BUSY }
+  enum class Look { IDLE, UNAVAILABLE, RECORDING, WRITING }
 
+  /** The pill is the same in both themes. */
+  private val colours = Theme.dark
   private val density = context.resources.displayMetrics.density
   val baseRadius = 24f * density
   /** How far from the wall the ball's centre rests, in radii. */
@@ -78,11 +79,7 @@ class Blob(context: Context) {
   private var residueY = 0f
 
   var look = Look.IDLE
-  /** How loud the microphone is, 0 to 1. */
-  var level = 0f
-  private var shownLevel = 0f
-  private var color = ACCENT
-  private var spin = 0f
+  private val clock = DotClock()
 
   /** Called as the neck breaks and as it forms. */
   var onSnap: (() -> Unit)? = null
@@ -143,7 +140,7 @@ class Blob(context: Context) {
       y += vy * h
       val wanted = baseRadius * when {
         pressed -> 0.9f
-        look == Look.RECORDING || look == Look.HOLDING -> 1.08f
+        look == Look.RECORDING -> 1.12f
         else -> 1f
       }
       radiusSpeed += (-520f * (radius - wanted) - 15f * radiusSpeed) * h
@@ -175,28 +172,13 @@ class Blob(context: Context) {
     val fade = exp(-dt * 13f)
     tail = if (tail < 0.02f) 0f else tail * fade
     residue = if (residue < 0.02f) 0f else residue * fade
-    shownLevel += (level - shownLevel) * (1f - exp(-dt * 14f))
-    spin = (spin + dt * 400f) % 360f
-    val wantedColor = when (look) {
-      Look.RECORDING, Look.HOLDING -> RECORDING
-      Look.UNAVAILABLE -> UNAVAILABLE
-      else -> ACCENT
-    }
-    if (color != wantedColor) {
-      color = ArgbEvaluator().evaluate(1f - exp(-dt * 14f), color, wantedColor) as Int
-      if (close(color, wantedColor)) color = wantedColor
-    }
 
-    settled = !dragging && tail == 0f && residue == 0f && color == wantedColor &&
+    settled = !dragging && tail == 0f && residue == 0f &&
       abs(x - targetX) < 0.5f && abs(y - targetY) < 0.5f &&
       abs(vx) < 8f && abs(vy) < 8f &&
       abs(radius - baseRadius * (if (pressed) 0.9f else 1f)) < 0.3f && abs(radiusSpeed) < 4f &&
       abs(fillet - restFillet) < 0.5f
   }
-
-  private fun close(a: Int, b: Int) =
-    abs(Color.red(a) - Color.red(b)) + abs(Color.green(a) - Color.green(b)) +
-      abs(Color.blue(a) - Color.blue(b)) < 6
 
   private fun target(): Pair<Float, Float> = when {
     dragging && attached -> {
@@ -214,47 +196,50 @@ class Blob(context: Context) {
   // Drawing
 
   private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    color = colours.pill
     setShadowLayer(6f * density, 0f, 2f * density, 0x40000000)
   }
-  private val halo = Paint(Paint.ANTI_ALIAS_FLAG)
-  private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+  /** Keeps it visible on black. */
+  private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply {
     style = Paint.Style.STROKE
-    strokeWidth = 2.5f * density
-    strokeCap = Paint.Cap.ROUND
-    color = Color.WHITE
+    strokeWidth = density
+    color = colours.onPillSoft
   }
+  private val dot = Paint(Paint.ANTI_ALIAS_FLAG)
   private val path = Path()
   private val oval = RectF()
   private val mic: Drawable? = context.getDrawable(R.drawable.ic_keyboard_mic)?.mutate()
-  private val stop: Drawable? = context.getDrawable(R.drawable.ic_keyboard_stop)?.mutate()
 
   fun draw(canvas: Canvas) {
-    fill.color = color
-    val recording = look == Look.RECORDING || look == Look.HOLDING
-    if (recording) {
-      halo.color = color
-      halo.alpha = 0x48
-      canvas.drawCircle(x, y, radius * (1.3f + shownLevel * 0.8f), halo)
-    }
-
     if (attached) {
       drawAttached(canvas)
     } else {
       canvas.drawCircle(x, y, radius, fill)
+      canvas.drawCircle(x, y, radius, edge)
       if (tail > 0f) drawTail(canvas)
     }
     if (residue > 0f) drawResidue(canvas)
 
-    if (look == Look.BUSY) {
-      val r = radius * 0.42f
-      oval.set(x - r, y - r, x + r, y + r)
-      canvas.drawArc(oval, spin, 270f, false, stroke)
-    } else {
-      val icon = (if (look == Look.RECORDING) stop else mic) ?: return
-      val half = (radius * 0.48f).toInt()
-      icon.setTint(Color.WHITE)
-      icon.setBounds(x.toInt() - half, y.toInt() - half, x.toInt() + half, y.toInt() + half)
-      icon.draw(canvas)
+    if (look == Look.RECORDING || look == Look.WRITING) return drawDots(canvas)
+    val icon = mic ?: return
+    val half = (radius * 0.48f).toInt()
+    icon.setTint(if (look == Look.UNAVAILABLE) colours.ink3 else colours.onPill)
+    icon.setBounds(x.toInt() - half, y.toInt() - half, x.toInt() + half, y.toInt() + half)
+    icon.draw(canvas)
+  }
+
+  /** The desktop's small display, 9 by 5 dots. */
+  private fun drawDots(canvas: Canvas) {
+    val voice = look == Look.RECORDING
+    val dots = Phone.smallDots(if (voice) 0 else 1, clock.frame(), clock.part()) ?: return
+    val at = if (voice) 0 else 6
+    dot.color = Color.rgb(colours.dots[at], colours.dots[at + 1], colours.dots[at + 2])
+    val pitch = radius * 0.175f
+    for (row in 0 until 5) for (column in 0 until 9) {
+      val size = dots[row * 9 + column]
+      if (size > 0.02f) {
+        canvas.drawCircle(x + (column - 4) * pitch, y + (row - 2) * pitch, size * pitch, dot)
+      }
     }
   }
 
@@ -293,6 +278,7 @@ class Blob(context: Context) {
       path.lineTo(-2f, yf)
       path.close()
       canvas.drawPath(path, fill)
+      canvas.drawPath(path, edge)
     }
   }
 
@@ -328,12 +314,6 @@ class Blob(context: Context) {
       path.close()
       canvas.drawPath(path, fill)
     }
-  }
-
-  private companion object {
-    const val ACCENT = 0xFFDA5893.toInt()
-    const val RECORDING = 0xFFDC2626.toInt()
-    const val UNAVAILABLE = 0xFF8C8C8C.toInt()
   }
 }
 

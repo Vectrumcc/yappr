@@ -4,21 +4,16 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "tsc && vite build",
-    "preview": "vite preview",
+    "dots": "cd dots && cargo build --release --target wasm32-unknown-unknown && cp target/wasm32-unknown-unknown/release/yappr_dots_web.wasm ../src/dots.wasm",
+    "dev": "bun run dots && vite",
+    "build": "bun run dots && tsc && vite build",
     "tauri": "tauri"
   },
   "dependencies": {
-    "@tailwindcss/vite": "^4.1.16",
     "@tauri-apps/api": "~2.12.0",
     "@tauri-apps/plugin-barcode-scanner": "~2.5.3",
-    "i18next": "^25.7.2",
-    "lucide-react": "^0.542.0",
     "react": "^18.3.1",
-    "react-dom": "^18.3.1",
-    "react-i18next": "^16.4.1",
-    "tailwindcss": "^4.1.16"
+    "react-dom": "^18.3.1"
   },
   "devDependencies": {
     "@tauri-apps/cli": "~2.12.0",

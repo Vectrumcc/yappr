@@ -1,0 +1,22 @@
+[package]
+name = "yappr-dots-web"
+version = "1.0.0"
+description = "The dots for the phone app's screens, as WebAssembly"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+yappr-dots = { path = "../../crates/yappr-dots" }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[workspace]
