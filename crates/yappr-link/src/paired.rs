@@ -122,6 +122,17 @@ impl Servers {
             })
     }
 
+    /// Keeps what a connection learned about one, unless it was removed or
+    /// paired again meanwhile.
+    pub fn update(&self, server: Server) -> Result<()> {
+        self.0.change(|list| {
+            let same = |s: &&mut Server| s.id == server.id && s.credentials == server.credentials;
+            if let Some(known) = list.iter_mut().find(same) {
+                *known = server;
+            }
+        })
+    }
+
     pub fn remove(&self, id: &str) -> Result<()> {
         self.0.change(|list| list.retain(|s| s.id != id))
     }

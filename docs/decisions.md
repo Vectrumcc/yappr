@@ -172,7 +172,21 @@ They are in the git history before 1.0. `data/` is untouched.
   computer needs no second open port.
 - **Everything it decides is in `yappr-phone`,** without Android, so that it can be
   tested together with the real program. App, keyboard and bubble run in one
-  process and share one connection.
+  process and share one connection to each computer.
+- **The phone is connected to all its computers at once** while it's in use. So it
+  knows who is there and doesn't have to wait for one that is off.
+- **Any computer may transcribe, only the chosen one types.** If the chosen one is
+  off, has no model or fails, the next one gets the whole recording. Text for a
+  cursor never goes to another computer, because someone else may sit there. It's
+  copied on the phone. Which cursor is meant is settled when speaking starts.
+- A computer that was just paired is the chosen one. If the chosen one is
+  forgotten, text stays on the phone until someone chooses another.
+- **A second tap on stop does nothing.** It used to throw the dictation away, and
+  fingers do tap twice. In the bubble only holding it does that, and longer than
+  it takes to start. In the app the cross isn't next to the button: it appeared
+  under the finger that had just started, and took the tap for stop. For half a
+  second after stop a tap doesn't start anything new either, in case the text is
+  faster than the finger.
 - **A recording is in a file from its first moment** and only goes away once its
   text is saved, because Android may end the app at any time. One that was cut
   off that way waits in the History.
@@ -185,7 +199,7 @@ They are in the git history before 1.0. `data/` is untouched.
 - **A locked screen** is asked about in each desktop's own way, since programs that
   lock Hyprland don't tell logind. If a desktop doesn't answer, that counts as
   locked. On others, such as Sway, Yappr looks for the known programs that lock.
-- The connection ends 20 seconds after the app, keyboard or bubble is gone.
+- The connections end 20 seconds after the app, keyboard or bubble is gone.
 - Passwords can't be spoken. What is said into a private tab isn't kept once it's
   typed.
 - Nothing is backed up to Google, neither the history nor the pairing.

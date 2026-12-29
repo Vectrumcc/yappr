@@ -7,12 +7,14 @@ import {
   requestPermissions,
   scan,
 } from "@tauri-apps/plugin-barcode-scanner";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { setup, useStatus } from "../android";
+import { useBack } from "../back";
 import { Languages, ownLanguages } from "../Languages";
 import { Button, Face } from "../parts";
 import {
   changeSettings,
+  chosenOf,
   pair,
   type PairProblem,
   type Snapshot,
@@ -35,16 +37,20 @@ const PROBLEMS: Record<PairProblem, string> = {
 type Step = "welcome" | "languages" | "connect" | "connected" | "typing";
 const DOTS: Step[] = ["languages", "connect", "typing"];
 
-export const Setup = ({ now }: { now: Snapshot }) => {
-  const paired = now.link !== "unpaired";
+/** With `onDone` it only adds another computer. */
+export const Setup = ({
+  now,
+  onDone,
+}: {
+  now: Snapshot;
+  onDone?: () => void;
+}) => {
+  useBack(() => onDone?.(), onDone !== undefined);
+  const computer = chosenOf(now);
   const [step, setStep] = useState<Step>(
-    now.settings.setup_done ? "connect" : paired ? "typing" : "welcome",
+    now.settings.setup_done ? "connect" : computer ? "typing" : "welcome",
   );
   const { languages } = now.settings;
-  // Someone who paired moves on, however that happened.
-  useEffect(() => {
-    if (paired && step === "connect") setStep("connected");
-  }, [paired, step]);
 
   const start = async () => {
     if (languages.length === 0) {
@@ -84,14 +90,16 @@ export const Setup = ({ now }: { now: Snapshot }) => {
             />
           </>
         )}
-        {step === "connect" && <Connect />}
+        {step === "connect" && (
+          <Connect onPaired={() => setStep("connected")} />
+        )}
         {step === "connected" && (
           <>
-            <Says>Nice to meet you, {now.computer}!</Says>
+            <Says>Nice to meet you, {computer?.name}!</Says>
             <h1>They know each other now</h1>
             <p>
-              Speak on this phone, and the text can appear on {now.computer}.
-              For that, turn on “Let {now.phone} type here” on {now.computer},
+              Speak on this phone, and the text can appear on {computer?.name}.
+              For that, turn on “Let {now.phone} type here” on {computer?.name},
               under Computers.
             </p>
           </>
@@ -108,6 +116,10 @@ export const Setup = ({ now }: { now: Snapshot }) => {
         {step === "typing" ? (
           <Button look="plain" onClick={finish}>
             Do it later
+          </Button>
+        ) : onDone && step === "connect" ? (
+          <Button look="plain" onClick={onDone}>
+            Cancel
           </Button>
         ) : (
           <Button
@@ -126,14 +138,15 @@ export const Setup = ({ now }: { now: Snapshot }) => {
           </Button>
         )}
         <span className="progress" aria-hidden>
-          {DOTS.map((d) => (
-            <i
-              key={d}
-              className={
-                d === (step === "connected" ? "connect" : step) ? "on" : ""
-              }
-            />
-          ))}
+          {!onDone &&
+            DOTS.map((d) => (
+              <i
+                key={d}
+                className={
+                  d === (step === "connected" ? "connect" : step) ? "on" : ""
+                }
+              />
+            ))}
         </span>
         <Button
           look="main"
@@ -144,7 +157,7 @@ export const Setup = ({ now }: { now: Snapshot }) => {
               ? setStep("connect")
               : step === "connected" && !now.settings.setup_done
                 ? setStep("typing")
-                : finish()
+                : (onDone ?? finish)()
           }
         >
           {step === "typing" || now.settings.setup_done ? "Done" : "Next"}
@@ -161,11 +174,20 @@ const Says = ({ children }: { children: React.ReactNode }) => (
   </div>
 );
 
-const Connect = () => {
+const Connect = ({ onPaired }: { onPaired: () => void }) => {
   const status = useStatus();
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [scanning, setScanning] = useState(false);
+  const camera = useRef(false);
+  // Someone who goes back while the camera looks for a code.
+  useEffect(
+    () => () => {
+      if (camera.current) void cancel();
+      document.documentElement.classList.remove("scanning");
+    },
+    [],
+  );
   const [problem, setProblem] = useState<string | null>(null);
 
   const use = async (text: string) => {
@@ -173,6 +195,7 @@ const Connect = () => {
     setProblem(null);
     try {
       await pair(text);
+      onPaired();
     } catch (e) {
       setProblem(PROBLEMS[e as PairProblem] ?? PROBLEMS.refused);
     } finally {
@@ -191,6 +214,7 @@ const Connect = () => {
         return;
       }
       setScanning(true);
+      camera.current = true;
       document.documentElement.classList.add("scanning");
       const { content } = await scan({
         windowed: true,
@@ -204,6 +228,7 @@ const Connect = () => {
   };
   const stop = () => {
     document.documentElement.classList.remove("scanning");
+    camera.current = false;
     setScanning(false);
   };
 

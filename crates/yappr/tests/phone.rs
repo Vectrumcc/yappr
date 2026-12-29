@@ -38,13 +38,13 @@ impl Pocket {
 
     fn until_link(&self, link: State) {
         until("the connection", 20., || {
-            (self.phone.snapshot().link == link).then_some(())
+            (self.phone.snapshot().chosen()?.link == link).then_some(())
         });
     }
 
     fn until_typing(&self, typing: Typing) {
         until("the permission", 10., || {
-            (self.phone.snapshot().typing == typing).then_some(())
+            (self.phone.snapshot().chosen()?.typing == typing).then_some(())
         });
     }
 
@@ -218,4 +218,42 @@ fn without_the_computer_the_recording_waits_and_can_be_tried_again() {
     });
     assert_eq!(pocket.recordings(), 0);
     assert_eq!(desktop.typed(), "");
+}
+
+#[test]
+fn one_of_two_computers_types_and_the_other_helps_out() {
+    let mut desktop = desktop();
+    // This one can only type: it has no model.
+    let mut tv = Computer::new("tv");
+    tv.settings(&format!(
+        "setup_done = true\nlanguages = [\"en\"]\n[computers]\nshare = true\nport = {}",
+        free_port()
+    ));
+    tv.start();
+    let pocket = Pocket::new(&desktop);
+    pocket.pair(&desktop);
+    desktop.run(&["clients", "typing", "Pixel", "on"]);
+    pocket.pair(&tv);
+    tv.run(&["clients", "typing", "Pixel", "on"]);
+    pocket.until_typing(Typing::Allowed);
+    pocket.dictate(To::Computer);
+    assert_eq!(pocket.there(), (Ended::Typed, None));
+    assert_eq!((tv.typed(), desktop.typed()), (WORDS.into(), "".into()));
+
+    // It's off. Its text must not end up at the cursor of the other one.
+    tv.kill();
+    pocket.until_link(State::Off);
+    pocket.dictate(To::Computer);
+    assert_eq!(pocket.there(), (Ended::NotSent, Some(WORDS.into())));
+    assert_eq!(desktop.typed(), "");
+
+    let id = pocket.phone.snapshot().computers[0].id.clone();
+    pocket.phone.choose(&id);
+    pocket.dictate(To::Computer);
+    assert_eq!(pocket.there(), (Ended::Typed, None));
+    assert_eq!((tv.typed(), desktop.typed()), (WORDS.into(), WORDS.into()));
+    for computer in [&mut desktop, &mut tv] {
+        computer.kill();
+        assert!(!computer.log().contains("Words from"));
+    }
 }

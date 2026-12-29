@@ -110,7 +110,7 @@ class MainActivity : TauriActivity() {
       if (!dictation.microphoneAllowed()) {
         requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQUEST_FROM_SETUP)
         permissionAskedAt = SystemClock.elapsedRealtime()
-      } else {
+      } else if (!dictation.justStopped()) {
         dictation.start(toComputer)
       }
     }

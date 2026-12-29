@@ -114,7 +114,7 @@ scripts/package.sh
 ```
 
 ```bash
-dist/yappr-1.1.0/install.sh
+dist/yappr-1.2.0/install.sh
 ```
 
 For the graphics card, whichever way you choose, install its Vulkan driver as
@@ -328,24 +328,31 @@ Android 8 or newer and a computer with Yappr in the same network.
    shows a code, also as a picture.
 3. In the app, scan the picture or paste the code.
 
-**On the computer.** On the app's Dictation page, choose the computer at the top,
+**On a computer.** On the app's Dictation page, choose the computer at the top,
 then hold the button and speak. The text appears where the computer's cursor is,
 the same way as your own dictations and with your vocabulary. The computer has to
 allow that first: under Computers, turn on "Let … type here" for the phone. It's
 off at first, because whoever has the phone could then type on your computer.
 Nothing is typed while the screen is locked. The text is copied on the phone
-instead.
+instead. The cross above the button throws a recording away.
+
+**With several computers**, such as one at your desk and one at the TV, pair each
+of them: in the app's Settings, under "Your computers", tap "Add a computer". All
+of them are then at the top of the Dictation page, and the text goes to the one
+you choose there. That one also turns your speech into text. While it's off or
+has no model, another one does that instead. It never types for it: text for a
+computer that's off is copied on the phone.
 
 **In other apps on the phone** there are two ways, and the app helps you turn
 them on:
 
 - The bubble sits at the side of the screen next to every text field. Tap it to
-  speak and again when you're done, or hold it. Hold it while it listens to throw
-  the recording away. You can drag it anywhere.
+  speak and again when you're done, or hold it. Hold it while it listens or writes
+  to throw the recording away. You can drag it anywhere.
 - The keyboard has a big button and the dots instead of letters. Its keyboard
   button leads back to your usual one.
 
-If the computer is off, the recording stays in the phone's History with "Try
+If no computer is on, the recording stays in the phone's History with "Try
 again". Away from home it works through a VPN. The app doesn't update itself:
 install the new APK over the old one.
 

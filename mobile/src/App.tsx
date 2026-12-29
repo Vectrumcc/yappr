@@ -4,7 +4,7 @@ import { Icon, Page, type IconName } from "./parts";
 import { Dictation } from "./pages/Dictation";
 import { History } from "./pages/History";
 import { Settings } from "./pages/Settings";
-import { useHistory, useSnapshot } from "./phone";
+import { chosenOf, useHistory, useSnapshot } from "./phone";
 import { Setup } from "./setup/Setup";
 import { Typing } from "./setup/Typing";
 
@@ -22,6 +22,7 @@ export const App = () => {
   const [tab, setTab] = useState<Tab>("dictation");
   const [open, setOpen] = useState<number | null>(null);
   const [typing, setTyping] = useState(false);
+  const [adding, setAdding] = useState(false);
 
   // The bubble or the keyboard is missing something and sent someone here.
   useEffect(() => {
@@ -35,10 +36,16 @@ export const App = () => {
   }, []);
 
   if (!now || !entries) return null;
-  if (now.link === "unpaired" || !now.settings.setup_done) {
+  const chosen = chosenOf(now);
+  if (!chosen || !now.settings.setup_done || adding) {
+    const another = chosen && now.settings.setup_done;
     return (
       <>
-        <Setup now={now} />
+        <Setup
+          key={another ? "another" : "first"}
+          now={now}
+          onDone={another ? () => setAdding(false) : undefined}
+        />
         <Toast />
       </>
     );
@@ -52,6 +59,7 @@ export const App = () => {
       ) : tab === "dictation" ? (
         <Dictation
           now={now}
+          chosen={chosen}
           entries={entries}
           onOpen={(id) => {
             setOpen(id);
@@ -61,7 +69,12 @@ export const App = () => {
       ) : tab === "history" ? (
         <History entries={entries} open={open} onOpen={setOpen} />
       ) : (
-        <Settings now={now} onTyping={() => setTyping(true)} />
+        <Settings
+          now={now}
+          chosen={chosen}
+          onTyping={() => setTyping(true)}
+          onAdd={() => setAdding(true)}
+        />
       )}
       <nav>
         {TABS.map(([id, label, icon]) => (
