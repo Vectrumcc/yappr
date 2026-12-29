@@ -14,7 +14,7 @@ use yappr_link::{
     languages::{self, Language},
     protocol::Refusal,
 };
-use yappr_phone::{Phone, Settings, Snapshot, history::Entry};
+use yappr_phone::{Phone, Settings, Snapshot, history::Entry, typing::Typing};
 
 #[cfg(target_os = "android")]
 mod android;
@@ -26,6 +26,7 @@ fn open(dir: &Path, name: &str) -> Option<&'static Phone> {
     if PHONE.get().is_none() {
         match Phone::open(dir, name) {
             Ok(phone) => {
+                let _ = TYPING.set(Typing::open(dir));
                 let _ = PHONE.set(phone);
             }
             Err(e) => log::error!("Yappr can't start: {e:#}"),
@@ -35,6 +36,8 @@ fn open(dir: &Path, name: &str) -> Option<&'static Phone> {
 }
 
 static PHONE: OnceLock<Phone> = OnceLock::new();
+/// The keyboard's part that knows words. It's there as soon as the phone is.
+static TYPING: OnceLock<Typing> = OnceLock::new();
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -91,13 +94,15 @@ fn reconnect() -> Result<()> {
 #[tauri::command]
 fn change_settings(settings: Settings) -> Result<()> {
     phone()?.change_settings(|s| {
-        // That one is only changed by `choose`. The screens may still show the
-        // one before.
+        // These are only changed by `choose` and by the globe on the keyboard.
+        // The screens may still show the ones before.
         let computer = s.computer.take();
+        let language = s.keyboard.language.take();
         *s = Settings {
             computer,
             ..settings
         };
+        s.keyboard.language = language;
     });
     Ok(())
 }
@@ -122,6 +127,16 @@ fn delete(id: u64) -> Result<()> {
 fn clear_history() -> Result<()> {
     phone()?.clear_history();
     Ok(())
+}
+
+/// The own words the keyboard learned, and which follow each other.
+#[tauri::command]
+fn forget_words() -> Result<()> {
+    let typing = TYPING.get().ok_or("storage")?;
+    typing.forget().map_err(|e| {
+        log::error!("{e:#}");
+        "storage".to_owned()
+    })
 }
 
 #[derive(Serialize)]
@@ -182,6 +197,7 @@ pub fn run() {
             again,
             delete,
             clear_history,
+            forget_words,
             levels,
             languages,
         ])

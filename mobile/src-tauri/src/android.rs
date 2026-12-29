@@ -1,7 +1,7 @@
 //! What `Phone.kt` calls. None of this may panic: that would take the whole
 //! app down.
 
-use crate::PHONE;
+use crate::{PHONE, TYPING};
 use jni::{
     JNIEnv,
     objects::{JByteArray, JClass, JFloatArray, JString},
@@ -16,7 +16,15 @@ use std::{
     },
 };
 use yappr_dots::{Colours, Scene, Small};
-use yappr_phone::{Phone, Place, To};
+use yappr_phone::{
+    Phone, Place, To,
+    typing::{
+        Press, Typing,
+        field::Field,
+        keys,
+        layout::{Language, Page, Point},
+    },
+};
 
 /// What happened and Kotlin hasn't heard of yet.
 static EVENTS: OnceLock<Mutex<Receiver<String>>> = OnceLock::new();
@@ -254,4 +262,216 @@ pub extern "system" fn Java_io_github_johannso_yappr_Phone_nativeSmallDots<'l>(
     let levels = phone().map(|p| p.levels().recent().1).unwrap_or_default();
     let dots = yappr_dots::flat_small(Small::from_number(state), frame, part, &levels);
     floats(&env, &dots)
+}
+
+// The keys. `Typing.kt` has the other side of these.
+
+fn typing() -> Option<&'static Typing> {
+    TYPING.get()
+}
+
+fn json(env: &JNIEnv, value: Option<impl serde::Serialize>) -> jstring {
+    string(env, value.and_then(|v| serde_json::to_string(&v).ok()))
+}
+
+fn points(env: &JNIEnv, flat: &JFloatArray) -> Option<Vec<Point>> {
+    let length = env.get_array_length(flat).ok()?;
+    let mut values = vec![0.; usize::try_from(length).ok()?];
+    env.get_float_array_region(flat, 0, &mut values).ok()?;
+    Some(values.chunks_exact(2).map(|p| (p[0], p[1])).collect())
+}
+
+/// What the phone speaks, such as `de-DE,en-US`. Only counts until someone
+/// chooses.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_johannso_yappr_Typing_nativeSpeak<'l>(
+    mut env: JNIEnv<'l>,
+    _: JClass<'l>,
+    languages: JString<'l>,
+) {
+    let (Some(phone), Some(languages)) = (phone(), text(&mut env, &languages)) else {
+        return;
+    };
+    let languages: Vec<String> = languages.split(',').map(str::to_owned).collect();
+    let mut settings = phone.snapshot().settings.keyboard;
+    let before = settings.clone();
+    settings.speak(&languages);
+    if settings != before {
+        phone.change_settings(|s| s.keyboard.speak(&languages));
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_johannso_yappr_Typing_nativeNextLanguage<'l>(
+    _: JNIEnv<'l>,
+    _: JClass<'l>,
+) {
+    if let Some(phone) = phone() {
+        phone.change_settings(|s| s.keyboard.next());
+    }
+}
+
+/// What kind of field it is, from the numbers of its `EditorInfo`.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_johannso_yappr_Typing_nativeField<'l>(
+    env: JNIEnv<'l>,
+    _: JClass<'l>,
+    input: jint,
+    options: jint,
+) -> jstring {
+    json(
+        &env,
+        Some(Field::from_android(input as u32, options as u32)),
+    )
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_johannso_yappr_Typing_nativeKeys<'l>(
+    env: JNIEnv<'l>,
+    _: JClass<'l>,
+    input: jint,
+    options: jint,
+    page: jint,
+) -> jstring {
+    let field = Field::from_android(input as u32, options as u32);
+    let layout = phone().map(|p| {
+        let settings = p.snapshot().settings.keyboard;
+        keys(field, Page::from_number(page), &settings)
+    });
+    json(&env, layout)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_johannso_yappr_Typing_nativeBegin<'l>(
+    mut env: JNIEnv<'l>,
+    _: JClass<'l>,
+    input: jint,
+    options: jint,
+    before: JString<'l>,
+) -> jstring {
+    let before = text(&mut env, &before).unwrap_or_default();
+    let field = Field::from_android(input as u32, options as u32);
+    let now = typing()
+        .zip(phone())
+        .map(|(typing, phone)| typing.begin(field, &phone.snapshot().settings.keyboard, &before));
+    json(&env, now)
+}
+
+/// The language whose list of words is missing, or null.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_johannso_yappr_Typing_nativeNeedsWords<'l>(
+    env: JNIEnv<'l>,
+    _: JClass<'l>,
+) -> jstring {
+    let language = typing().and_then(Typing::needs_words);
+    string(&env, language.map(|l| l.code().to_owned()))
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_johannso_yappr_Typing_nativeWords<'l>(
+    mut env: JNIEnv<'l>,
+    _: JClass<'l>,
+    language: JString<'l>,
+    list: JByteArray<'l>,
+) {
+    let language = text(&mut env, &language).and_then(|l| Language::from_code(&l));
+    let list = env.convert_byte_array(&list).ok();
+    let list = list.and_then(|l| String::from_utf8(l).ok());
+    if let (Some(typing), Some(language), Some(list)) = (typing(), language, list) {
+        typing.read_words(language, &list);
+    }
+}
+
+/// `what` is the same number as in `Typing.kt`. A place below 0 is none.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_johannso_yappr_Typing_nativePress<'l>(
+    mut env: JNIEnv<'l>,
+    _: JClass<'l>,
+    what: jint,
+    key: JString<'l>,
+    x: jfloat,
+    y: jfloat,
+    before: JString<'l>,
+    time: jlong,
+) -> jstring {
+    let before = text(&mut env, &before).unwrap_or_default();
+    let press = match what {
+        1 => Press::Space,
+        2 => Press::Enter,
+        3 => Press::Delete,
+        4 => Press::Shift,
+        _ => {
+            let key = text(&mut env, &key).unwrap_or_default();
+            Press::Type(key, (x >= 0.).then_some((x, y)))
+        }
+    };
+    let time = u64::try_from(time).unwrap_or_default();
+    json(&env, typing().map(|t| t.press(press, &before, time)))
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_johannso_yappr_Typing_nativePick<'l>(
+    mut env: JNIEnv<'l>,
+    _: JClass<'l>,
+    word: JString<'l>,
+    before: JString<'l>,
+) -> jstring {
+    let before = text(&mut env, &before).unwrap_or_default();
+    let word = text(&mut env, &word);
+    json(&env, typing().zip(word).map(|(t, w)| t.pick(&w, &before)))
+}
+
+/// `path` has the columns and rows a finger came by, in turns.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_johannso_yappr_Typing_nativeGlide<'l>(
+    mut env: JNIEnv<'l>,
+    _: JClass<'l>,
+    path: JFloatArray<'l>,
+    before: JString<'l>,
+) -> jstring {
+    let before = text(&mut env, &before).unwrap_or_default();
+    let path = points(&env, &path);
+    json(&env, typing().zip(path).map(|(t, p)| t.glide(&p, &before)))
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_johannso_yappr_Typing_nativeMoved<'l>(
+    mut env: JNIEnv<'l>,
+    _: JClass<'l>,
+    before: JString<'l>,
+    after: JString<'l>,
+    resume: jboolean,
+) -> jstring {
+    let before = text(&mut env, &before).unwrap_or_default();
+    let after = text(&mut env, &after).unwrap_or_default();
+    json(
+        &env,
+        typing().map(|t| t.moved(&before, &after, resume != 0)),
+    )
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_johannso_yappr_Typing_nativeFinish<'l>(
+    env: JNIEnv<'l>,
+    _: JClass<'l>,
+) -> jstring {
+    json(&env, typing().map(Typing::finish))
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_johannso_yappr_Typing_nativeSuggestions<'l>(
+    env: JNIEnv<'l>,
+    _: JClass<'l>,
+) -> jstring {
+    json(&env, typing().map(Typing::suggestions))
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_johannso_yappr_Typing_nativeSave<'l>(
+    _: JNIEnv<'l>,
+    _: JClass<'l>,
+) {
+    if let Some(typing) = typing() {
+        typing.save();
+    }
 }
