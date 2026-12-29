@@ -1,0 +1,37 @@
+[package]
+name = "yappr-mobile"
+version = "1.0.0"
+description = "Yappr: dictate on your phone, transcribe on your computer"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[lib]
+name = "yappr_mobile_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+handy-link = { path = "../handy-link", features = ["client"] }
+tauri = { version = "2.12", features = [] }
+tauri-plugin-barcode-scanner = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1.43.0", features = ["sync", "time", "macros"] }
+log = "0.4"
+
+# The keyboard is an Android service, called straight from Kotlin.
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
+tokio = { version = "1.43.0", features = ["rt-multi-thread"] }
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+opt-level = "s"
+
+# On its own, so that building the desktop app never needs Android.
+[workspace]

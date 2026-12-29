@@ -1,0 +1,37 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Yappr",
+  "version": "1.0.0",
+  "identifier": "io.github.johannso.yappr",
+  "build": {
+    "beforeDevCommand": "bun run dev",
+    "devUrl": "http://localhost:1430",
+    "beforeBuildCommand": "bun run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "Yappr",
+        "width": 400,
+        "height": 800,
+        "useHttpsScheme": true
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": [
+      "../../assets/logo/icon-32.png",
+      "../../assets/logo/icon-128.png",
+      "../../assets/logo/icon-256.png"
+    ],
+    "android": {
+      "minSdkVersion": 26
+    }
+  }
+}

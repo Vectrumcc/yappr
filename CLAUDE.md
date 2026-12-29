@@ -64,6 +64,9 @@ The first build compiles the engine (18 minutes). Install `ccache` and set
 with a file per page. `ui/theme.rs` has every colour, `ui/parts.rs` the
 building blocks.
 
+`mobile/`, the Android app: Tauri with screens in React, a keyboard and a bubble in
+Kotlin. A project of its own, see `mobile/README.md`.
+
 ## Rules that are easy to break
 
 1. **Never lose what was said.** Every way a dictation can end leaves the text
