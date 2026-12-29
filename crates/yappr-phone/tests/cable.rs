@@ -204,14 +204,17 @@ impl Room {
                 self.cable.pull();
             }
         };
-        while started.elapsed() < Duration::from_millis(340) {
+        // Always the same amount of sound. Counted by the clock, a busy machine
+        // would get less into it, and too little is taken for a tap.
+        for n in 1..=17 {
             // 20 milliseconds of a loud tone.
             let frame: Vec<u8> = (0..320)
                 .flat_map(|n| (((n as f32 * 0.2).sin() * 8000.) as i16).to_le_bytes())
                 .collect();
             self.phone.audio(id, &frame);
             check();
-            std::thread::sleep(Duration::from_millis(18));
+            let next = started + Duration::from_millis(20 * n);
+            std::thread::sleep(next.saturating_duration_since(Instant::now()));
         }
         self.phone.stop(id);
         while started.elapsed() < Duration::from_millis(pull) {
