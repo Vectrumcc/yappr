@@ -40,6 +40,9 @@ pub struct History {
     dir: PathBuf,
     /// Newest first.
     entries: Vec<Entry>,
+    /// The last number given out. None is used twice, not even that of an entry
+    /// that is gone: a late answer would be taken for one about the new one.
+    last: u64,
 }
 
 impl History {
@@ -60,8 +63,10 @@ impl History {
         let mut history = Self {
             dir: dir.to_owned(),
             entries,
+            last: 0,
         };
         history.pick_up()?;
+        history.last = history.entries.first().map_or(0, |e| e.id);
         Ok(history)
     }
 
@@ -122,7 +127,8 @@ impl History {
 
     /// Makes an entry and the file its recording goes to.
     pub fn begin(&mut self, now: u64) -> Result<(u64, Journal)> {
-        let id = now.max(self.entries.first().map_or(0, |e| e.id + 1));
+        let id = now.max(self.last + 1);
+        self.last = id;
         let file = fs::OpenOptions::new()
             .create_new(true)
             .append(true)

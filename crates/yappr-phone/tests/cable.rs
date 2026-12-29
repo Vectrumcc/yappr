@@ -347,6 +347,24 @@ fn short_silent_cancelled_and_private_ones_leave_nothing() {
 }
 
 #[test]
+fn speaking_again_right_after_throwing_one_away_works() {
+    let room = Room::new(0, 0);
+    let mut before = 0;
+    for _ in 0..60 {
+        let id = room.phone.start(Place::App, To::Phone, false).unwrap();
+        assert!(id > before, "every recording has a number of its own");
+        before = id;
+        room.phone.audio(id, &[9; 32_000]);
+        room.phone.cancel(id);
+    }
+    let id = room.phone.start(Place::App, To::Phone, false).unwrap();
+    assert!(id > before);
+    room.phone.audio(id, &[9; 32_000]);
+    room.phone.stop(id);
+    assert!(matches!(room.end(id), Event::Text { .. }));
+}
+
+#[test]
 fn a_history_that_is_off_only_keeps_what_failed() {
     let room = Room::new(20, 0);
     room.phone.change_settings(|s| s.keep_history = false);
