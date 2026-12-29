@@ -28,7 +28,6 @@ Also missing, because the mockup doesn't have it or nothing needs it any more:
 - Lines for Hyprland's old `.conf` format. Current Hyprland uses Lua.
 - X11, which the old one supported in part.
 - The old speech models. They are in another format. Their files stay.
-- The AppImage. There is an archive with an install script instead.
 
 The old design documents described code that is gone, so they are gone as well.
 They are in the git history before 1.0. `data/` is untouched.

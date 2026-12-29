@@ -9,7 +9,8 @@ set -eu
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
 apt-get install -y --no-install-recommends \
-    build-essential ca-certificates clang cmake curl git ninja-build pkg-config python-is-python3 \
+    build-essential ca-certificates clang cmake curl git ninja-build pkg-config \
+    python-is-python3 squashfs-tools \
     libasound2-dev libfontconfig-dev libfreetype-dev libvulkan-dev \
     libwayland-dev libxkbcommon-dev
 
@@ -47,3 +48,8 @@ nfpm=nfpm_2.49.2_Linux_x86_64.tar.gz
 curl -fsSL -o "$work/$nfpm" "https://github.com/goreleaser/nfpm/releases/download/v2.49.2/$nfpm"
 echo "494554fc9105c0bcea5c5e8e6cb9b4ac155ff5b22f27501c9e9e8d8803ca1c15  $work/$nfpm" | sha256sum -c -
 tar -xzf "$work/$nfpm" -C /usr/local/bin nfpm
+
+runtime="runtime-x86_64"
+curl -fsSL -o "$work/$runtime" "https://github.com/AppImage/type2-runtime/releases/download/20251108/$runtime"
+echo "2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d  $work/$runtime" | sha256sum -c -
+install -m 644 "$work/$runtime" "/usr/local/lib/appimage-$runtime"

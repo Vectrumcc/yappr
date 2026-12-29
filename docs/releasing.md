@@ -46,14 +46,15 @@ themselves, so commit it before your first release.
 
 3. The workflow in `.github/workflows/release.yml` checks that tag and version
    agree, runs the tests, builds, and makes a **draft** release with
-   `yappr-1.1.0-x86_64-linux.tar.gz`, its `.minisig`, and a package each for
-   Ubuntu, Fedora and Arch. The packages were installed and started on a fresh
-   system of every kind by then.
+   `yappr-1.1.0-x86_64-linux.tar.gz`, its `.minisig`, a package each for
+   Ubuntu, Fedora and Arch, and an AppImage. All of them but the archive were
+   started on a fresh system of every kind by then.
 4. Try the archive, then publish the draft. Only then do installed copies see
    it.
 
-To make only the packages again, or for a version that is out already, start the
-workflow by hand. The archive and its signature stay as they are:
+To add packages to a version that is out already, start the workflow by hand. It
+only adds what the release doesn't have yet. To replace a file, delete it from
+the release first:
 
 ```bash
 gh workflow run release.yml -f tag=v1.1.0
@@ -62,14 +63,17 @@ gh workflow run release.yml -f tag=v1.1.0
 A version that isn't finished, such as `1.1.0-beta.1`, is never offered as an
 update.
 
-## The packages
+## The packages and the AppImage
 
-All three are made from one build on Ubuntu 22.04, the oldest system they are
+All of them are made from one build on Ubuntu 22.04, the oldest system they are
 for: a program needs a glibc at least as new as the one it was built with.
 `scripts/build-machine.sh` prepares that system, `scripts/packages.sh` makes the
-packages, `packaging/nfpm.yaml` says what is in them and what they need, and
-`scripts/try-package.sh` tries them. New systems go into the list in the
-workflow. The packages aren't signed.
+packages and the AppImage, `packaging/nfpm.yaml` says what is in the packages and
+what they need, and `scripts/try-package.sh` and `scripts/try-appimage.sh` try
+them. New systems go into the list in the workflow. None of them is signed.
+
+`packaging/AppRun` starts the AppImage and says what it puts into the home
+directory, and why.
 
 ## What Yappr checks
 

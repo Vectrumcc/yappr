@@ -1,0 +1,66 @@
+#!/bin/sh
+# Starts Yappr from inside the AppImage.
+#
+# An AppImage is a single file that can lie anywhere, but the lines for the key
+# run "yappr", "Start when I log in" needs a service, and GNOME only lets an app
+# with a menu entry have a key. So starting the app puts these in place:
+#
+#   ~/.local/bin/yappr                         a link to the AppImage
+#   ~/.config/systemd/user/yappr.service       both start that link
+#   ~/.local/share/applications/yappr.desktop
+#   ~/.local/share/icons/hicolor/256x256/apps/yappr.png
+#
+# The link follows when the AppImage was moved or a newer one is started.
+here="${0%/*}"
+image="${APPIMAGE:-}"
+# They are about this AppImage and would only confuse the programs Yappr runs.
+unset APPIMAGE APPDIR ARGV0 OWD
+
+data="${XDG_DATA_HOME:-$HOME/.local/share}"
+config="${XDG_CONFIG_HOME:-$HOME/.config}"
+link="$HOME/.local/bin/yappr"
+
+# Whatever names the link already stays, even if someone changed the rest.
+ours() { # file
+    grep -qF "\"$link\"" "$1" 2>/dev/null
+}
+
+set_up() {
+    mkdir -p "${link%/*}" || return
+    if [ -L "$link" ] || [ ! -e "$link" ]; then
+        [ "$(readlink "$link")" = "$image" ] || ln -sfn "$image" "$link" || return
+    elif [ ! "$link" -ef "$image" ]; then
+        echo "yappr: $link is another program, so the key and starting at login won't reach this one" >&2
+        return
+    fi
+
+    entry="$data/applications/yappr.desktop"
+    if ! ours "$entry"; then
+        mkdir -p "${entry%/*}" "$data/icons/hicolor/256x256/apps"
+        cp "$here/yappr.png" "$data/icons/hicolor/256x256/apps/yappr.png"
+        sed "s|^Exec=yappr|Exec=\"$link\"|" "$here/yappr.desktop" >"$entry"
+        ! command -v update-desktop-database >/dev/null ||
+            update-desktop-database -q "$data/applications"
+    fi
+
+    unit="$config/systemd/user/yappr.service"
+    if ! ours "$unit"; then
+        mkdir -p "${unit%/*}"
+        # A process beside Yappr serves the files of the AppImage. It has to stay
+        # until Yappr has finished, and then ends and cleans up by itself.
+        sed -e "s|^ExecStart=/usr/bin/yappr|ExecStart=\"$link\"|" \
+            -e 's|^\[Service\]$|&\nKillMode=process|' \
+            "$here/usr/lib/systemd/user/yappr.service" >"$unit"
+        systemctl --user daemon-reload 2>/dev/null
+    fi
+}
+
+# Only starting the app is worth it, a command has to be quick. A package or
+# the install script has put all of this in place already, for its own Yappr.
+case "${1:-}" in
+"" | --background)
+    [ -z "$image" ] || [ -e /usr/bin/yappr ] || [ -e "$data/yappr/app/launcher" ] || set_up
+    ;;
+esac
+
+exec "$here/usr/bin/yappr" "$@"

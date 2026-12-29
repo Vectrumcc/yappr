@@ -24,7 +24,7 @@ cargo test --workspace
 YAPPR_TEST_MODELS=~/yappr-test-models cargo test --workspace -- --ignored  # real models, 5 GB
 cargo test -p yappr --test updates        # one of: one_computer, two_computers, updates
 scripts/package.sh                        # dist/yappr-<version>-x86_64-linux.tar.gz
-scripts/packages.sh                       # .deb, .rpm and Arch from that, needs nfpm
+scripts/packages.sh                       # .deb, .rpm, Arch and AppImage from that, needs nfpm
 scripts/notices.py                        # after changing a dependency
 ```
 

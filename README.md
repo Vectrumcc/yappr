@@ -54,6 +54,26 @@ your system, then install it from the folder it's in:
 Yappr doesn't update itself then. For a new version, download its package and
 install it the same way.
 
+**As an AppImage,** a single file that runs without installing. It needs glibc
+2.35, so Ubuntu 22.04 or something as new. Put `yappr-…-x86_64.AppImage` where it
+can stay, then:
+
+```bash
+chmod +x yappr-*-x86_64.AppImage && ./yappr-*-x86_64.AppImage
+```
+
+Install `wl-clipboard` as well, and `wtype` unless you use GNOME or KDE. The
+first start adds Yappr to your app menu and makes `~/.local/bin/yappr` a link to
+the file, so that your key and "Start when I log in" find it. It doesn't update
+itself. For a new version, quit Yappr, then start the new file once.
+
+To remove it, turn off "Start when I log in", quit Yappr, and delete the AppImage
+and these. Do that as well before you change to a package:
+
+```bash
+rm ~/.local/bin/yappr ~/.local/share/applications/yappr.desktop ~/.config/systemd/user/yappr.service
+```
+
 **From the archive,** which updates itself. It needs glibc 2.39, so Ubuntu 24.04
 or something as new. Install what it needs first, on Arch with:
 
@@ -299,9 +319,9 @@ sidebar then updates your other computers first and this one last. If you
 ignore it, each computer updates when you haven't dictated for half an hour. A
 new version that doesn't start is undone, together with everything it changed.
 
-If you installed Yappr as a package, it doesn't update itself. Get the new
-package from the [releases](https://github.com/johannSo/yappr/releases) and
-install it over the old one.
+A package or an AppImage doesn't update itself. Get the new one from the
+[releases](https://github.com/johannSo/yappr/releases). Install the package over
+the old one, or start the new AppImage once.
 
 Only updates signed with this project's key are installed.
 [docs/releasing.md](docs/releasing.md) explains how that works.
@@ -432,8 +452,10 @@ them anew.
 port 7411. `ss -tlnp | grep 7411` shows what it is. You can also choose another
 `port` under `[computers]` in the settings file, before pairing.
 
-**After installing with the script, `yappr` isn't found.** Add `~/.local/bin` to
-your `PATH`.
+**With the script or the AppImage, `yappr` isn't found.** Add `~/.local/bin` to
+your `PATH`. On Ubuntu, logging in again is enough.
+
+**The AppImage doesn't start and mentions FUSE.** Install `fuse3`.
 
 ## Building
 
