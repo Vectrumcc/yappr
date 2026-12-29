@@ -23,6 +23,7 @@ import org.json.JSONObject
 class MainActivity : TauriActivity() {
   /** Set when the keyboard sent the user here to finish setting it up. */
   @Volatile private var setupRequested = false
+  @Volatile private var keyboardRequested = false
   private var permissionAskedAt = 0L
   private lateinit var dictation: Dictation
   private var page: WebView? = null
@@ -38,7 +39,7 @@ class MainActivity : TauriActivity() {
       true
     }
     super.onCreate(savedInstanceState)
-    setupRequested = intent?.getBooleanExtra(EXTRA_SETUP, false) == true
+    intent?.let(::remember)
 
     // Edge to edge, Android no longer resizes the window for the keyboard;
     // it slides the whole page up instead, status bar and all. Make room for
@@ -59,7 +60,13 @@ class MainActivity : TauriActivity() {
 
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
+    remember(intent)
+  }
+
+  /** What the keyboard or the bubble sent someone here for. */
+  private fun remember(intent: Intent) {
     if (intent.getBooleanExtra(EXTRA_SETUP, false)) setupRequested = true
+    if (intent.getBooleanExtra(EXTRA_KEYBOARD, false)) keyboardRequested = true
   }
 
   override fun onWebViewCreate(webView: WebView) {
@@ -205,6 +212,14 @@ class MainActivity : TauriActivity() {
       return requested
     }
 
+    /** The same for the settings of the keyboard. */
+    @JavascriptInterface
+    fun takeKeyboardRequest(): Boolean {
+      val requested = keyboardRequested
+      keyboardRequested = false
+      return requested
+    }
+
     /** Asks for "microphone" or "localNetwork". */
     @JavascriptInterface
     fun requestPermission(which: String) {
@@ -255,6 +270,7 @@ class MainActivity : TauriActivity() {
 
   companion object {
     const val EXTRA_SETUP = "setup"
+    const val EXTRA_KEYBOARD = "keyboard"
     private const val LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
     private const val REQUEST_AT_LAUNCH = 4701
     private const val REQUEST_FROM_SETUP = 4702

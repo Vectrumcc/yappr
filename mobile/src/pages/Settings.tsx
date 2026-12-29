@@ -36,11 +36,13 @@ export const Settings = ({
   now,
   chosen,
   onTyping,
+  onKeyboard,
   onAdd,
 }: {
   now: Snapshot;
   chosen: Computer;
   onTyping: () => void;
+  onKeyboard: () => void;
   onAdd: () => void;
 }) => {
   const status = useStatus();
@@ -150,11 +152,11 @@ export const Settings = ({
           title="Keyboard"
           below={
             status.keyboardEnabled
-              ? "Choose it with the keyboard button"
-              : "A microphone instead of letters"
+              ? "Languages, corrections and learned words"
+              : "Letters, with a microphone above them"
           }
           right={<OnOff on={status.keyboardEnabled} />}
-          onClick={onTyping}
+          onClick={status.keyboardEnabled ? onKeyboard : onTyping}
         />
       </div>
 

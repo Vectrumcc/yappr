@@ -14,11 +14,22 @@ export type Link =
   | "computer-too-old"
   | "wrong-computer";
 
+export interface Keyboard {
+  /** With both there is a globe to change between them. */
+  languages: string[];
+  /** The one on the keys. Only the keyboard changes it. */
+  language: string | null;
+  correct: boolean;
+  learn: boolean;
+  number_row: boolean;
+}
+
 export interface Settings {
   languages: string[];
   keep_history: boolean;
   to_computer: boolean;
   setup_done: boolean;
+  keyboard: Keyboard;
 }
 
 export interface Computer {
@@ -73,6 +84,8 @@ export const reconnect = () => invoke<void>("reconnect");
 export const again = (id: number) => invoke<void>("again", { id });
 export const remove = (id: number) => invoke<void>("delete", { id });
 export const clearHistory = () => invoke<void>("clear_history");
+/** What the keyboard learned from typing. */
+export const forgetWords = () => invoke<void>("forget_words");
 export const levels = () =>
   invoke<{ count: number; levels: number[] }>("levels");
 

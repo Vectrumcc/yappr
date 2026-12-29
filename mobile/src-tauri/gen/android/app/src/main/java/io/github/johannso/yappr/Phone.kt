@@ -44,6 +44,9 @@ object Phone {
     private set
   var computer: String? = null
     private set
+  /** The keyboard's settings as Rust wrote them, only to see when they change. */
+  var keyboard = ""
+    private set
 
   init {
     System.loadLibrary("yappr_mobile_lib")
@@ -56,6 +59,7 @@ object Phone {
     val dir = app.dataDir.resolve("yappr").absolutePath
     if (!nativeOpen(dir, name())) return
     started = true
+    Typing.speak(app)
     nativeSnapshot()?.let { remember(JSONObject(it)) }
     Thread({
       while (true) {
@@ -89,6 +93,7 @@ object Phone {
       .find { it.optString("id") == snapshot.optString("transcriber") }
     link = transcriber?.optString("link") ?: "unpaired"
     computer = transcriber?.optString("name")
+    keyboard = snapshot.optJSONObject("settings")?.optString("keyboard") ?: ""
   }
 
   private fun dispatch(event: JSONObject) {

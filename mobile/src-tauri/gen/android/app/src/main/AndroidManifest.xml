@@ -39,7 +39,7 @@
             </intent-filter>
         </activity>
 
-        <!-- The Yappr keyboard: a microphone in place of the keys. Only the
+        <!-- The Yappr keyboard, with a microphone above the keys. Only the
              system may bind to it. -->
         <service
             android:name=".YapprKeyboardService"

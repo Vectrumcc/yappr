@@ -74,6 +74,11 @@ automatic tests.
 - [ ] Turn on the bubble as the setup says. Speak into a chat, a browser and a
       search field, by tapping and by holding.
 - [ ] The same with the keyboard. Go back to the usual one.
+- [ ] Write a message with the keyboard, in English and in German: with slips, by
+      gliding, with emoji. Fast, with both thumbs.
+- [ ] Speak in the middle of a word and go on typing until the text comes.
+- [ ] In a field for a password there are no suggestions and no letters above the
+      finger, and nothing can be spoken.
 - [ ] Tap twice quickly to stop: in the app, with the keyboard and with the bubble.
       The text arrives, and nothing new is recorded.
 - [ ] Pair a second computer. Choose each and speak. Then turn the chosen one off:

@@ -26,6 +26,7 @@ cargo test -p yappr --test updates        # one of: one_computer, two_computers,
 scripts/package.sh                        # dist/yappr-<version>-x86_64-linux.tar.gz
 scripts/packages.sh                       # .deb, .rpm, Arch and AppImage from that, needs nfpm
 scripts/notices.py                        # after changing a dependency
+scripts/words.py                          # word lists and emoji of the phone's keyboard
 ```
 
 The first build compiles the engine (18 minutes). Install `ccache` and set
@@ -68,6 +69,8 @@ building blocks.
 recordings, languages. `crates/yappr-dots` has the dot displays.
 
 `crates/yappr-phone` decides everything for the phone app and knows no Android.
+Its `typing/` is the keyboard: `typist.rs` is what a key does (start there),
+`guess.rs` and `glide.rs` find words, `learned.rs` remembers them.
 `mobile/` is the app around it: Tauri with screens in React, a keyboard and a
 bubble in Kotlin. A project of its own, see `mobile/README.md`. Its colours come
 from `theme.rs`: `YAPPR_WRITE_THEME=1 cargo test -p yappr the_phone_has`.

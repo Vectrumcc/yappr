@@ -200,6 +200,24 @@ They are in the git history before 1.0. `data/` is untouched.
   lock Hyprland don't tell logind. If a desktop doesn't answer, that counts as
   locked. On others, such as Sway, Yappr looks for the known programs that lock.
 - The connections end 20 seconds after the app, keyboard or bubble is gone.
+- **The keyboard's bar shows the dots, and the keys stay.** The check mark is where
+  the microphone was and the cross at the other end, for the same reason as in the
+  app. A text that arrives in the middle of a word goes behind it, and that word
+  stays as it was typed.
+- **What a key does is decided in Rust,** in `yappr-phone/src/typing`, so that whole
+  sentences can be typed in a test. Kotlin gets a list of edits.
+- **The words are those of Android's own keyboard,** as text that can be read and
+  compared. Their German list knows one spelling for the same letters, so Essen and
+  the polite Sie were missing. `scripts/words.py` adds everyday ones by hand. The
+  lists have no pairs of words, so the next word is only known from what was typed.
+- **A word that exists is never corrected,** unless it's rare and only lacks an
+  apostrophe or the like. Two German words in one count as a word.
+- **A new word has to be typed three times** until it's suggested, because the first
+  times it could be a slip. Undoing a correction counts at once.
+- **Nothing is learned from dictations,** nor from passwords, addresses and private
+  tabs. The file has no times in it, and what is rare is forgotten first.
+- **The bar says that there is something to paste, not what.** The clipboard is only
+  read when someone taps it.
 - Passwords can't be spoken. What is said into a private tab isn't kept once it's
   typed.
 - Nothing is backed up to Google, neither the history nor the pairing.
