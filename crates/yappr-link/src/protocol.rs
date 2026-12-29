@@ -1,11 +1,12 @@
-//! What two computers say to each other.
+//! What two devices say to each other.
 //!
 //! Computers aren't always updated at the same moment, so versions next to
 //! each other have to understand each other: new fields need a default, and
 //! unknown messages are ignored.
 
-use crate::{recommend::Machine, worker::Problem};
+use crate::request::Problem;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
 pub const PROTOCOL: u32 = 1;
 
@@ -27,16 +28,19 @@ pub const AUDIO_CHUNK: usize = 8_000;
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
     Laptop,
+    /// Older versions take it for a computer.
+    Phone,
     #[default]
     #[serde(other)]
     Computer,
 }
 
 impl Kind {
-    /// "laptop" or "computer", as in "this laptop".
+    /// "laptop", "phone" or "computer", as in "this laptop".
     pub fn noun(self) -> &'static str {
         match self {
             Self::Laptop => "laptop",
+            Self::Phone => "phone",
             Self::Computer => "computer",
         }
     }
@@ -79,6 +83,12 @@ pub enum ToServer {
         id: u64,
     },
     Manage(Manage),
+    /// Puts text at the server's cursor. Sent once and never again, so that
+    /// nothing is there twice. Only where [`Status::typing`] allows it.
+    Insert {
+        id: u64,
+        text: String,
+    },
     #[serde(other)]
     Unknown,
 }
@@ -138,8 +148,39 @@ pub enum ToClient {
         id: u64,
         problem: Problem,
     },
+    /// What became of [`ToServer::Insert`].
+    Inserted {
+        id: u64,
+        outcome: Inserted,
+    },
     #[serde(other)]
     Unknown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Inserted {
+    Typed,
+    /// It's on the server's clipboard, because the user wants it there or
+    /// because typing didn't work.
+    Copied,
+    NotAllowed,
+    /// The text could have ended up in the field for the password.
+    Locked,
+    #[serde(other)]
+    Failed,
+}
+
+/// Whether a client may put text at the server's cursor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Typing {
+    Allowed,
+    NotAllowed,
+    /// The server is older than this.
+    #[default]
+    #[serde(other)]
+    Impossible,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -187,6 +228,36 @@ impl Refusal {
     }
 }
 
+/// What a computer can do. Paired computers tell each other.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Machine {
+    /// Speed compared to the benchmark computer's processor.
+    pub cpu: f64,
+    /// Speed compared to the benchmark computer's graphics.
+    pub gpu: Option<f64>,
+    /// Bytes a model may use in main memory.
+    pub memory: u64,
+    /// And on the graphics card.
+    pub gpu_memory: u64,
+    pub disk: u64,
+    /// Seconds of speech per second, for models measured here.
+    pub measured: HashMap<String, f64>,
+}
+
+impl Default for Machine {
+    fn default() -> Self {
+        Self {
+            cpu: 0.5,
+            gpu: None,
+            memory: 8 << 30,
+            gpu_memory: 0,
+            disk: 50 << 30,
+            measured: HashMap::new(),
+        }
+    }
+}
+
 /// What a server shows its clients about itself.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -197,6 +268,8 @@ pub struct Status {
     pub model: Option<String>,
     pub downloads: Vec<Download>,
     pub update: Update,
+    /// Different for each client.
+    pub typing: Typing,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -330,11 +403,24 @@ mod tests {
     }
 
     #[test]
+    fn older_neighbours_see_a_phone_as_a_computer_and_never_type() {
+        assert_eq!(serde_json::to_string(&Kind::Phone).unwrap(), r#""phone""#);
+        let kind: Kind = serde_json::from_str(r#""wrist-watch""#).unwrap();
+        assert_eq!(kind, Kind::Computer);
+        let status: Status = serde_json::from_str(r#"{"version":"1.0.0"}"#).unwrap();
+        assert_eq!(status.typing, Typing::Impossible);
+    }
+
+    #[test]
     fn messages_survive_the_trip() {
         for message in [
             ToServer::Start {
                 id: u64::MAX,
                 languages: vec!["de".into()],
+            },
+            ToServer::Insert {
+                id: 7,
+                text: "Grüße".into(),
             },
             ToServer::Manage(Manage::Update {
                 version: "1.2.3".into(),

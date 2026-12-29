@@ -1,0 +1,53 @@
+<resources>
+    <string name="app_name" translatable="false">Yappr</string>
+    <string name="main_activity_title" translatable="false">Yappr</string>
+
+    <!-- The keyboard and the bubble (Dictation.kt). -->
+    <string name="appears_here">The text appears where your cursor is</string>
+    <string name="hold_and_speak">Hold and speak</string>
+    <string name="done">Done</string>
+    <string name="open_yappr">Open Yappr</string>
+    <string name="listening">Listening</string>
+    <string name="writing">Your text is on its way</string>
+    <string name="cancelled">Thrown away</string>
+    <string name="copied">Copied. Paste it where you want it</string>
+    <string name="nothing_heard">Nobody spoke</string>
+    <string name="long_enough">That was 5 minutes. Your text is on its way</string>
+    <string name="kept">%1$s. The recording is safe in Yappr</string>
+    <string name="no_microphone">The microphone is busy or off</string>
+    <string name="cant_record">There’s no space left for a recording</string>
+    <string name="your_computer">your computer</string>
+
+    <!-- What became of a text for the computer's cursor. -->
+    <string name="there_typed">Typed on %1$s</string>
+    <string name="there_copied">On the clipboard of %1$s</string>
+    <string name="there_not_allowed">Copied here. On %1$s, let this phone type under Computers</string>
+    <string name="there_locked">Copied here, because %1$s is locked</string>
+    <string name="there_unknown">Copied here. %1$s didn’t answer, so look there before you paste</string>
+    <string name="there_failed">Copied here. It couldn’t be typed on %1$s</string>
+
+    <!-- The connection. -->
+    <string name="unpaired">Yappr needs your computer first</string>
+    <string name="pair_again">Pair %1$s again in Yappr</string>
+    <string name="phone_too_old">This phone needs a newer Yappr</string>
+    <string name="computer_too_old">%1$s needs a newer Yappr</string>
+    <string name="needs_microphone">Yappr may not hear you yet</string>
+    <string name="connecting">Connecting to %1$s</string>
+    <string name="computer_off">%1$s is off. Recordings wait in Yappr</string>
+
+    <!-- The keyboard (YapprKeyboardService.kt). -->
+    <string name="keyboard_name" translatable="false">Yappr</string>
+    <string name="keyboard_subtype">Dictation</string>
+    <string name="keyboard_password">Passwords are better typed</string>
+    <string name="keyboard_cancel">Throw away</string>
+    <string name="keyboard_switch">Other keyboard</string>
+    <string name="keyboard_space">space</string>
+    <string name="keyboard_backspace">Delete</string>
+    <string name="keyboard_enter">Enter</string>
+
+    <!-- The bubble (YapprBubbleService.kt). -->
+    <string name="bubble_name" translatable="false">Yappr Bubble</string>
+    <string name="bubble_summary">A floating microphone next to text fields</string>
+    <string name="bubble_description">Shows a microphone at the side of the screen while you’re in a text field. Tap or hold it to speak. Your computer turns it into text, which is typed into the field.\n\nYappr uses this access only to notice that you’re in a text field and to type what you said. It doesn’t read or send anything else on your screen.</string>
+    <string name="bubble_dictate">Speak with Yappr</string>
+</resources>

@@ -157,11 +157,46 @@ They are in the git history before 1.0. `data/` is untouched.
   checksum, so a typo is recognised without asking anyone.
 - The code contains `name.local` and up to four addresses. Later addresses are
   learned while connected.
+- While the name of a computer is still being looked up, addresses that failed are
+  tried again. A lookup can take longer than a dictation waits.
 - A client answers a lost connection within 12 seconds. A dictation gives up on
   connecting after 2 seconds, and waits 60 seconds plus ten times its length for
   the text.
 - If the desktop is known to be off and this computer may step in, it starts at
   once and says so on the pill.
+
+## Phone
+
+- **It started as a copy of the author's Handy-Mobile** and kept how its bubble
+  and keyboard work. What it says to the computer is Yappr's own protocol, so the
+  computer needs no second open port.
+- **Everything it decides is in `yappr-phone`,** without Android, so that it can be
+  tested together with the real program. App, keyboard and bubble run in one
+  process and share one connection.
+- **A recording is in a file from its first moment** and only goes away once its
+  text is saved, because Android may end the app at any time. One that was cut
+  off that way waits in the History.
+- **Text for the computer comes to the phone first.** Only then does the phone ask
+  the computer to type it, once. If the answer gets lost, the text may be there or
+  not, so it's copied on the phone and the phone says to look. The computer also
+  ignores a text it had already.
+- **Typing is off until someone turns it on,** for each phone. Line breaks become
+  spaces, because in a terminal they would run a command.
+- **A locked screen** is asked about in each desktop's own way, since programs that
+  lock Hyprland don't tell logind. If a desktop doesn't answer, that counts as
+  locked. On others, such as Sway, Yappr looks for the known programs that lock.
+- The connection ends 20 seconds after the app, keyboard or bubble is gone.
+- Passwords can't be spoken. What is said into a private tab isn't kept once it's
+  typed.
+- Nothing is backed up to Google, neither the history nor the pairing.
+- `yappr://` links don't open the app. Someone could send one that pairs the phone
+  with a computer of theirs. The picture is only read inside the app.
+- The picture is read by Google's ML Kit, which comes inside the app and works
+  offline. It would send Google how it's used, so what it sends with is taken out
+  of the app. It isn't free software.
+- The dots come from one place for all of them: `yappr-dots`, as WebAssembly in the
+  app's screens. The phone shows as many columns around the cursor as fit.
+- It's in English only, like the desktop app.
 
 ## Setup
 

@@ -1,0 +1,262 @@
+package io.github.johannso.yappr
+
+import android.Manifest
+import android.content.ComponentName
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.SystemClock
+import android.provider.Settings
+import android.view.HapticFeedbackConstants
+import android.view.View
+import android.view.WindowManager
+import android.view.inputmethod.InputMethodManager
+import android.webkit.JavascriptInterface
+import android.webkit.WebView
+import androidx.activity.enableEdgeToEdge
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import org.json.JSONObject
+
+class MainActivity : TauriActivity() {
+  /** Set when the keyboard sent the user here to finish setting it up. */
+  @Volatile private var setupRequested = false
+  private var permissionAskedAt = 0L
+  private lateinit var dictation: Dictation
+  private var page: WebView? = null
+  @Volatile private var bottom = 0
+
+  override fun onCreate(savedInstanceState: Bundle?) {
+    enableEdgeToEdge()
+    // Before the screens, so that they find everything ready.
+    Phone.open(this)
+    dictation = Dictation(this, Phone.Place.APP, ::render, ::say) { text ->
+      // There is no cursor here.
+      Phone.copy(text)
+      true
+    }
+    super.onCreate(savedInstanceState)
+    setupRequested = intent?.getBooleanExtra(EXTRA_SETUP, false) == true
+
+    // Edge to edge, Android no longer resizes the window for the keyboard;
+    // it slides the whole page up instead, status bar and all. Make room for
+    // the keyboard here so the page keeps its place and only gets shorter.
+    val content = findViewById<View>(android.R.id.content)
+    ViewCompat.setOnApplyWindowInsetsListener(content) { view, insets ->
+      val keyboard = insets.getInsets(WindowInsetsCompat.Type.ime())
+      view.setPadding(0, 0, 0, keyboard.bottom)
+      val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars()).bottom
+      // With the keyboard up, that already makes the room.
+      bottom = if (keyboard.bottom > 0) 0 else (bars / resources.displayMetrics.density).toInt()
+      tell("bottom", bottom)
+      insets
+    }
+
+    requestLocalNetworkAccess()
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    if (intent.getBooleanExtra(EXTRA_SETUP, false)) setupRequested = true
+  }
+
+  override fun onWebViewCreate(webView: WebView) {
+    // The page only ever loads the app's own bundled files.
+    webView.addJavascriptInterface(SetupBridge(), "YapprSetup")
+    webView.addJavascriptInterface(DictationBridge(), "YapprDictation")
+    page = webView
+  }
+
+  override fun onStart() {
+    super.onStart()
+    dictation.open()
+  }
+
+  /** Nobody speaks to an app that isn't there. What was said still counts. */
+  override fun onStop() {
+    dictation.close()
+    super.onStop()
+  }
+
+  override fun onDestroy() {
+    Phone.listen(Phone.Place.APP, null)
+    super.onDestroy()
+  }
+
+  private fun tell(name: String, detail: Any) {
+    page?.evaluateJavascript(
+      "window.dispatchEvent(new CustomEvent('$name', { detail: $detail }))", null,
+    )
+  }
+
+  private fun render() {
+    val phase = dictation.phase
+    if (phase == Dictation.Phase.RECORDING) {
+      window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    } else {
+      window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+    tell("dictation", JSONObject.quote(phase.name.lowercase()))
+  }
+
+  private fun say(message: String) = tell("say", JSONObject.quote(message))
+
+  /** The button on the Dictation page. */
+  private inner class DictationBridge {
+    @JavascriptInterface
+    fun start(toComputer: Boolean) = runOnUiThread {
+      if (!dictation.microphoneAllowed()) {
+        requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQUEST_FROM_SETUP)
+        permissionAskedAt = SystemClock.elapsedRealtime()
+      } else {
+        dictation.start(toComputer)
+      }
+    }
+
+    @JavascriptInterface
+    fun stop() = runOnUiThread { dictation.stop() }
+
+    @JavascriptInterface
+    fun cancel() = runOnUiThread { dictation.cancel() }
+
+    @JavascriptInterface
+    fun copy(text: String) = runOnUiThread { Phone.copy(text) }
+
+    @JavascriptInterface
+    fun feel() = runOnUiThread {
+      page?.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+    }
+  }
+
+  // From Android 17 on, an app can't reach anything on the local network
+  // until the user allows it: connections just time out, as if the computer
+  // were off. Ask up front, since nothing in this app works without it.
+  private fun requestLocalNetworkAccess() {
+    if (Build.VERSION.SDK_INT < 37) return
+    if (checkSelfPermission(LOCAL_NETWORK) != PackageManager.PERMISSION_GRANTED) {
+      requestPermissions(arrayOf(LOCAL_NETWORK), REQUEST_AT_LAUNCH)
+    }
+  }
+
+  private fun granted(permission: String) =
+    checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+
+  override fun onRequestPermissionsResult(
+    requestCode: Int,
+    permissions: Array<out String>,
+    grantResults: IntArray,
+  ) {
+    super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+    if (requestCode != REQUEST_FROM_SETUP) return
+    val denied = grantResults.isEmpty() || grantResults[0] != PackageManager.PERMISSION_GRANTED
+    // An answer this fast is Android's, not the user's: it has stopped
+    // asking. The app's settings page is the only place left to allow it.
+    if (denied && SystemClock.elapsedRealtime() - permissionAskedAt < 500) openAppSettings()
+  }
+
+  /** Whether the floating bubble is switched on in the accessibility settings. */
+  private fun bubbleEnabled(): Boolean {
+    val on = Settings.Secure.getString(
+      contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+    ) ?: return false
+    val bubble = ComponentName(this, YapprBubbleService::class.java)
+    return on.split(':').any { ComponentName.unflattenFromString(it) == bubble }
+  }
+
+  private fun openAppSettings() {
+    startActivity(
+      Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")),
+    )
+  }
+
+  /**
+   * What the keyboard setup screen (`src/setup`) needs
+   * from Android. The WebView calls these off the main thread.
+   */
+  private inner class SetupBridge {
+    /** The height of the gesture bar. The page isn't always told. */
+    @JavascriptInterface
+    fun bottom() = bottom
+
+    /** Where setup stands, as JSON. */
+    @JavascriptInterface
+    fun status(): String {
+      val methods = getSystemService(InputMethodManager::class.java)
+      val enabled = methods.enabledInputMethodList.any { it.packageName == packageName }
+      val current = Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
+      return JSONObject()
+        .put("microphone", granted(Manifest.permission.RECORD_AUDIO))
+        // Before Android 17 the local network needs no permission.
+        .put("localNetwork", Build.VERSION.SDK_INT < 37 || granted(LOCAL_NETWORK))
+        .put("localNetworkNeeded", Build.VERSION.SDK_INT >= 37)
+        .put("keyboardEnabled", enabled)
+        .put("keyboardSelected", enabled && current?.startsWith("$packageName/") == true)
+        .put("bubbleEnabled", bubbleEnabled())
+        .toString()
+    }
+
+    /** True once after the keyboard sent the user here. */
+    @JavascriptInterface
+    fun takeSetupRequest(): Boolean {
+      val requested = setupRequested
+      setupRequested = false
+      return requested
+    }
+
+    /** Asks for "microphone" or "localNetwork". */
+    @JavascriptInterface
+    fun requestPermission(which: String) {
+      val permission = if (which == "microphone") Manifest.permission.RECORD_AUDIO else LOCAL_NETWORK
+      runOnUiThread {
+        permissionAskedAt = SystemClock.elapsedRealtime()
+        requestPermissions(arrayOf(permission), REQUEST_FROM_SETUP)
+      }
+    }
+
+    /** Opens the system's list of keyboards, where Yappr's is turned on. */
+    @JavascriptInterface
+    fun openKeyboardSettings() {
+      runOnUiThread { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }
+    }
+
+    /**
+     * Opens the system's accessibility settings, where the bubble is turned
+     * on, pointing at its entry where the settings app knows how.
+     */
+    @JavascriptInterface
+    fun openBubbleSettings() {
+      val bubble = ComponentName(this@MainActivity, YapprBubbleService::class.java).flattenToString()
+      val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+        .putExtra(":settings:fragment_args_key", bubble)
+        .putExtra(":settings:show_fragment_args", Bundle().apply {
+          putString(":settings:fragment_args_key", bubble)
+        })
+      runOnUiThread { startActivity(intent) }
+    }
+
+    /**
+     * Opens the app's page in the system settings. Android greys out the
+     * bubble's switch for an app installed from a file until "Allow
+     * restricted settings" is chosen there.
+     */
+    @JavascriptInterface
+    fun openAppSettings() {
+      runOnUiThread { this@MainActivity.openAppSettings() }
+    }
+
+    /** Shows the system's keyboard chooser. */
+    @JavascriptInterface
+    fun showKeyboardPicker() {
+      runOnUiThread { getSystemService(InputMethodManager::class.java).showInputMethodPicker() }
+    }
+  }
+
+  companion object {
+    const val EXTRA_SETUP = "setup"
+    private const val LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
+    private const val REQUEST_AT_LAUNCH = 4701
+    private const val REQUEST_FROM_SETUP = 4702
+  }
+}

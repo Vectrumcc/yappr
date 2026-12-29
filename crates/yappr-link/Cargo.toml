@@ -1,0 +1,28 @@
+[package]
+name = "yappr-link"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "What the desktop app and the phone app share: how they talk to each other"
+
+[features]
+# Ways into the client that only tests may use.
+testing = []
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+log.workspace = true
+bs58 = { version = "0.5", features = ["check"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+getrandom = "0.4"
+hound = "3"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+sha2 = "0.11"
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+
+[lints]
+workspace = true

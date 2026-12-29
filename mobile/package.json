@@ -1,0 +1,26 @@
+{
+  "name": "yappr-mobile",
+  "private": true,
+  "version": "1.1.0",
+  "type": "module",
+  "scripts": {
+    "dots": "cd dots && cargo build --release --target wasm32-unknown-unknown && cp target/wasm32-unknown-unknown/release/yappr_dots_web.wasm ../src/dots.wasm",
+    "dev": "bun run dots && vite",
+    "build": "bun run dots && tsc && vite build",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "~2.12.0",
+    "@tauri-apps/plugin-barcode-scanner": "~2.5.3",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "~2.12.0",
+    "@types/react": "^18.3.26",
+    "@types/react-dom": "^18.3.7",
+    "@vitejs/plugin-react": "^4.7.0",
+    "typescript": "~5.6.3",
+    "vite": "^6.4.1"
+  }
+}

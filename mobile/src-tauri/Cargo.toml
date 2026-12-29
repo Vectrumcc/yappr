@@ -1,0 +1,38 @@
+[package]
+name = "yappr-mobile"
+version = "1.1.0"
+description = "Yappr for Android: speak on the phone, type there or on the computer"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[lib]
+name = "yappr_mobile_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+yappr-dots = { path = "../../crates/yappr-dots" }
+yappr-link = { path = "../../crates/yappr-link" }
+yappr-phone = { path = "../../crates/yappr-phone" }
+tauri = { version = "2.12", features = [] }
+tauri-plugin-barcode-scanner = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+log = "0.4"
+
+# The keyboard and the bubble are Android services, called straight from Kotlin.
+[target.'cfg(target_os = "android")'.dependencies]
+android_logger = { version = "0.15", default-features = false }
+jni = "0.21"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+opt-level = "s"
+
+# On its own, so that building the desktop app never needs Android.
+[workspace]

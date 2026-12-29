@@ -3,22 +3,14 @@
 //! One WebSocket over TLS per pair of computers. The server proves who it is
 //! with a certificate whose fingerprint was in the pairing code, the client
 //! with a token it got while pairing.
+//!
+//! The client, the messages and the codes are in `yappr_link`, because the
+//! phone app needs them too.
 
-pub mod client;
-pub mod code;
 pub mod identity;
-pub mod protocol;
 pub mod server;
-mod tls;
 
 #[cfg(test)]
 mod tests;
 
-/// The threads all connections share.
-pub fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
-    tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(2)
-        .thread_name("network")
-        .enable_all()
-        .build()
-}
+pub use yappr_link::{client, code, protocol, runtime, tls};

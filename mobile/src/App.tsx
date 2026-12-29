@@ -1,0 +1,110 @@
+import { useEffect, useState } from "react";
+import { setup, usePhase } from "./android";
+import { Icon, Page, type IconName } from "./parts";
+import { Dictation } from "./pages/Dictation";
+import { History } from "./pages/History";
+import { Settings } from "./pages/Settings";
+import { useHistory, useSnapshot } from "./phone";
+import { Setup } from "./setup/Setup";
+import { Typing } from "./setup/Typing";
+
+type Tab = "dictation" | "history" | "settings";
+const TABS: [Tab, string, IconName][] = [
+  ["dictation", "Dictation", "mic"],
+  ["history", "History", "history"],
+  ["settings", "Settings", "settings"],
+];
+
+export const App = () => {
+  const now = useSnapshot();
+  const entries = useHistory();
+  const phase = usePhase();
+  const [tab, setTab] = useState<Tab>("dictation");
+  const [open, setOpen] = useState<number | null>(null);
+  const [typing, setTyping] = useState(false);
+
+  // The bubble or the keyboard is missing something and sent someone here.
+  useEffect(() => {
+    const look = () => {
+      if (document.visibilityState === "visible" && setup?.takeSetupRequest())
+        setTyping(true);
+    };
+    look();
+    document.addEventListener("visibilitychange", look);
+    return () => document.removeEventListener("visibilitychange", look);
+  }, []);
+
+  if (!now || !entries) return null;
+  if (now.link === "unpaired" || !now.settings.setup_done) {
+    return (
+      <>
+        <Setup now={now} />
+        <Toast />
+      </>
+    );
+  }
+  return (
+    <div className="app">
+      {typing ? (
+        <Page title="Speak into other apps" onBack={() => setTyping(false)}>
+          <Typing />
+        </Page>
+      ) : tab === "dictation" ? (
+        <Dictation
+          now={now}
+          entries={entries}
+          onOpen={(id) => {
+            setOpen(id);
+            setTab("history");
+          }}
+        />
+      ) : tab === "history" ? (
+        <History entries={entries} open={open} onOpen={setOpen} />
+      ) : (
+        <Settings now={now} onTyping={() => setTyping(true)} />
+      )}
+      <nav>
+        {TABS.map(([id, label, icon]) => (
+          <button
+            key={id}
+            type="button"
+            aria-current={tab === id && !typing ? "page" : undefined}
+            onClick={() => {
+              setTyping(false);
+              setOpen(null);
+              setTab(id);
+            }}
+          >
+            <Icon name={icon} size={24} />
+            <span>{label}</span>
+            {id === "dictation" && phase === "recording" && <i />}
+          </button>
+        ))}
+      </nav>
+      <Toast />
+    </div>
+  );
+};
+
+/** What became of a dictation, in the black of the desktop's pill. */
+const Toast = () => {
+  const [words, setWords] = useState<string | null>(null);
+  useEffect(() => {
+    let timer = 0;
+    const say = (e: Event) => {
+      setWords((e as CustomEvent<string>).detail);
+      clearTimeout(timer);
+      timer = window.setTimeout(() => setWords(null), 4000);
+    };
+    window.addEventListener("say", say);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("say", say);
+    };
+  }, []);
+  return (
+    <div className="toast" role="status">
+      {words && <span>{words}</span>}
+    </div>
+  );
+};

@@ -20,8 +20,10 @@ use crate::{
     net::{
         client::{self, PairError, Remote},
         identity::{Clients, Identity, Server as Paired, Servers, now},
-        protocol::{About, Download, DownloadProblem, Manage, Status, UpdateProblem},
-        server::{Host, Server},
+        protocol::{
+            About, Download, DownloadProblem, Inserted, Manage, Status, Typing, UpdateProblem,
+        },
+        server::{Host, InsertAnswer, Server},
     },
     paths::Paths,
     recorder::{Levels, Microphone},
@@ -98,6 +100,11 @@ pub enum Do {
     /// Stops letting one use this computer.
     Revoke {
         client: String,
+    },
+    /// Whether a paired device may put text at this computer's cursor.
+    LetType {
+        client: String,
+        may: bool,
     },
     /// Transcribes a failed recording into the history.
     Retry {
@@ -176,6 +183,9 @@ enum Event {
     RemotesChanged,
     ClientsChanged,
     Managed(Manage),
+    /// A paired phone has something for the cursor.
+    InsertHere(String, InsertAnswer),
+    InsertedHere,
     Paired(Result<Paired, PairError>, PairAnswer),
     Autostart(bool),
     OldApp(bool),
@@ -469,7 +479,17 @@ fn microphone_thread(
 }
 
 enum Put {
-    Text { id: Id, text: String, way: Way },
+    Text {
+        id: Id,
+        text: String,
+        way: Way,
+    },
+    /// From a phone. It waits in the same line, so texts never mix.
+    FromPhone {
+        text: String,
+        way: Way,
+        answer: InsertAnswer,
+    },
     Desktop(Environment),
 }
 
@@ -481,6 +501,19 @@ fn insert_thread(mut inserter: Box<dyn Inserter>, events: Sender<Event>) -> Send
                 Put::Text { id, text, way } => {
                     let outcome = inserter.insert(&text, &way);
                     let _ = events.send(Event::Inserted { id, outcome });
+                }
+                Put::FromPhone { text, way, answer } => {
+                    let outcome = if inserter.is_locked() == Some(false) {
+                        match inserter.insert(&text, &way) {
+                            Outcome::Inserted => Inserted::Typed,
+                            Outcome::OnClipboard | Outcome::Copied => Inserted::Copied,
+                            Outcome::Failed => Inserted::Failed,
+                        }
+                    } else {
+                        Inserted::Locked
+                    };
+                    answer(outcome);
+                    let _ = events.send(Event::InsertedHere);
                 }
                 Put::Desktop(environment) => inserter.set_environment(environment),
             }
@@ -524,6 +557,9 @@ impl Host for Door {
     }
     fn manage(&self, what: Manage) {
         let _ = lock(&self.events).send(Event::Managed(what));
+    }
+    fn insert(&self, text: String, answer: InsertAnswer) {
+        let _ = lock(&self.events).send(Event::InsertHere(text, answer));
     }
     fn clients_changed(&self) {
         let _ = lock(&self.events).send(Event::ClientsChanged);
@@ -685,6 +721,8 @@ impl Hub {
             model: v.settings.model.clone(),
             downloads: v.downloads.clone(),
             update: self.updating.tell(),
+            // Each client is told whether that includes it.
+            typing: Typing::Allowed,
         };
         self.status.send_if_modified(|s| {
             let changed = *s != status;
@@ -734,6 +772,8 @@ impl Hub {
             Event::Got(version, result) => self.got(&version, result),
             Event::RemotesChanged => self.list_remotes(),
             Event::ClientsChanged => self.list_clients(),
+            Event::InsertHere(text, answer) => self.insert_here(&text, answer),
+            Event::InsertedHere => self.last_use = Instant::now(),
             Event::Managed(what) => self.managed(what),
             Event::Paired(result, answer) => self.paired(result, answer),
             Event::Autostart(on) => self.view.autostart = on,
@@ -778,6 +818,7 @@ impl Hub {
                     log::warn!("{e:#}");
                 }
             }
+            Do::LetType { client, may } => self.let_type(&client, may),
             Do::Retry { entry, here } => self.retry(entry, here),
             Do::RetryAndInsert { entry } => {
                 self.dismiss();
@@ -1537,10 +1578,29 @@ impl Hub {
                     kind: c.kind,
                 },
                 last_used: c.last_used,
+                may_type: c.may_type,
             })
             .collect();
         clients.sort_by_key(|c| (!c.connected, -c.last_used));
         self.view.clients = clients;
+    }
+
+    fn let_type(&mut self, client: &str, may: bool) {
+        if let Err(e) = self.clients.let_type(client, may) {
+            log::warn!("{e:#}");
+        }
+        self.list_clients();
+        // Everyone gets the status again, and with it what they may do.
+        self.status.send_modify(|_| {});
+    }
+
+    /// What someone said into their phone goes to this computer's cursor. It
+    /// isn't logged and doesn't go into the history: that's on the phone.
+    fn insert_here(&mut self, text: &str, answer: InsertAnswer) {
+        self.last_use = Instant::now();
+        let text = vocab::apply(&self.view.settings.vocabulary, text).text;
+        let way = Way::from(&self.view.settings.dictation);
+        let _ = self.inserter.send(Put::FromPhone { text, way, answer });
     }
 
     fn revoke(&mut self, client: &str) -> Result<bool> {
@@ -1676,25 +1736,21 @@ impl Hub {
                     lines.join("\n")
                 });
             }
-            Command::Revoke { client } => {
-                let matching: Vec<_> = self
-                    .view
-                    .clients
-                    .iter()
-                    .filter(|c| c.id == client || c.about.name == client)
-                    .map(|c| (c.id.clone(), c.about.name.clone()))
-                    .collect();
-                match matching.as_slice() {
-                    [] => answer.error(format!("no paired computer is called {client}")),
-                    [(id, name)] => match self.revoke(id) {
-                        Ok(_) => answer.ok(format!("{name} can't use this computer any more")),
-                        Err(e) => answer.error(format!("{e:#}")),
-                    },
-                    _ => answer.error(format!(
-                        "several are called {client}; use the number from: yappr clients list"
-                    )),
+            Command::Revoke { client } => match self.find_client(&client) {
+                Ok((id, name)) => match self.revoke(&id) {
+                    Ok(_) => answer.ok(format!("{name} can't use this computer any more")),
+                    Err(e) => answer.error(format!("{e:#}")),
+                },
+                Err(why) => answer.error(why),
+            },
+            Command::LetType { client, may } => match self.find_client(&client) {
+                Ok((id, name)) => {
+                    self.let_type(&id, may);
+                    let can = if may { "can" } else { "can't" };
+                    answer.ok(format!("{name} {can} type on this computer"));
                 }
-            }
+                Err(why) => answer.error(why),
+            },
             Command::Update => match self.update_everything() {
                 Ok(version) => answer.ok(format!("Updating to Yappr {version}")),
                 Err(why) => answer.error(why),
@@ -1703,6 +1759,22 @@ impl Hub {
                 answer.ok("");
                 self.quit();
             }
+        }
+    }
+
+    /// A paired device by its name or number.
+    fn find_client(&self, client: &str) -> Result<(String, String), String> {
+        let mut matching = self
+            .view
+            .clients
+            .iter()
+            .filter(|c| c.id == client || c.about.name == client);
+        match (matching.next(), matching.next()) {
+            (Some(c), None) => Ok((c.id.clone(), c.about.name.clone())),
+            (None, _) => Err(format!("no paired computer is called {client}")),
+            _ => Err(format!(
+                "several are called {client}; use the number from: yappr clients list"
+            )),
         }
     }
 

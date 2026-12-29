@@ -62,6 +62,8 @@ pub struct Client {
     pub about: About,
     pub last_used: i64,
     pub connected: bool,
+    /// Whether it may put text at this computer's cursor.
+    pub may_type: bool,
 }
 
 /// What the update widget shows.
@@ -224,16 +226,7 @@ impl View {
 /// Said about a recording that has no text: "desktop didn't answer".
 pub fn explain(problem: &Problem, remote: Option<&str>, noun: &str) -> String {
     let here = format!("this {noun}");
-    let on = remote.unwrap_or(&here);
-    match problem {
-        Problem::Unreachable => format!("{on} didn’t answer"),
-        Problem::NoModel => format!("{on} has no model yet"),
-        Problem::OutOfMemory => format!("{on} doesn’t have enough memory for this model"),
-        Problem::Busy => format!("{on} has too much to do"),
-        Problem::TooLong => "the recording is too long".into(),
-        Problem::Cancelled => "it was cancelled".into(),
-        Problem::Failed => format!("the model on {on} failed"),
-    }
+    problem.explain(remote.unwrap_or(&here))
 }
 
 /// A model's name, or its id if a newer Yappr knows more than this one.

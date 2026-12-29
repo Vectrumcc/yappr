@@ -4,11 +4,12 @@
 //! logged beyond how long they were.
 
 use super::{
+    client::socket_config,
     code::{Code, SECRET},
     identity::{Clients, Identity, addresses, random},
     protocol::{
-        About, Credentials, LARGEST_MESSAGE, Manage, PROTOCOL, Refusal, Status, ToClient, ToServer,
-        compatible, decode_audio,
+        About, Credentials, Inserted, Manage, PROTOCOL, Refusal, Status, ToClient, ToServer,
+        Typing, compatible, decode_audio,
     },
     tls,
 };
@@ -20,7 +21,7 @@ use crate::{
 use anyhow::{Context, Result, bail};
 use futures_util::{SinkExt, StreamExt};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
@@ -34,10 +35,9 @@ use tokio::{
     time::timeout,
 };
 use tokio_rustls::{TlsAcceptor, server::TlsStream};
-use tokio_tungstenite::{
-    WebSocketStream,
-    tungstenite::{Message, protocol::WebSocketConfig},
-};
+use tokio_tungstenite::{WebSocketStream, tungstenite::Message};
+
+pub type InsertAnswer = Box<dyn FnOnce(Inserted) + Send>;
 
 /// What the rest of the app does for clients.
 pub trait Host: Send + Sync + 'static {
@@ -45,6 +45,8 @@ pub trait Host: Send + Sync + 'static {
     /// Audio is coming in, so load the model.
     fn prepare(&self);
     fn manage(&self, what: Manage);
+    /// Puts text at the cursor, for a client that may do that.
+    fn insert(&self, text: String, answer: InsertAnswer);
     /// Someone paired, connected or left.
     fn clients_changed(&self);
 }
@@ -63,6 +65,8 @@ const CONNECTIONS_EACH: usize = 2;
 /// much sound they may hold together.
 const MOST_AT_ONCE: usize = 8;
 const MOST_SOUND: Duration = Duration::from_secs(2 * LONGEST_RECORDING.as_secs());
+/// How many texts are remembered, so that none is typed twice.
+const TYPED_KEPT: usize = 256;
 /// Wrong codes, per address and in total, in `ATTEMPT_WINDOW`. Tokens are too
 /// long to guess, and a computer that was removed keeps trying its old one.
 const ATTEMPTS_EACH: usize = 8;
@@ -92,6 +96,9 @@ struct Shared {
     closed: AtomicBool,
     strangers: Mutex<HashMap<IpAddr, usize>>,
     failures: Mutex<Vec<(IpAddr, Instant)>>,
+    /// What was typed lately, by client. Everything is typed once, whatever a
+    /// client sends.
+    typed: Mutex<VecDeque<(String, u64)>>,
     /// Held by every connection that sends audio or waits for its text.
     working: Arc<()>,
 }
@@ -167,7 +174,7 @@ impl Server {
                 .await
                 .with_context(|| format!("port {port} can't be used"))?,
         };
-        let acceptor = TlsAcceptor::from(tls::server(&identity)?);
+        let acceptor = TlsAcceptor::from(tls::server(&identity.certificate, &identity.key)?);
         let shared = Arc::new(Shared {
             identity,
             clients,
@@ -180,6 +187,7 @@ impl Server {
             closed: AtomicBool::new(false),
             strangers: Mutex::default(),
             failures: Mutex::default(),
+            typed: Mutex::default(),
             working: Arc::default(),
         });
         let accepting = tokio::spawn(accept(listener, acceptor, shared.clone()));
@@ -240,6 +248,11 @@ impl Server {
     }
 
     #[cfg(test)]
+    pub fn let_type(&self, client: &str, may: bool) {
+        self.shared.clients.let_type(client, may).unwrap();
+    }
+
+    #[cfg(test)]
     pub fn connections(&self) -> usize {
         lock(&self.shared.connected).len()
     }
@@ -290,16 +303,6 @@ async fn accept(listener: TcpListener, acceptor: TlsAcceptor, shared: Arc<Shared
             }
         });
     }
-}
-
-pub(super) fn socket_config() -> WebSocketConfig {
-    WebSocketConfig::default()
-        .max_message_size(Some(LARGEST_MESSAGE))
-        .max_frame_size(Some(LARGEST_MESSAGE))
-        .read_buffer_size(32 << 10)
-        // Without a limit, someone who sends pings and never reads the answers
-        // could fill the memory.
-        .max_write_buffer_size(1 << 20)
 }
 
 async fn send(socket: &mut Socket, message: &ToClient) -> Result<()> {
@@ -359,6 +362,7 @@ async fn connection(
         client,
         recordings: HashMap::new(),
         jobs: HashMap::new(),
+        inserting: 0,
         working: None,
     };
     let result = session.run(socket, &bye).await;
@@ -440,7 +444,7 @@ fn too_many_failures(shared: &Shared, ip: IpAddr) -> bool {
 fn use_code(shared: &Shared, secret: &str) -> bool {
     let mut open = lock(&shared.code);
     let fits = open.as_ref().is_some_and(|c| {
-        let expected = crate::download::hex(&c.code.secret);
+        let expected = crate::hex(&c.code.secret);
         // Same time wherever the difference is.
         let same = expected.len() == secret.len()
             && expected
@@ -456,6 +460,16 @@ fn use_code(shared: &Shared, secret: &str) -> bool {
     fits
 }
 
+/// Only words. A line break would run a command in a terminal, and other
+/// control characters can do worse.
+fn clean(text: &str) -> String {
+    let words = text.split(|c: char| c.is_control() || c.is_whitespace());
+    words
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 struct Incoming {
     pcm: Vec<f32>,
     languages: Vec<String>,
@@ -467,17 +481,20 @@ struct Session {
     recordings: HashMap<u64, Incoming>,
     /// With the number of samples.
     jobs: HashMap<u64, (CancelToken, usize)>,
+    /// Texts on their way to the cursor.
+    inserting: usize,
     working: Option<Arc<()>>,
 }
 
 impl Session {
     async fn run(&mut self, mut socket: Socket, bye: &Bye) -> Result<()> {
         let (answers, mut answered) = mpsc::unbounded_channel::<(u64, Answer)>();
+        let (outcomes, mut inserted) = mpsc::unbounded_channel::<(u64, Inserted)>();
         let mut status = self.shared.status.clone();
-        let first = status.borrow_and_update().clone();
-        send(&mut socket, &ToClient::Status(Box::new(first))).await?;
+        let first = self.status(&status.borrow_and_update());
+        send(&mut socket, &first).await?;
         loop {
-            let idle = self.recordings.is_empty() && self.jobs.is_empty();
+            let idle = self.recordings.is_empty() && self.jobs.is_empty() && self.inserting == 0;
             self.working = (!idle).then(|| self.shared.working.clone());
             tokio::select! {
                 () = bye.notify.notified() => {
@@ -490,7 +507,9 @@ impl Session {
                 }
                 message = timeout(SILENCE, socket.next()) => {
                     let reply = match message.context("it went silent")?.context("it hung up")?? {
-                        Message::Text(text) => self.message(serde_json::from_str(&text)?, &answers),
+                        Message::Text(text) => {
+                            self.message(serde_json::from_str(&text)?, &answers, &outcomes)
+                        },
                         Message::Binary(bytes) => self.audio(&bytes)?,
                         Message::Close(_) => return Ok(()),
                         _ => None,
@@ -509,18 +528,44 @@ impl Session {
                         send(&mut socket, &reply).await?;
                     }
                 }
+                Some((id, outcome)) = inserted.recv() => {
+                    self.inserting -= 1;
+                    send(&mut socket, &ToClient::Inserted { id, outcome }).await?;
+                }
                 Ok(()) = status.changed() => {
-                    let current = status.borrow_and_update().clone();
-                    send(&mut socket, &ToClient::Status(Box::new(current))).await?;
+                    let current = self.status(&status.borrow_and_update());
+                    send(&mut socket, &current).await?;
                 }
             }
         }
+    }
+
+    /// What this client may do is its own business.
+    fn status(&self, status: &Status) -> ToClient {
+        let mut status = status.clone();
+        if status.typing == Typing::Allowed && !self.shared.clients.may_type(&self.client) {
+            status.typing = Typing::NotAllowed;
+        }
+        ToClient::Status(Box::new(status))
+    }
+
+    /// Whether this text is new. Remembers it if it is.
+    fn is_new(&self, id: u64) -> bool {
+        let this = (self.client.clone(), id);
+        let mut typed = lock(&self.shared.typed);
+        if typed.contains(&this) {
+            return false;
+        }
+        typed.push_front(this);
+        typed.truncate(TYPED_KEPT);
+        true
     }
 
     fn message(
         &mut self,
         message: ToServer,
         answers: &mpsc::UnboundedSender<(u64, Answer)>,
+        outcomes: &mpsc::UnboundedSender<(u64, Inserted)>,
     ) -> Option<ToClient> {
         match message {
             ToServer::Start { id, languages } => {
@@ -561,6 +606,28 @@ impl Session {
             }
             ToServer::Manage(what) => {
                 self.shared.host.manage(what);
+                None
+            }
+            ToServer::Insert { id, text } => {
+                let refused = |outcome| Some(ToClient::Inserted { id, outcome });
+                if !self.shared.clients.may_type(&self.client) {
+                    return refused(Inserted::NotAllowed);
+                }
+                if self.inserting >= MOST_AT_ONCE {
+                    return refused(Inserted::Failed);
+                }
+                if !self.is_new(id) {
+                    return None;
+                }
+                self.shared.clients.used(&self.client, None);
+                self.inserting += 1;
+                let outcomes = outcomes.clone();
+                self.shared.host.insert(
+                    clean(&text),
+                    Box::new(move |outcome| {
+                        let _ = outcomes.send((id, outcome));
+                    }),
+                );
                 None
             }
             ToServer::Hello { .. }

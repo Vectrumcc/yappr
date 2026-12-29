@@ -15,7 +15,7 @@ pub fn identity(code: &str) -> String {
     .to_owned()
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub struct Language {
     pub code: &'static str,
     pub name: &'static str,

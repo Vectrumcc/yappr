@@ -1,5 +1,6 @@
-//! The two dot displays. This file only says how large, how visible and which
-//! colour every dot is; drawing them is `dot_view`'s job.
+//! The two dot displays. This only says how large, how visible and which colour
+//! every dot is. Drawing them is the job of `dot_view.rs` on the desktop, and of
+//! `DotsView.kt` and `Dots.tsx` on the phone.
 //!
 //! Time is counted in frames of a sixteenth of a second, but may be anything
 //! in between, so the movement stays smooth at any refresh rate.
@@ -48,6 +49,18 @@ pub struct Colours {
 }
 
 impl Colours {
+    /// Red, green and blue of each, in the order above.
+    pub fn from_flat(parts: &[f32; 15]) -> Self {
+        let get = |n: usize| [parts[n * 3], parts[n * 3 + 1], parts[n * 3 + 2]];
+        Self {
+            voice: get(0),
+            cursor: get(1),
+            text: get(2),
+            failed: get(3),
+            off: get(4),
+        }
+    }
+
     fn get(&self, ink: Ink) -> [f32; 3] {
         match ink {
             Ink::Voice => self.voice,
@@ -99,6 +112,67 @@ pub enum Small {
     Voice,
     Writing,
     Failed,
+}
+
+impl Scene {
+    /// As the phone's Kotlin and TypeScript count them.
+    pub fn from_number(number: i32) -> Self {
+        match number {
+            1 => Self::Voice,
+            2 => Self::Writing,
+            3 => Self::Failed,
+            4 => Self::Link,
+            _ => Self::Idle,
+        }
+    }
+}
+
+impl Small {
+    pub fn from_number(number: i32) -> Self {
+        match number {
+            0 => Self::Voice,
+            1 => Self::Writing,
+            _ => Self::Failed,
+        }
+    }
+}
+
+/// How loud it was `n` frames ago, moving smoothly between measurements.
+/// `levels` are the last ones, newest first, and `part` is how much of a frame
+/// has passed since the newest came.
+pub fn voice_of(levels: &[f32], part: f32) -> impl Fn(f32) -> f32 {
+    move |n| {
+        let at = (n - part).max(-1.);
+        let (whole, part) = (at.floor(), at - at.floor());
+        let get = |i: f32| {
+            if i < 0. {
+                levels.first().copied()
+            } else {
+                levels.get(i as usize).copied()
+            }
+            .unwrap_or(0.05)
+        };
+        get(whole) * (1. - part) + get(whole + 1.) * part
+    }
+}
+
+/// The large display as plain numbers, row by row: radius, visibility, red,
+/// green and blue of each dot.
+pub fn flat(scene: Scene, f: f32, part: f32, levels: &[f32], colours: &Colours) -> Vec<f32> {
+    let grid = draw(scene, f, colours, &voice_of(levels, part));
+    grid.as_flattened()
+        .iter()
+        .flat_map(|d| [d.radius, d.alpha, d.colour[0], d.colour[1], d.colour[2]])
+        .collect()
+}
+
+/// The radius of every dot of the small display, row by row.
+pub fn flat_small(state: Small, f: f32, part: f32, levels: &[f32]) -> Vec<f32> {
+    let voice = voice_of(levels, part);
+    // The voice enters on the left here as well.
+    draw_small(state, f, &|x| voice(x) * 0.9)
+        .as_flattened()
+        .to_vec()
 }
 
 fn smooth(a: f32, b: f32, x: f32) -> f32 {
@@ -348,6 +422,19 @@ pub fn draw_small(state: Small, f: f32, level: &dyn Fn(f32) -> f32) -> SmallGrid
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_phone_gets_the_same_dots() {
+        let levels = [0.9, 0.4, 0.2];
+        let grid = draw(Scene::Voice, 3., &DARK, &voice_of(&levels, 0.5));
+        let flat = flat(Scene::from_number(1), 3., 0.5, &levels, &DARK);
+        assert_eq!(flat.len(), WIDTH * HEIGHT * 5);
+        let dot = grid[6][20];
+        let at = (6 * WIDTH + 20) * 5;
+        assert_eq!(flat[at..at + 2], [dot.radius, dot.alpha]);
+        assert_eq!(flat[at + 2..at + 5], dot.colour);
+        assert_eq!(flat_small(Small::from_number(1), 3., 0., &[]).len(), 45);
+    }
 
     const DARK: Colours = Colours {
         voice: rgb(247, 243, 236),

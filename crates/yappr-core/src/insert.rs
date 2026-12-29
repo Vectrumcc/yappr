@@ -8,6 +8,7 @@
 //! clipboard.
 
 mod clipboard;
+mod lock;
 pub mod script;
 pub mod tools;
 
@@ -54,6 +55,11 @@ impl From<&Dictation> for Way {
 
 pub trait Inserter: Send {
     fn insert(&mut self, text: &str, way: &Way) -> Outcome;
+    /// Whether text could end up in the field for the password. `None` if
+    /// nobody knows.
+    fn is_locked(&mut self) -> Option<bool> {
+        Some(false)
+    }
     /// Which desktop to talk to from now on.
     fn set_environment(&mut self, _: Environment) {}
 }
@@ -527,6 +533,10 @@ fn paste(
 }
 
 impl Inserter for Desktop {
+    fn is_locked(&mut self) -> Option<bool> {
+        lock::is_locked(&self.environment)
+    }
+
     fn set_environment(&mut self, environment: Environment) {
         self.environment = environment;
     }

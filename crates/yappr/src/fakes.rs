@@ -3,6 +3,8 @@
 //!
 //! - `YAPPR_TEST_MICROPHONE=speech.wav` plays a file instead of listening.
 //! - `YAPPR_TEST_OUTPUT=typed.txt` appends to a file instead of typing.
+//!   The screen counts as locked while there is a file next to it that is called
+//!   the same with `.locked` at the end.
 //! - `YAPPR_TEST_ENGINE=words` always understands the same words, after
 //!   `YAPPR_TEST_ENGINE_SECONDS`.
 //! - `YAPPR_TEST_PLAYERS=folder` has a file for each music player instead of
@@ -33,6 +35,10 @@ use yappr_core::{
 struct File(PathBuf);
 
 impl Inserter for File {
+    fn is_locked(&mut self) -> Option<bool> {
+        Some(self.0.with_extension("txt.locked").exists())
+    }
+
     fn insert(&mut self, text: &str, _: &Way) -> Outcome {
         let written = fs::OpenOptions::new()
             .create(true)

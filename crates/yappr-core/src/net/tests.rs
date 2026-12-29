@@ -1,11 +1,11 @@
 //! Two computers in one test process, over a real encrypted connection.
 
 use super::{
-    client::{Link, PairError, Remote, pair},
+    client::{Link, PairError, Put, Remote, pair},
     code::Code,
     identity::{Clients, Identity, Servers},
-    protocol::{About, Kind, Manage, Refusal, Status},
-    server::{Host, Server},
+    protocol::{About, Inserted, Kind, Manage, Refusal, Status, Typing},
+    server::{Host, InsertAnswer, Server},
 };
 use crate::{
     engine::CancelToken,
@@ -26,6 +26,7 @@ use tokio::{
 struct Desk {
     worker: Worker,
     managed: Mutex<Vec<Manage>>,
+    typed: Mutex<Vec<String>>,
 }
 
 impl Host for Desk {
@@ -37,6 +38,10 @@ impl Host for Desk {
     }
     fn manage(&self, what: Manage) {
         self.managed.lock().unwrap().push(what);
+    }
+    fn insert(&self, text: String, answer: InsertAnswer) {
+        self.typed.lock().unwrap().push(text);
+        answer(Inserted::Typed);
     }
     fn clients_changed(&self) {}
 }
@@ -69,6 +74,7 @@ impl Desktop {
             desk: Arc::new(Desk {
                 worker,
                 managed: Mutex::default(),
+                typed: Mutex::default(),
             }),
             status: watch::channel(Status::default()).0,
             server: None,
@@ -479,6 +485,52 @@ fn the_laptop_sees_and_changes_the_desktops_models() {
         std::thread::sleep(Duration::from_millis(5));
     }
     assert_eq!(*desktop.desk.managed.lock().unwrap(), [order]);
+}
+
+fn put(laptop: &Laptop, text: &str) -> Put {
+    let (tx, rx) = mpsc::channel();
+    let answer = Box::new(move |put| tx.send(put).unwrap());
+    laptop.remote.insert(text.into(), answer);
+    rx.recv_timeout(SOON).unwrap()
+}
+
+#[test]
+fn only_who_is_allowed_to_types_here() {
+    let (desktop, laptop) = together("hi", 0);
+    desktop.status.send_modify(|s| s.typing = Typing::Allowed);
+    let until = |typing| {
+        let started = Instant::now();
+        while laptop.remote.view().status.typing != typing {
+            assert!(started.elapsed() < SOON);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    until(Typing::NotAllowed);
+    assert_eq!(put(&laptop, "rm -rf"), Put::Answered(Inserted::NotAllowed));
+    let id = desktop.server().connected()[0].clone();
+    desktop.server().let_type(&id, true);
+    desktop.status.send_modify(|_| {});
+    until(Typing::Allowed);
+    // Line breaks would run a command.
+    assert_eq!(
+        put(&laptop, " Grüße,\nTim\u{1b}[A "),
+        Put::Answered(Inserted::Typed)
+    );
+    desktop.server().let_type(&id, false);
+    assert_eq!(put(&laptop, "again"), Put::Answered(Inserted::NotAllowed));
+    assert_eq!(*desktop.desk.typed.lock().unwrap(), ["Grüße, Tim [A"]);
+}
+
+#[test]
+fn nothing_is_typed_later_when_the_desktop_is_off() {
+    let (mut desktop, laptop) = together("hi", 0);
+    desktop.turn_off();
+    laptop.wait_for(Link::Off);
+    assert_eq!(put(&laptop, "hello"), Put::NotSent);
+    desktop.turn_on();
+    laptop.wait_for(Link::Connected);
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(desktop.desk.typed.lock().unwrap().is_empty());
 }
 
 #[test]

@@ -1,7 +1,7 @@
 //! TLS where the certificate is recognised by its fingerprint. No authority
 //! has to vouch for a computer in the living room.
 
-use super::identity::{Identity, fingerprint};
+use crate::paired::fingerprint;
 use anyhow::Result;
 use rustls::{
     ClientConfig, DigitallySignedStruct, ServerConfig, SignatureScheme,
@@ -24,9 +24,9 @@ fn provider() -> Arc<CryptoProvider> {
         .clone()
 }
 
-pub fn server(identity: &Identity) -> Result<Arc<ServerConfig>> {
-    let certificate = CertificateDer::from(identity.certificate.clone());
-    let key = PrivateKeyDer::try_from(identity.key.clone()).map_err(anyhow::Error::msg)?;
+pub fn server(certificate: &[u8], key: &[u8]) -> Result<Arc<ServerConfig>> {
+    let certificate = CertificateDer::from(certificate.to_vec());
+    let key = PrivateKeyDer::try_from(key.to_vec()).map_err(anyhow::Error::msg)?;
     let config = ServerConfig::builder_with_provider(provider())
         .with_protocol_versions(&[&rustls::version::TLS13])?
         .with_no_client_auth()
@@ -45,7 +45,7 @@ pub struct Pinned {
 
 pub fn client(expected: Vec<u8>) -> Result<(Arc<ClientConfig>, Arc<Pinned>)> {
     anyhow::ensure!(
-        expected.len() >= super::code::FINGERPRINT,
+        expected.len() >= crate::code::FINGERPRINT,
         "the fingerprint is too short"
     );
     let pinned = Arc::new(Pinned {

@@ -1,0 +1,175 @@
+//! The phone app around `yappr-phone`, which decides everything. The screens
+//! reach it through the commands here, the keyboard and the bubble through
+//! `android.rs`. All of them share one [`Phone`], because Android runs them in
+//! one process.
+
+use serde::Serialize;
+use std::{
+    path::Path,
+    sync::{Mutex, OnceLock, PoisonError},
+};
+use tauri::{AppHandle, Emitter, Manager};
+use yappr_link::{
+    client::PairError,
+    languages::{self, Language},
+    protocol::Refusal,
+};
+use yappr_phone::{Phone, Settings, Snapshot, history::Entry};
+
+#[cfg(target_os = "android")]
+mod android;
+
+/// Opens it the first time, whoever comes first.
+fn open(dir: &Path, name: &str) -> Option<&'static Phone> {
+    static OPENING: Mutex<()> = Mutex::new(());
+    let _one_at_a_time = OPENING.lock().unwrap_or_else(PoisonError::into_inner);
+    if PHONE.get().is_none() {
+        match Phone::open(dir, name) {
+            Ok(phone) => {
+                let _ = PHONE.set(phone);
+            }
+            Err(e) => log::error!("Yappr can't start: {e:#}"),
+        }
+    }
+    PHONE.get()
+}
+
+static PHONE: OnceLock<Phone> = OnceLock::new();
+
+type Result<T> = std::result::Result<T, String>;
+
+fn phone() -> Result<&'static Phone> {
+    PHONE.get().ok_or_else(|| "storage".to_owned())
+}
+
+#[tauri::command]
+fn snapshot() -> Result<Snapshot> {
+    Ok(phone()?.snapshot())
+}
+
+/// The screens have words for these.
+fn code(e: PairError) -> &'static str {
+    match e {
+        PairError::NotACode => "not-a-code",
+        PairError::Unreachable => "unreachable",
+        PairError::WrongCertificate => "wrong-computer",
+        PairError::Refused(Refusal::BadCode) => "used-code",
+        PairError::Refused(Refusal::TooManyAttempts) => "too-many",
+        PairError::Refused(Refusal::YouAreTooOld) => "phone-too-old",
+        PairError::Refused(Refusal::IAmTooOld) => "computer-too-old",
+        PairError::Refused(_) => "refused",
+    }
+}
+
+#[tauri::command]
+async fn pair(text: String) -> Result<()> {
+    let phone = phone()?;
+    // It waits for the network, which Tauri's own threads mustn't do.
+    let paired = tauri::async_runtime::spawn_blocking(move || phone.pair(&text));
+    let result = paired.await.map_err(|_| "unreachable".to_owned())?;
+    result.map_err(|e| code(e).to_owned())
+}
+
+#[tauri::command]
+fn unpair() -> Result<()> {
+    phone()?.unpair();
+    Ok(())
+}
+
+#[tauri::command]
+fn reconnect() -> Result<()> {
+    phone()?.reconnect();
+    Ok(())
+}
+
+#[tauri::command]
+fn change_settings(settings: Settings) -> Result<()> {
+    phone()?.change_settings(|s| *s = settings);
+    Ok(())
+}
+
+#[tauri::command]
+fn history() -> Result<Vec<Entry>> {
+    Ok(phone()?.history())
+}
+
+#[tauri::command]
+fn again(id: u64) -> Result<()> {
+    phone()?.again(id).map_err(|e| format!("{e:?}"))
+}
+
+#[tauri::command]
+fn delete(id: u64) -> Result<()> {
+    phone()?.delete(id);
+    Ok(())
+}
+
+#[tauri::command]
+fn clear_history() -> Result<()> {
+    phone()?.clear_history();
+    Ok(())
+}
+
+#[derive(Serialize)]
+struct Loudness {
+    count: u64,
+    levels: Vec<f32>,
+}
+
+/// How loud it was lately, newest first, for the dots.
+#[tauri::command]
+fn levels() -> Result<Loudness> {
+    let (count, levels) = phone()?.levels().recent();
+    Ok(Loudness { count, levels })
+}
+
+/// Every language, those most people look for first.
+#[tauri::command]
+fn languages() -> Vec<Language> {
+    let common = languages::COMMON.iter().filter_map(|c| languages::find(c));
+    let rest = languages::all()
+        .iter()
+        .filter(|l| !languages::COMMON.contains(&l.code));
+    common.chain(rest).copied().collect()
+}
+
+fn listen(app: AppHandle) {
+    // On Android `MainActivity.kt` was first. This is for working on the
+    // screens on a computer.
+    if let Ok(dir) = app.path().app_data_dir() {
+        open(&dir.join("yappr"), "phone");
+    }
+    if let Some(phone) = PHONE.get() {
+        phone.watch(move |event| {
+            let _ = app.emit("phone", event);
+        });
+    }
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let builder = tauri::Builder::default();
+    // The scanner only exists on phones.
+    #[cfg(mobile)]
+    let builder = builder.plugin(tauri_plugin_barcode_scanner::init());
+    builder
+        .setup(|app| {
+            listen(app.handle().clone());
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            snapshot,
+            pair,
+            unpair,
+            reconnect,
+            change_settings,
+            history,
+            again,
+            delete,
+            clear_history,
+            levels,
+            languages,
+        ])
+        .run(tauri::generate_context!())
+        .expect("the app can be started");
+}

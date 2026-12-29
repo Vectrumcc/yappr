@@ -1,0 +1,20 @@
+[package]
+name = "yappr-phone"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Everything the phone app decides, without Android, so that it can be tested here"
+
+[dependencies]
+yappr-link = { path = "../yappr-link" }
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+log.workspace = true
+tokio = { version = "1", features = ["rt-multi-thread", "time"] }
+
+[dev-dependencies]
+yappr-core = { path = "../yappr-core", default-features = false }
+
+[lints]
+workspace = true

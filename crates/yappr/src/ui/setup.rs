@@ -11,6 +11,7 @@ use super::{
     menu::Item,
     models::{Where, name_line},
     parts::{self, Face, Fit, Icon, Look, bold, button, face, field, heading, icon, text},
+    qr::qr,
     theme::{DISPLAY, Theme},
 };
 use component::input::Input;
@@ -22,7 +23,7 @@ use yappr_core::{
     insert::can_type,
     languages,
     net::{client::PairError, protocol::Manage},
-    recommend::{Alternative, Better, Recommendation, recommend},
+    recommend::{Alternative, Better, Recommendation, Runs, recommend},
     settings::Press,
     setup::{Facts, Progress, Step},
     subprocess::is_installed,
@@ -918,25 +919,38 @@ impl Main {
                 let body = column()
                     .child(self.speaker(Face::Calm, "Who else is joining?".into(), t, cx))
                     .child(self.title_and_line("Now connect the others", None, t))
-                    .child(steps(
-                        [
-                            "Open Yappr on the other computer",
-                            "Pick “Several computers”, then “Another one”",
-                            "Paste this code. It works for 10 minutes",
-                        ],
-                        572.,
-                        t,
-                    ))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(12.))
+                            .child(steps(
+                                [
+                                    "Open Yappr on your phone or the other computer",
+                                    "On a computer, pick “Several computers”, then “Another one”",
+                                    "Scan or paste this code. It works for 10 minutes",
+                                ],
+                                if v.sharing_problem.is_none() {
+                                    424.
+                                } else {
+                                    616.
+                                },
+                                t,
+                            ))
+                            .when(v.sharing_problem.is_none(), |s| {
+                                s.children(qr(&code, t).map(|q| q.mt(px(30.))))
+                            }),
+                    )
                     .when(v.sharing_problem.is_none(), |body| {
                         let line = self.code_line("share", &code, false, t, cx);
-                        body.child(line.mt(px(12.)).w(px(572.)))
+                        body.child(line.mt(px(12.)).w(px(616.)))
                     })
                     .child(
                         text(
                             if v.sharing_problem.is_some() {
                                 parts::CANT_SHARE
                             } else {
-                                "Waiting for the first computer"
+                                "Waiting for the first one"
                             },
                             14.,
                         )
@@ -1842,7 +1856,7 @@ pub fn steps(lines: [&'static str; 3], width: f32, t: &Theme) -> Div {
                         .line_height(relative(1.))
                         .child((n + 1).to_string()),
                 )
-                .child(bold(line, 15.).text_color(t.ink))
+                .child(bold(line, 15.).flex_1().min_w_0().text_color(t.ink))
         }))
 }
 

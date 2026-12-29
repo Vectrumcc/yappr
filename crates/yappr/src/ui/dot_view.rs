@@ -1,12 +1,10 @@
 //! Puts the dots on the screen and keeps them moving.
 
-use super::{
-    dots::{self, Colours, Dot, Grid, Scene, Small},
-    theme::{DARK_DOTS, theme},
-};
+use super::theme::{DARK_DOTS, theme};
 use gpui_kit::*;
 use std::time::{Duration, Instant};
 use yappr_core::recorder::Levels;
+use yappr_dots::{self as dots, Colours, Dot, Grid, Scene, Small};
 
 /// Changing from one scene to another takes this long.
 const BLEND: Duration = Duration::from_millis(220);
@@ -37,19 +35,7 @@ impl Voice {
             self.since = Instant::now();
         }
         let part = (self.since.elapsed().as_secs_f32() * dots::FPS).min(1.);
-        move |n| {
-            let at = (n - part).max(-1.);
-            let (whole, part) = (at.floor(), at - at.floor());
-            let get = |i: f32| {
-                if i < 0. {
-                    levels.first().copied()
-                } else {
-                    levels.get(i as usize).copied()
-                }
-                .unwrap_or(0.05)
-            };
-            get(whole) * (1. - part) + get(whole + 1.) * part
-        }
+        move |n| dots::voice_of(&levels, part)(n)
     }
 }
 

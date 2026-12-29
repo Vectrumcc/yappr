@@ -4,24 +4,22 @@
 //! After a lost connection the whole recording is simply sent again, under
 //! the same number, and only the first answer counts.
 
-use super::{
-    code::Code,
-    identity::{Server, Servers},
-    protocol::{
-        AUDIO_CHUNK, About, Credentials, Manage, PROTOCOL, Refusal, Status, ToClient, ToServer,
-        compatible, encode_audio,
-    },
-    server::socket_config,
-    tls,
-};
 use crate::{
     audio,
-    download::hex,
-    worker::{Answer, Problem, Request, Transcriber},
+    code::Code,
+    hex,
+    paired::{self, Server, Servers, random},
+    protocol::{
+        AUDIO_CHUNK, About, Credentials, Inserted, LARGEST_MESSAGE, Manage, PROTOCOL, Refusal,
+        Status, ToClient, ToServer, compatible, encode_audio,
+    },
+    request::{Answer, Problem, Request, Transcriber},
+    tls,
 };
 use anyhow::{Context, bail};
 use futures_util::{SinkExt, StreamExt};
 use std::{
+    collections::HashSet,
     sync::{Arc, Mutex, MutexGuard, PoisonError, atomic::Ordering},
     time::{Duration, Instant, SystemTime},
 };
@@ -33,13 +31,20 @@ use tokio::{
     time::timeout,
 };
 use tokio_rustls::{TlsConnector, client::TlsStream};
-use tokio_tungstenite::{WebSocketStream, tungstenite::Message};
+use tokio_tungstenite::{
+    WebSocketStream,
+    tungstenite::{Message, protocol::WebSocketConfig},
+};
 
 /// A dictation doesn't wait longer than this for a connection.
 pub const PATIENCE: Duration = Duration::from_secs(2);
+/// Between tries of one address while others are still undecided.
+const AGAIN: Duration = Duration::from_millis(200);
 const SIGN_IN_TIME: Duration = Duration::from_secs(6);
 const PING_EVERY: Duration = Duration::from_secs(5);
 const SILENCE: Duration = Duration::from_secs(12);
+/// Typing may take a while, above all with a script of someone's own.
+const TYPING_TIME: Duration = Duration::from_secs(45);
 const TICK: Duration = Duration::from_millis(25);
 /// Between attempts while nobody is dictating.
 const LONGEST_PAUSE: Duration = Duration::from_secs(15);
@@ -88,9 +93,23 @@ impl PairError {
     }
 }
 
+/// What became of a text for the other computer's cursor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Put {
+    Answered(Inserted),
+    /// It certainly isn't there.
+    NotSent,
+    /// It may be there. The answer got lost, and asking again could type it
+    /// a second time.
+    Unknown,
+}
+
+pub type PutAnswer = Box<dyn FnOnce(Put) + Send>;
+
 enum Order {
     Transcribe(Request),
     Manage(Manage),
+    Insert(String, PutAnswer),
     Stop,
 }
 
@@ -130,8 +149,8 @@ pub struct Remote {
 
 impl Remote {
     /// Signs in once more, next to the connection this keeps.
-    #[cfg(test)]
-    pub(super) async fn sign_in_again(&self) -> Result<impl Sized + use<>, PairError> {
+    #[cfg(feature = "testing")]
+    pub async fn sign_in_again(&self) -> Result<impl Sized + use<>, PairError> {
         let server = lock(&self.shared.server).clone();
         let hello = ToServer::SignIn {
             client: server.credentials.client.clone(),
@@ -176,6 +195,17 @@ impl Remote {
     pub fn manage(&self, what: Manage) {
         let _ = self.orders.send(Order::Manage(what));
     }
+
+    /// Puts text at the other computer's cursor, at most once. Without a
+    /// connection it isn't sent later either: by then the cursor is
+    /// somewhere else.
+    pub fn insert(&self, text: String, answer: PutAnswer) {
+        if let Err(e) = self.orders.send(Order::Insert(text, answer))
+            && let Order::Insert(_, answer) = e.0
+        {
+            answer(Put::NotSent);
+        }
+    }
 }
 
 impl Transcriber for Remote {
@@ -212,7 +242,7 @@ struct Pending {
 impl Pending {
     fn new(request: Request) -> Self {
         Self {
-            id: u64::from_le_bytes(super::identity::random()),
+            id: u64::from_le_bytes(random()),
             request,
             announced: false,
             sent: 0,
@@ -259,8 +289,16 @@ fn tidy(pending: &mut Vec<Pending>, connected: bool) -> Vec<u64> {
     cancelled
 }
 
+/// A text on its way to the other computer's cursor.
+struct Putting {
+    id: u64,
+    until: Instant,
+    answer: PutAnswer,
+}
+
 async fn run(shared: Arc<Shared>, mut inbox: mpsc::UnboundedReceiver<Order>) {
     let mut pending: Vec<Pending> = Vec::new();
+    let mut putting: Vec<Putting> = Vec::new();
     let mut failures = 0u32;
     loop {
         let server = lock(&shared.server).clone();
@@ -278,6 +316,7 @@ async fn run(shared: Arc<Shared>, mut inbox: mpsc::UnboundedReceiver<Order>) {
                 order = inbox.recv() => match order {
                     Some(Order::Transcribe(request)) => pending.push(Pending::new(request)),
                     Some(Order::Manage(_)) => {}
+                    Some(Order::Insert(_, answer)) => answer(Put::NotSent),
                     Some(Order::Stop) | None => return give_up(pending),
                 },
                 () = tokio::time::sleep(TICK) => {
@@ -294,7 +333,12 @@ async fn run(shared: Arc<Shared>, mut inbox: mpsc::UnboundedReceiver<Order>) {
                     view.about = connected.about.clone();
                     view.status.version = connected.version.clone();
                 });
-                let stopped = session(&shared, connected.socket, &mut inbox, &mut pending).await;
+                let socket = connected.socket;
+                let stopped =
+                    session(&shared, socket, &mut inbox, &mut pending, &mut putting).await;
+                for p in putting.drain(..) {
+                    (p.answer)(Put::Unknown);
+                }
                 if stopped {
                     return give_up(pending);
                 }
@@ -323,6 +367,7 @@ async fn run(shared: Arc<Shared>, mut inbox: mpsc::UnboundedReceiver<Order>) {
                         order = inbox.recv() => match order {
                             Some(Order::Transcribe(request)) => pending.push(Pending::new(request)),
                             Some(Order::Manage(_)) => {}
+                            Some(Order::Insert(_, answer)) => answer(Put::NotSent),
                             Some(Order::Stop) | None => return give_up(pending),
                         },
                         () = tokio::time::sleep_until(until.into()) => {}
@@ -371,6 +416,17 @@ fn unhex(text: &str) -> Vec<u8> {
         .collect()
 }
 
+/// For both sides.
+pub fn socket_config() -> WebSocketConfig {
+    WebSocketConfig::default()
+        .max_message_size(Some(LARGEST_MESSAGE))
+        .max_frame_size(Some(LARGEST_MESSAGE))
+        .read_buffer_size(32 << 10)
+        // Without a limit, someone who sends pings and never reads the answers
+        // could fill the memory.
+        .max_write_buffer_size(1 << 20)
+}
+
 struct Connected {
     socket: Socket,
     server: String,
@@ -392,20 +448,45 @@ async fn connect(
     let (config, pinned) = tls::client(fingerprint).map_err(|_| PairError::WrongCertificate)?;
     let connector = TlsConnector::from(config);
     let mut attempts = JoinSet::new();
-    for address in addresses {
+    let attempt = |address: String, after: Duration| {
         let connector = connector.clone();
-        attempts.spawn(async move {
-            let stream = timeout(PATIENCE, TcpStream::connect(&address)).await??;
-            stream.set_nodelay(true)?;
-            let name = rustls::pki_types::ServerName::try_from("yappr")?;
-            let stream = timeout(SIGN_IN_TIME, connector.connect(name, stream)).await??;
-            anyhow::Ok((address, stream))
-        });
+        async move {
+            tokio::time::sleep(after).await;
+            let result = async {
+                let stream = timeout(PATIENCE, TcpStream::connect(&address)).await??;
+                stream.set_nodelay(true)?;
+                let name = rustls::pki_types::ServerName::try_from("yappr")?;
+                let stream = timeout(SIGN_IN_TIME, connector.connect(name, stream)).await??;
+                anyhow::Ok(stream)
+            };
+            let result = result.await;
+            (address, result)
+        }
+    };
+    // How many haven't given any answer yet.
+    let mut open = addresses.len();
+    let mut answered = HashSet::new();
+    for address in addresses {
+        attempts.spawn(attempt(address, Duration::ZERO));
     }
     let mut found = None;
     while let Some(result) = attempts.join_next().await {
-        if let Ok(Ok(connected)) = result {
-            found = Some(connected);
+        let Ok((address, result)) = result else {
+            open = open.saturating_sub(1);
+            continue;
+        };
+        if let Ok(stream) = result {
+            found = Some((address, stream));
+            break;
+        }
+        if answered.insert(address.clone()) {
+            open -= 1;
+        }
+        // Looking up a name can take seconds. A computer that is just coming
+        // back shouldn't have to wait for that.
+        if open > 0 {
+            attempts.spawn(attempt(address, AGAIN));
+        } else {
             break;
         }
     }
@@ -427,7 +508,7 @@ async fn connect(
         .1
         .peer_certificates()
         .and_then(|c| c.first())
-        .map(|c| super::identity::fingerprint(c).to_vec())
+        .map(|c| paired::fingerprint(c).to_vec())
         .ok_or(PairError::WrongCertificate)?;
     Ok(connected)
 }
@@ -528,6 +609,7 @@ async fn session(
     mut socket: Socket,
     inbox: &mut mpsc::UnboundedReceiver<Order>,
     pending: &mut Vec<Pending>,
+    putting: &mut Vec<Putting>,
 ) -> bool {
     let mut heard = Instant::now();
     let mut pinged = Instant::now();
@@ -543,7 +625,7 @@ async fn session(
                 Some(Ok(message)) => {
                     heard = Instant::now();
                     probe = None;
-                    handle(shared, message, pending)
+                    handle(shared, message, pending, putting)
                 }
                 Some(Err(e)) => Err(e.into()),
                 None => Err(anyhow::anyhow!("it hung up")),
@@ -559,6 +641,12 @@ async fn session(
                     }
                 }
                 Some(Order::Manage(what)) => send(&mut socket, &ToServer::Manage(what)).await,
+                Some(Order::Insert(text, answer)) => {
+                    let id = u64::from_le_bytes(random());
+                    let until = Instant::now() + TYPING_TIME;
+                    putting.push(Putting { id, until, answer });
+                    send(&mut socket, &ToServer::Insert { id, text }).await
+                }
                 Some(Order::Stop) | None => {
                     let _ = timeout(Duration::from_secs(1), socket.close(None)).await;
                     return true;
@@ -568,6 +656,9 @@ async fn session(
             _ = tick.tick() => async {
                 for id in tidy(pending, true) {
                     send(&mut socket, &ToServer::Cancel { id }).await?;
+                }
+                while let Some(late) = putting.iter().position(|p| p.until <= Instant::now()) {
+                    (putting.remove(late).answer)(Put::Unknown);
                 }
                 // The computer slept, and connections don't survive that.
                 let expected = clock.1 + clock.0.elapsed() + Duration::from_secs(8);
@@ -634,7 +725,12 @@ async fn flush(socket: &mut Socket, pending: &mut [Pending]) -> anyhow::Result<(
     Ok(())
 }
 
-fn handle(shared: &Shared, message: Message, pending: &mut Vec<Pending>) -> anyhow::Result<()> {
+fn handle(
+    shared: &Shared,
+    message: Message,
+    pending: &mut Vec<Pending>,
+    putting: &mut Vec<Putting>,
+) -> anyhow::Result<()> {
     let text = match message {
         Message::Text(text) => text,
         Message::Close(_) => bail!("it said goodbye"),
@@ -651,6 +747,11 @@ fn handle(shared: &Shared, message: Message, pending: &mut Vec<Pending>) -> anyh
         ToClient::Failed { id, problem } => {
             if let Some(index) = find(pending, id) {
                 answer(pending, index, Err(problem));
+            }
+        }
+        ToClient::Inserted { id, outcome } => {
+            if let Some(index) = putting.iter().position(|p| p.id == id) {
+                (putting.remove(index).answer)(Put::Answered(outcome));
             }
         }
         ToClient::Status(status) => shared.update(|view| view.status = *status),
