@@ -1,0 +1,156 @@
+# Checks the phone app with every change to it. For a tag such as v1.1.0 it
+# also builds and signs the APK and puts it into the release, which stays a
+# draft until someone publishes it. docs/releasing.md explains the key.
+
+name: android
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+    paths:
+      - "mobile/**"
+      - "crates/yappr-dots/**"
+      - "crates/yappr-link/**"
+      - "crates/yappr-phone/**"
+      - "assets/**"
+      - ".github/workflows/android.yml"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Version that gets an APK, such as v1.1.0. Empty only builds one to try.
+        required: false
+
+permissions:
+  contents: read
+
+env:
+  TAG: ${{ inputs.tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
+  CARGO_TERM_COLOR: always
+  NDK: 30.0.16248370
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: oven-sh/setup-bun@v2
+      - name: Android
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "ndk;$NDK" > /dev/null
+          echo "NDK_HOME=$ANDROID_HOME/ndk/$NDK" >> "$GITHUB_ENV"
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy \
+            --target aarch64-linux-android,armv7-linux-androideabi,wasm32-unknown-unknown
+          rustup default stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.gradle/caches
+            mobile/src-tauri/target
+          key: android-${{ hashFiles('mobile/src-tauri/Cargo.lock', 'mobile/bun.lock') }}
+          restore-keys: android-
+      - name: Version
+        run: |
+          version() { sed -n "$1" "$2" | head -n 1; }
+          desktop="$(version 's/^version = "\(.*\)"/\1/p' Cargo.toml)"
+          for file in mobile/src-tauri/Cargo.toml; do
+            [ "$(version 's/^version = "\(.*\)"/\1/p' "$file")" = "$desktop" ] || { echo "$file has another version than Cargo.toml"; exit 1; }
+          done
+          for file in mobile/src-tauri/tauri.conf.json mobile/package.json; do
+            [ "$(version 's/^  "version": "\(.*\)",/\1/p' "$file")" = "$desktop" ] || { echo "$file has another version than Cargo.toml"; exit 1; }
+          done
+          [ -z "$TAG" ] || [ "v$desktop" = "$TAG" ] || { echo "Cargo.toml says $desktop, the tag $TAG"; exit 1; }
+          echo "VERSION=$desktop" >> "$GITHUB_ENV"
+      - name: Packages
+        working-directory: mobile
+        run: bun install --frozen-lockfile
+      - name: Check
+        working-directory: mobile
+        run: |
+          bun run dots
+          bunx tsc --noEmit
+          cargo fmt --check --manifest-path src-tauri/Cargo.toml
+          cargo fmt --check --manifest-path dots/Cargo.toml
+      - name: Build
+        working-directory: mobile
+        run: bun run tauri android build --ci --target aarch64 --target armv7 --apk
+      - name: Collect
+        run: |
+          mkdir dist
+          apk="$(find mobile/src-tauri/gen/android/app/build/outputs/apk -name '*release*.apk' | head -n 1)"
+          cp "$apk" "dist/yappr-$VERSION-android-unsigned.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unsigned
+          path: dist/*.apk
+          if-no-files-found: error
+
+  # On a machine of its own, so that none of the code that is built here is ever
+  # near the private key.
+  sign:
+    if: github.ref_type == 'tag' || inputs.tag
+    needs: apk
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: unsigned
+          path: dist
+      - name: Sign
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          [ -n "$KEYSTORE" ] && [ -n "$PASSWORD" ] || { echo "The secrets ANDROID_KEYSTORE and ANDROID_KEYSTORE_PASSWORD are missing, see docs/releasing.md"; exit 1; }
+          key="$(mktemp)"
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$KEYSTORE" | base64 --decode > "$key"
+          tools="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)"
+          unsigned="$(ls dist/*.apk)"
+          signed="${unsigned%-unsigned.apk}.apk"
+          "$tools/zipalign" -P 16 4 "$unsigned" "$signed"
+          "$tools/apksigner" sign --ks "$key" --ks-key-alias yappr --ks-pass env:PASSWORD "$signed"
+          "$tools/apksigner" verify "$signed"
+          rm "$unsigned" "$signed.idsig" 2> /dev/null || rm -f "$unsigned"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: dist/*.apk
+          if-no-files-found: error
+
+  # The other workflow makes the draft. This one waits for it, because only
+  # one of them can.
+  release:
+    needs: sign
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: android
+          path: dist
+      - name: Attach
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          until gh release view "$TAG" > /dev/null 2>&1; do sleep 60; done
+          for try in 1 2 3; do
+            gh release upload "$TAG" dist/*.apk && exit 0
+            sleep 20
+          done
+          exit 1

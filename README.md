@@ -24,6 +24,7 @@ layer-shell and virtual-keyboard support, such as Sway, should work too. So does
 - [Getting text into apps](#getting-text-into-apps)
 - [Choosing a model](#choosing-a-model)
 - [Using a second computer](#using-a-second-computer)
+- [Using your phone](#using-your-phone)
 - [Updates](#updates)
 - [Coming from the old Yappr](#coming-from-the-old-yappr)
 - [Coming from Handy](#coming-from-handy)
@@ -312,6 +313,40 @@ open it to the internet.
 The desktop keeps the audio and text of other computers in memory while it
 works on them. It never saves or logs them.
 
+## Using your phone
+
+With Yappr for Android you speak into the phone, and your computer turns it into
+text. The text appears on the phone or at the cursor of the computer. It needs
+Android 8 or newer and a computer with Yappr in the same network.
+
+1. Download `yappr-…-android.apk` from the
+   [releases](https://github.com/johannSo/yappr/releases) on the phone and open
+   it. Android asks whether you may install apps from there.
+2. On the computer, open Computers and turn on the switch under "Sharing". It
+   shows a code, also as a picture.
+3. In the app, scan the picture or paste the code.
+
+**On the computer.** On the app's Dictation page, choose the computer at the top,
+then hold the button and speak. The text appears where the computer's cursor is,
+the same way as your own dictations and with your vocabulary. The computer has to
+allow that first: under Computers, turn on "Let … type here" for the phone. It's
+off at first, because whoever has the phone could then type on your computer.
+Nothing is typed while the screen is locked. The text is copied on the phone
+instead.
+
+**In other apps on the phone** there are two ways, and the app helps you turn
+them on:
+
+- The bubble sits at the side of the screen next to every text field. Tap it to
+  speak and again when you're done, or hold it. Hold it while it listens to throw
+  the recording away. You can drag it anywhere.
+- The keyboard has a big button and the dots instead of letters. Its keyboard
+  button leads back to your usual one.
+
+If the computer is off, the recording stays in the phone's History with "Try
+again". Away from home it works through a VPN. The app doesn't update itself:
+install the new APK over the old one.
+
 ## Updates
 
 Yappr looks for a new version once a day and downloads it. "Update" in the
@@ -388,6 +423,7 @@ yappr pair CODE          use the computer this code comes from; with - instead
 yappr clients            the computers that may use this one
   list
   revoke NAME            stop letting one in
+  typing NAME on|off     whether what is said there can be typed here
 yappr update             install a new version that is ready
 yappr quit               stop Yappr
 ```
@@ -448,6 +484,14 @@ that it's shared. Then check the firewall and that both are in the same
 network. If the desktop was installed again, forget it on the laptop and pair
 them anew.
 
+**The phone doesn't find the computer.** Both have to be in the same network, and
+the [firewall](#using-a-second-computer) has to let the phone in. On Android 17
+or newer, Yappr also needs the permission for nearby devices.
+
+**The switch for the bubble is grey.** Android does that with apps that aren't
+from its store. Tap the switch once, then open the app info of Yappr, tap the
+three dots and choose "Allow restricted settings".
+
 **"Another program is in the way" when sharing.** Something else already uses
 port 7411. `ss -tlnp | grep 7411` shows what it is. You can also choose another
 `port` under `[computers]` in the settings file, before pairing.
@@ -483,6 +527,8 @@ To leave out Vulkan and everything it needs:
 ```bash
 cargo build --release --workspace --no-default-features
 ```
+
+The phone app is a project of its own, see [mobile/README.md](mobile/README.md).
 
 The checks:
 

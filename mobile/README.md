@@ -1,44 +1,47 @@
 # Yappr for Android
 
-The phone app: speak on the phone, and a paired computer with Yappr turns it
-into text. It started as a copy of the phone app from
-[Handy-Mobile](https://github.com/johannSo/Handy-Mobile) 0.13.1.
+Speak on the phone, and a paired computer with Yappr turns it into text. The
+text appears on the phone or at the computer's cursor. It started as a copy of
+the phone app from [Handy-Mobile](https://github.com/johannSo/Handy-Mobile)
+0.13.1.
 
-It's a Tauri 2 app of its own, outside the desktop's Cargo workspace, so
-building Yappr for Linux never needs Android.
-
-**Still to do:** it speaks Handy's protocol, in `handy-link/`, and can't pair
-with Yappr yet. That folder goes away once the app uses Yappr's own.
+It's a Tauri 2 app of its own, outside the desktop's Cargo workspace, so building
+Yappr for Linux never needs Android.
 
 ## Map
 
-- `src/` are the screens, in React: pairing, setup and settings.
-- `src-tauri/src/lib.rs` keeps the connection to the computer for the screens.
-- `src-tauri/src/keyboard.rs` does the same for the keyboard and the bubble,
-  each with a connection of its own. Android runs them as services, often
-  without the app itself.
-- `src-tauri/gen/android/` is the Android project. Despite its name it's edited
-  by hand. In `app/src/main/java/io/github/johannso/yappr/`:
-  - `YapprKeyboardService.kt` is the keyboard: a microphone instead of letters.
+Everything is decided in `crates/yappr-phone`, which knows no Android: when to
+connect, what is saved, where a text goes. Start there for anything about
+behaviour. This folder only records, types and draws.
+
+- `src/` are the screens, in React. `phone.ts` is their way to Rust, `android.ts`
+  the one to Kotlin. `pages/` has a file per tab, `setup/` the first questions.
+- `src-tauri/src/lib.rs` has the commands of the screens, `android.rs` what Kotlin
+  calls.
+- `dots/` makes WebAssembly from `crates/yappr-dots` for the screens.
+- `src-tauri/gen/android/` is the Android project. Despite its name it's edited by
+  hand. In `app/src/main/java/io/github/johannso/yappr/`:
+  - `Phone.kt` is the way into Rust and hands out what happens.
+  - `Dictation.kt` is one dictation, from the button to the text. The app, the
+    keyboard and the bubble each have one.
+  - `YapprKeyboardService.kt` is the keyboard.
   - `YapprBubbleService.kt` is the bubble next to a text field, an accessibility
     service. `Blob.kt` draws it and moves it.
-  - `Recorder.kt` is the microphone of both, `PhoneLink.kt` their way into Rust.
-  - `MainActivity.kt` tells the setup which permissions are there and opens
+  - `MainActivity.kt` tells the screens which permissions are there and opens
     Android's settings.
+  - `Theme.kt` is written by a test, as is `src/theme.css`. The colours are in
+    `crates/yappr/src/ui/theme.rs`.
 
 ## Rules that are easy to break
 
 - **The app ID `io.github.johannso.yappr` never changes.** Android would take it
   for another app. The Kotlin package and the names of the functions in
-  `keyboard.rs` contain it as well.
-- **Nothing in `keyboard.rs` may panic.** That would end the whole app.
-- The pairing is in `desktop.json`, in the app's private storage. The app, the
-  keyboard and the bubble all read it, so its path is in Rust and in Kotlin.
-- Release builds are minified. What is only found by name needs a rule in
+  `android.rs` contain it as well.
+- **Nothing in `android.rs` may panic.** That would end the whole app.
+- Release builds are shrunk. What is only found by name needs a rule in
   `proguard-rules.pro`, or only the release breaks.
-- The screens' texts are in `src/locales/en.json`, those of the keyboard and the
-  bubble in `res/values/strings.xml`.
-- If the setup gains a step, raise `SETUP_VERSION` in `src/lib/setup.ts`.
+- The screens have their words in place, the keyboard and the bubble in
+  `res/values/strings.xml`.
 
 ## Building
 
@@ -46,7 +49,7 @@ You need Rust, [Bun](https://bun.sh), JDK 21 and the Android SDK with platform
 37 and an NDK.
 
 ```bash
-rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android wasm32-unknown-unknown
 ```
 
 ```bash
@@ -93,4 +96,11 @@ adb shell ime enable io.github.johannso.yappr/.YapprKeyboardService && adb shell
 
 ```bash
 adb shell settings put secure enabled_accessibility_services io.github.johannso.yappr/io.github.johannso.yappr.YapprBubbleService
+```
+
+An emulator hears nothing. A debug build takes speech from a file instead, 16 kHz
+with 16 bits and one channel, without a header:
+
+```bash
+tail -c +45 ../assets/speech/jfk.wav > /tmp/speech.pcm && adb push /tmp/speech.pcm /data/local/tmp/ && adb shell "run-as io.github.johannso.yappr sh -c 'mkdir -p files; cat /data/local/tmp/speech.pcm > files/speech.pcm'"
 ```

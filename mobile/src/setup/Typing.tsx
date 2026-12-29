@@ -50,7 +50,10 @@ export const Typing = () => {
             status.keyboardEnabled ? (
               <Tag tone="live">on</Tag>
             ) : (
-              <Button size="small" onClick={() => setup?.openKeyboardSettings()}>
+              <Button
+                size="small"
+                onClick={() => setup?.openKeyboardSettings()}
+              >
                 Turn on
               </Button>
             )
@@ -82,24 +85,25 @@ export const Typing = () => {
           </span>
         </div>
       )}
-      {(status.bubbleEnabled || status.keyboardEnabled) && status.microphone && (
-        <>
-          <textarea
-            className="input try"
-            rows={3}
-            placeholder="Tap here to try it"
-          />
-          {status.keyboardEnabled && !status.keyboardSelected && (
-            <button
-              type="button"
-              className="more"
-              onClick={() => setup?.showKeyboardPicker()}
-            >
-              <Icon name="keyboard" size={18} /> Choose the Yappr keyboard
-            </button>
-          )}
-        </>
-      )}
+      {(status.bubbleEnabled || status.keyboardEnabled) &&
+        status.microphone && (
+          <>
+            <textarea
+              className="input try"
+              rows={3}
+              placeholder="Tap here to try it"
+            />
+            {status.keyboardEnabled && !status.keyboardSelected && (
+              <button
+                type="button"
+                className="more"
+                onClick={() => setup?.showKeyboardPicker()}
+              >
+                <Icon name="keyboard" size={18} /> Choose the Yappr keyboard
+              </button>
+            )}
+          </>
+        )}
       <p className="soft">
         Android warns about both. Yappr only looks at whether you’re in a text
         field, and only your voice goes out, to your own computer.

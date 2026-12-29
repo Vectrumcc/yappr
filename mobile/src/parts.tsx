@@ -1,6 +1,7 @@
 // The building blocks, as crates/yappr/src/ui/parts.rs has them.
 
 import type { CSSProperties, ReactNode } from "react";
+import { useBack } from "./back";
 import calm from "../../assets/logo/face-calm.svg";
 import upset from "../../assets/logo/face-upset.svg";
 import laughing from "../../assets/logo/yappr.svg";
@@ -26,7 +27,13 @@ const ICONS = {
 };
 export type IconName = keyof typeof ICONS;
 
-export const Icon = ({ name, size = 22 }: { name: IconName; size?: number }) => (
+export const Icon = ({
+  name,
+  size = 22,
+}: {
+  name: IconName;
+  size?: number;
+}) => (
   <span className="icon" style={{ fontSize: size }} aria-hidden>
     {ICONS[name]}
   </span>
@@ -187,27 +194,30 @@ export const Dialog = ({
   yes: string;
   onYes: () => void;
   onNo: () => void;
-}) => (
-  <div className="veil" onClick={onNo}>
-    <div
-      className="dialog"
-      role="alertdialog"
-      aria-label={title}
-      onClick={(e) => e.stopPropagation()}
-    >
-      <h1>{title}</h1>
-      <p>{children}</p>
-      <div className="choices">
-        <Button look="plain" onClick={onNo}>
-          Cancel
-        </Button>
-        <Button look="danger" onClick={onYes}>
-          {yes}
-        </Button>
+}) => {
+  useBack(onNo);
+  return (
+    <div className="veil" onClick={onNo}>
+      <div
+        className="dialog"
+        role="alertdialog"
+        aria-label={title}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <h1>{title}</h1>
+        <p>{children}</p>
+        <div className="choices">
+          <Button look="plain" onClick={onNo}>
+            Cancel
+          </Button>
+          <Button look="danger" onClick={onYes}>
+            {yes}
+          </Button>
+        </div>
       </div>
     </div>
-  </div>
-);
+  );
+};
 
 export const Page = ({
   title,
@@ -223,25 +233,28 @@ export const Page = ({
   onBack?: () => void;
   children: ReactNode;
   style?: CSSProperties;
-}) => (
-  <main className="page" style={style}>
-    <header>
-      {onBack && (
-        <button
-          type="button"
-          className="back"
-          aria-label="Back"
-          onClick={onBack}
-        >
-          <Icon name="back" size={24} />
-        </button>
-      )}
-      <div>
-        <h1>{title}</h1>
-        {below && <p>{below}</p>}
-      </div>
-      {aside}
-    </header>
-    <div className="content">{children}</div>
-  </main>
-);
+}) => {
+  useBack(() => onBack?.(), onBack !== undefined);
+  return (
+    <main className="page" style={style}>
+      <header>
+        {onBack && (
+          <button
+            type="button"
+            className="back"
+            aria-label="Back"
+            onClick={onBack}
+          >
+            <Icon name="back" size={24} />
+          </button>
+        )}
+        <div>
+          <h1>{title}</h1>
+          {below && <p>{below}</p>}
+        </div>
+        {aside}
+      </header>
+      <div className="content">{children}</div>
+    </main>
+  );
+};

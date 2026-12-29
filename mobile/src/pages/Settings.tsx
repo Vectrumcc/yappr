@@ -85,9 +85,15 @@ export const Settings = ({
               {name} <Tag tone={tone}>{word}</Tag>
             </>
           }
-          below={now.version ? `Yappr ${now.version}` : "Turns speech into text"}
+          below={
+            now.version ? `Yappr ${now.version}` : "Turns speech into text"
+          }
           right={
-            <Button look="plain" size="small" onClick={() => setForgetting(true)}>
+            <Button
+              look="plain"
+              size="small"
+              onClick={() => setForgetting(true)}
+            >
               Forget
             </Button>
           }

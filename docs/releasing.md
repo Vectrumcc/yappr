@@ -34,10 +34,32 @@ minisign -G -E -W -p yappr.pub -s yappr.key
 Copies built before the public key was in the repository never update
 themselves, so commit it before your first release.
 
+## Once: the key for Android
+
+Android only installs apps that are signed, and updates only with the same key.
+Make one, with a password of your own:
+
+```bash
+keytool -genkeypair -keystore yappr-android.jks -alias yappr -keyalg RSA -keysize 4096 -validity 10000 -dname CN=Yappr
+```
+
+Add two secrets on GitHub, the same way as above. `ANDROID_KEYSTORE` is what this
+prints, `ANDROID_KEYSTORE_PASSWORD` is the password:
+
+```bash
+base64 -w0 yappr-android.jks
+```
+
+Keep the file and the password somewhere safe, outside this repository. If you
+lose them, everyone has to uninstall the app and loses its history before they
+can install a new version.
+
 ## Each time
 
 1. Raise `version` in `Cargo.toml`, run `cargo check` so that `Cargo.lock`
-   follows, raise `pkgver` in `packaging/PKGBUILD`, and commit.
+   follows, raise `pkgver` in `packaging/PKGBUILD`, raise the version of the phone
+   app in `mobile/package.json`, `mobile/src-tauri/tauri.conf.json` and
+   `mobile/src-tauri/Cargo.toml`, and commit.
 2. Push that commit with a tag of the same version, such as `v1.1.0`:
 
    ```bash
@@ -62,6 +84,14 @@ gh workflow run release.yml -f tag=v1.1.0
 
 A version that isn't finished, such as `1.1.0-beta.1`, is never offered as an
 update.
+
+`.github/workflows/android.yml` builds and signs the phone app for the same tag
+and adds `yappr-1.1.0-android.apk` to the draft. For a version that is out
+already:
+
+```bash
+gh workflow run android.yml -f tag=v1.1.0
+```
 
 ## The packages and the AppImage
 

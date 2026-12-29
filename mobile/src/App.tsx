@@ -46,10 +46,7 @@ export const App = () => {
   return (
     <div className="app">
       {typing ? (
-        <Page
-          title="Speak into other apps"
-          onBack={() => setTyping(false)}
-        >
+        <Page title="Speak into other apps" onBack={() => setTyping(false)}>
           <Typing />
         </Page>
       ) : tab === "dictation" ? (

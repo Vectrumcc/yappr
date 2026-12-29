@@ -184,7 +184,9 @@ const Connect = () => {
     setProblem(null);
     try {
       if ((await requestPermissions()) !== "granted") {
-        setProblem("Yappr may not use the camera. Allow it, or paste the code.");
+        setProblem(
+          "Yappr may not use the camera. Allow it, or paste the code.",
+        );
         await openAppSettings();
         return;
       }

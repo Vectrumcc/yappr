@@ -62,6 +62,21 @@ automatic tests.
       The laptop connects.
 - [ ] Dictate on both at the same time.
 
+**With a phone**
+
+- [ ] Scan the code from the screen, in light and dark mode.
+- [ ] On Android 17, say no to nearby devices. The app says what is missing.
+- [ ] Speak on the phone and let the text appear on the computer: in a browser, a
+      terminal and an editor, on Hyprland and on GNOME.
+- [ ] Lock the computer and speak. Nothing is in the field for the password, and
+      the text is on the phone's clipboard.
+- [ ] Turn Wi-Fi off in the middle of a sentence. The recording is in the History.
+- [ ] Turn on the bubble as the setup says. Speak into a chat, a browser and a
+      search field, by tapping and by holding.
+- [ ] The same with the keyboard. Go back to the usual one.
+- [ ] Take a call while it listens.
+- [ ] Leave the phone alone for an hour, then speak straight away.
+
 **Coming from the old Yappr**
 
 - [ ] Start the new one while the old one runs. It says so.

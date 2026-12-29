@@ -22,7 +22,7 @@ cargo run -p yappr
 cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 YAPPR_TEST_MODELS=~/yappr-test-models cargo test --workspace -- --ignored  # real models, 5 GB
-cargo test -p yappr --test updates        # one of: one_computer, two_computers, updates
+cargo test -p yappr --test updates        # one of: one_computer, two_computers, phone, updates
 scripts/package.sh                        # dist/yappr-<version>-x86_64-linux.tar.gz
 scripts/packages.sh                       # .deb, .rpm, Arch and AppImage from that, needs nfpm
 scripts/notices.py                        # after changing a dependency
@@ -51,8 +51,8 @@ The first build compiles the engine (18 minutes). Install `ccache` and set
 - `handy.rs` moves in from Handy: it finds and checks models, `handy/settings.rs`
   translates settings, `app/handy.rs` is the hub's part. Handy's files are only
   read.
-- `net/`: `protocol.rs` (messages), `code.rs` (pairing codes), `tls.rs`,
-  `server.rs`, `client.rs`, `identity.rs` (keys and who is paired).
+- `net/`: `server.rs` and `identity.rs` (keys and who is paired). The rest is in
+  `yappr-link`: `protocol.rs` (messages), `code.rs` (pairing codes), `client.rs`.
 - `update/`: `release.rs` (signature), `install.rs` (versions on disk),
   `run.rs` (order of an update). `packaging/launcher.sh` belongs to it.
 - `settings.rs` also moves the old app's settings over. `vocab.rs` corrects
@@ -64,8 +64,13 @@ The first build compiles the engine (18 minutes). Install `ccache` and set
 with a file per page. `ui/theme.rs` has every colour, `ui/parts.rs` the
 building blocks.
 
-`mobile/`, the Android app: Tauri with screens in React, a keyboard and a bubble in
-Kotlin. A project of its own, see `mobile/README.md`.
+`crates/yappr-link` is what both apps share: messages, codes, the client, files,
+recordings, languages. `crates/yappr-dots` has the dot displays.
+
+`crates/yappr-phone` decides everything for the phone app and knows no Android.
+`mobile/` is the app around it: Tauri with screens in React, a keyboard and a
+bubble in Kotlin. A project of its own, see `mobile/README.md`. Its colours come
+from `theme.rs`: `YAPPR_WRITE_THEME=1 cargo test -p yappr the_phone_has`.
 
 ## Rules that are easy to break
 
@@ -91,7 +96,9 @@ Kotlin. A project of its own, see `mobile/README.md`.
     get along with every later version.
 12. **The protocol gets old and new neighbours.** Add fields with
     `#[serde(default)]`. Raise the version only when one side can't cope.
-13. `data/` is for training a model and isn't part of the app. Leave it alone.
+13. **A phone types only if this computer lets it,** never into a locked screen, and
+    the phone asks only once for each text.
+14. `data/` is for training a model and isn't part of the app. Leave it alone.
 
 ## Testing without hardware
 

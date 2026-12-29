@@ -4,12 +4,7 @@ import { useRef } from "react";
 import { dictation, usePhase, useStatus } from "../android";
 import { Dots } from "../Dots";
 import { Button, Card, Icon, Page, Section } from "../parts";
-import {
-  changeSettings,
-  reconnect,
-  type Entry,
-  type Snapshot,
-} from "../phone";
+import { changeSettings, reconnect, type Entry, type Snapshot } from "../phone";
 import { dayOf, EntryRow } from "./History";
 
 /** Shorter than this is a tap. */
@@ -53,7 +48,9 @@ export const Dictation = ({
   const [title, below] = {
     idle: [
       "Hold and speak",
-      there ? `The text appears on ${name}` : "The text is copied on this phone",
+      there
+        ? `The text appears on ${name}`
+        : "The text is copied on this phone",
     ],
     recording: ["Listening", "Let go when you’re done"],
     writing: ["Writing", "Your text is on its way"],

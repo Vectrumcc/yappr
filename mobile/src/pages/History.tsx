@@ -164,7 +164,11 @@ const Detail = ({ entry, onBack }: { entry: Entry; onBack: () => void }) => {
             </Button>
           )}
           {!entry.text && !entry.busy && (
-            <Button look="main" icon="retry" onClick={() => void again(entry.id)}>
+            <Button
+              look="main"
+              icon="retry"
+              onClick={() => void again(entry.id)}
+            >
               Try again
             </Button>
           )}
