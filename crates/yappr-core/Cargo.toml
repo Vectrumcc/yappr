@@ -10,6 +10,7 @@ default = ["vulkan"]
 vulkan = ["transcribe-cpp/vulkan"]
 
 [dependencies]
+yappr-link = { path = "../yappr-link" }
 anyhow.workspace = true
 thiserror.workspace = true
 serde.workspace = true
@@ -17,19 +18,15 @@ serde_json.workspace = true
 log.workspace = true
 # With async-io, as the window already uses it. GNOME is reached over D-Bus.
 async-io = "2"
-bs58 = { version = "0.5", features = ["check"] }
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 flate2 = "1"
-getrandom = "0.4"
 handy-recorder = "0.1.2"
-hound = "3"
 if-addrs = "0.16"
 libc = "0.2"
 minisign-verify = "0.3"
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring"] }
 regex = "1"
 rusqlite = { version = "0.44", features = ["bundled"] }
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 semver = { version = "1", features = ["serde"] }
 sha2 = "0.11"
 strsim = "0.11"
@@ -46,6 +43,7 @@ zbus = { version = "6.3", default-features = false, features = ["default-rt"] }
 zbus5 = { package = "zbus", version = "5.19", default-features = false, features = ["async-io"] }
 
 [dev-dependencies]
+yappr-link = { path = "../yappr-link", features = ["testing"] }
 zbus = { version = "6.3", default-features = false, features = ["service"] }
 
 [lints]

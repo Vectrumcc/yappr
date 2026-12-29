@@ -9,18 +9,22 @@ default = ["vulkan"]
 vulkan = ["yappr-core/vulkan"]
 
 [dependencies]
+yappr-dots = { path = "../yappr-dots" }
 yappr-core = { path = "../yappr-core", default-features = false }
 anyhow.workspace = true
 log.workspace = true
 ashpd = { version = "0.13", default-features = false, features = ["async-io", "settings"] }
 env_logger = { version = "0.11", default-features = false }
 futures = "0.3"
+qrcode = { version = "0.15", default-features = false }
 gpui-kit = { version = "1.1.0", default-features = false, features = ["gpui-pre", "component"] }
 
 # Direct only so that build.rs is told where the native libraries are.
 transcribe-cpp = { version = "0.6.0", default-features = false, features = ["dynamic-backends"] }
 
 [dev-dependencies]
+yappr-phone = { path = "../yappr-phone" }
+yappr-link = { path = "../yappr-link" }
 flate2 = "1"
 minisign = "0.11"
 serde_json.workspace = true

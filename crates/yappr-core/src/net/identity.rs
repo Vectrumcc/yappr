@@ -1,32 +1,16 @@
-//! Who this computer is, who may use it, and which ones it may use. All of
-//! it in one folder that only this user can read.
+//! Who this computer is and who may use it, in a folder that only this user
+//! can read. Which ones it may use itself is there too, from `yappr_link`.
 
 use super::protocol::{About, Credentials, Kind};
-use crate::{
-    download::hex,
-    paths::{private_dir, write_private},
-};
 use anyhow::{Context, Result};
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::{
-    fs,
-    path::{Path, PathBuf},
-    sync::{Mutex, MutexGuard, PoisonError},
-    time::{SystemTime, UNIX_EPOCH},
+use std::{fs, path::Path};
+pub use yappr_link::paired::{Kept, Server, Servers, clean, fingerprint, now, random};
+use yappr_link::{
+    files::{private_dir, write_private},
+    hex,
 };
-
-pub fn random<const N: usize>() -> [u8; N] {
-    let mut bytes = [0; N];
-    getrandom::fill(&mut bytes).expect("Linux has random numbers");
-    bytes
-}
-
-pub fn now() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64)
-}
 
 /// This computer's certificate. Clients recognise it by its fingerprint.
 pub struct Identity {
@@ -65,44 +49,6 @@ impl Identity {
     }
 }
 
-pub fn fingerprint(certificate: &[u8]) -> [u8; 32] {
-    Sha256::digest(certificate).into()
-}
-
-/// A list kept in a JSON file.
-struct Kept<T> {
-    path: PathBuf,
-    list: Mutex<Vec<T>>,
-}
-
-impl<T: Serialize + DeserializeOwned + Clone> Kept<T> {
-    fn load(path: PathBuf) -> Result<Self> {
-        let list = match fs::read(&path) {
-            Ok(bytes) => serde_json::from_slice(&bytes)
-                .with_context(|| format!("{} is damaged", path.display()))?,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-            Err(e) => return Err(e).with_context(|| format!("can't read {}", path.display())),
-        };
-        Ok(Self {
-            path,
-            list: Mutex::new(list),
-        })
-    }
-
-    fn lock(&self) -> MutexGuard<'_, Vec<T>> {
-        self.list.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn change<R>(&self, f: impl FnOnce(&mut Vec<T>) -> R) -> Result<R> {
-        let mut list = self.lock();
-        let mut changed = list.clone();
-        let result = f(&mut changed);
-        write_private(&self.path, &serde_json::to_vec_pretty(&changed)?)?;
-        *list = changed;
-        Ok(result)
-    }
-}
-
 /// A computer that may use this one.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Client {
@@ -113,27 +59,12 @@ pub struct Client {
     /// SHA-256 of its token. The token itself isn't kept.
     token: String,
     pub last_used: i64,
+    /// Whether it may put text at this computer's cursor.
+    #[serde(default)]
+    pub may_type: bool,
 }
 
 pub struct Clients(Kept<Client>);
-
-/// Names come from other computers and end up on the screen.
-fn clean(name: &str) -> String {
-    let name: String = name.chars().filter(|c| !c.is_control()).take(40).collect();
-    match name.trim() {
-        "" => "computer".to_owned(),
-        name => name.to_owned(),
-    }
-}
-
-impl About {
-    pub(super) fn cleaned(self) -> Self {
-        Self {
-            name: clean(&self.name),
-            kind: self.kind,
-        }
-    }
-}
 
 impl Clients {
     pub fn load(dir: &Path) -> Result<Self> {
@@ -158,6 +89,7 @@ impl Clients {
                 kind: about.kind,
                 token: hash(&credentials.token),
                 last_used: now(),
+                may_type: false,
             });
         })?;
         Ok(credentials)
@@ -186,6 +118,18 @@ impl Clients {
         }
     }
 
+    pub fn may_type(&self, id: &str) -> bool {
+        self.0.lock().iter().any(|c| c.id == id && c.may_type)
+    }
+
+    pub fn let_type(&self, id: &str, may: bool) -> Result<()> {
+        self.0.change(|list| {
+            if let Some(client) = list.iter_mut().find(|c| c.id == id) {
+                client.may_type = may;
+            }
+        })
+    }
+
     pub fn remove(&self, id: &str) -> Result<bool> {
         self.0.change(|list| {
             let before = list.len();
@@ -197,51 +141,6 @@ impl Clients {
 
 fn hash(token: &str) -> String {
     hex(&Sha256::digest(token.as_bytes()))
-}
-
-/// A computer this one may use.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Server {
-    pub id: String,
-    pub name: String,
-    #[serde(default)]
-    pub kind: Kind,
-    /// The one that worked last comes first.
-    pub addresses: Vec<String>,
-    /// SHA-256 of its certificate, in hexadecimal.
-    pub fingerprint: String,
-    pub credentials: Credentials,
-}
-
-impl std::fmt::Debug for Server {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Server({} {:?})", self.name, self.addresses)
-    }
-}
-
-pub struct Servers(Kept<Server>);
-
-impl Servers {
-    pub fn load(dir: &Path) -> Result<Self> {
-        Kept::load(dir.join("servers.json")).map(Self)
-    }
-
-    pub fn list(&self) -> Vec<Server> {
-        self.0.lock().clone()
-    }
-
-    /// Adds one, or replaces it after pairing again.
-    pub fn put(&self, server: Server) -> Result<()> {
-        self.0
-            .change(|list| match list.iter_mut().find(|s| s.id == server.id) {
-                Some(known) => *known = server,
-                None => list.push(server),
-            })
-    }
-
-    pub fn remove(&self, id: &str) -> Result<()> {
-        self.0.change(|list| list.retain(|s| s.id != id))
-    }
 }
 
 /// This computer's name and whether it is a laptop.
@@ -306,6 +205,22 @@ mod tests {
         );
         let other = Identity::load_or_create(&temp.0.join("other")).unwrap();
         assert_ne!(first.fingerprint(), other.fingerprint());
+    }
+
+    #[test]
+    fn nobody_types_without_being_allowed_to() {
+        let temp = Temp::new();
+        let clients = Clients::load(&temp.0).unwrap();
+        let [a, b] = ["phone", "other"].map(|n| clients.add(about(n)).unwrap().client);
+        assert!(!clients.may_type(&a) && !clients.may_type("nobody"));
+        clients.let_type(&a, true).unwrap();
+        let clients = Clients::load(&temp.0).unwrap();
+        assert!(clients.may_type(&a) && !clients.may_type(&b));
+        // As version 1.0 wrote it.
+        let file = temp.0.join("clients.json");
+        let old = r#"[{"id":"x","name":"y","kind":"laptop","token":"z","last_used":1}]"#;
+        fs::write(&file, old).unwrap();
+        assert!(!Clients::load(&temp.0).unwrap().may_type("x"));
     }
 
     #[test]

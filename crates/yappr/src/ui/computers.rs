@@ -4,6 +4,7 @@ use super::{
     main_window::Main,
     menu::{Choice, act},
     parts::{self, Face, Fit, Icon, Look, button, face, field, heading, icon, text},
+    qr::qr,
     theme::{CODE, DISPLAY, Theme},
 };
 use component::input::Input;
@@ -11,7 +12,10 @@ use gpui_kit::{prelude::*, *};
 use yappr_core::{
     app::Do,
     clock,
-    net::client::{Link, PairError},
+    net::{
+        client::{Link, PairError},
+        protocol::Kind,
+    },
     settings::Settings,
     view::{Client, Remote},
 };
@@ -388,7 +392,14 @@ impl Main {
         let clients: Vec<_> = v
             .clients
             .iter()
-            .map(|c| self.client_row(c, t, cx))
+            .flat_map(|c| {
+                let typing = (c.about.kind == Kind::Phone).then(|| self.typing_row(c, t, cx));
+                [
+                    Some(self.client_row(c, t, cx).into_any_element()),
+                    typing.map(IntoElement::into_any_element),
+                ]
+            })
+            .flatten()
             .collect();
         div()
             .flex()
@@ -415,31 +426,39 @@ impl Main {
     /// The code to paste on the other computer, with the time it has left.
     fn share_card(&self, t: &Theme, cx: &mut Context<Self>) -> Option<Div> {
         let (code, left) = self.core.code()?;
+        let words = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(heading("Pair a phone or a computer", 26.).text_color(t.ink))
+                    .child(self.time_left(left, t)),
+            )
+            .child(
+                text(
+                    "Scan this with Yappr on your phone, or paste it into Yappr on the other computer. It works once.",
+                    15.,
+                )
+                .mt(px(4.))
+                .text_color(t.ink_2),
+            )
+            .child(self.code_line("code", &code, true, t, cx).mt(px(18.)));
         Some(
             div()
                 .flex()
-                .flex_col()
+                .items_center()
+                .gap(px(24.))
                 .mt(px(8.))
                 .p(px(28.))
                 .rounded(px(32.))
                 .bg(t.raised)
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .child(heading("Pair a computer", 26.).text_color(t.ink))
-                        .child(self.time_left(left, t)),
-                )
-                .child(
-                    text(
-                        "Paste this into Yappr on the other computer. It works once.",
-                        15.,
-                    )
-                    .mt(px(4.))
-                    .text_color(t.ink_2),
-                )
-                .child(self.code_line("code", &code, true, t, cx).mt(px(18.))),
+                .child(words)
+                .children(qr(&code, t)),
         )
     }
 
@@ -509,6 +528,32 @@ impl Main {
                 .child(parts::label("Copy"))
                 .on_click(cx.listener(move |this, _, _, cx| this.copy(copied.clone(), cx))),
             )
+    }
+
+    /// Whether what is said into a phone may appear at this computer's cursor.
+    fn typing_row(
+        &self,
+        client: &Client,
+        t: &Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let (id, on) = (client.id.clone(), client.may_type);
+        let title = format!("Let {} type here", client.about.name);
+        let switch = SharedString::from(format!("type-{id}"));
+        parts::row(t)
+            .child(parts::two_lines(
+                title.clone(),
+                "What you say on it can appear where the cursor is on this computer",
+                t,
+            ))
+            .child(parts::toggle(switch, on, title, t).on_click(cx.listener(
+                move |this, _, _, _| {
+                    this.core.act(Do::LetType {
+                        client: id.clone(),
+                        may: !on,
+                    });
+                },
+            )))
     }
 
     fn client_row(

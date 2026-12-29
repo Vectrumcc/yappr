@@ -5556,6 +5556,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "qrcode"
+version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ace1a365f55004297f2cf24acfd96d02966246ca423385273b58a7dc873ee14d"
+
+[[package]]
 name = "quick-error"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8724,10 +8730,14 @@ dependencies = [
  "gpui-kit",
  "log",
  "minisign",
+ "qrcode",
  "serde_json",
  "tar",
  "transcribe-cpp",
  "yappr-core",
+ "yappr-dots",
+ "yappr-link",
+ "yappr-phone",
 ]
 
 [[package]]
@@ -8736,12 +8746,9 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "async-io",
- "bs58",
  "flate2",
  "futures-util",
- "getrandom 0.4.3",
  "handy-recorder",
- "hound",
  "if-addrs",
  "libc",
  "log",
@@ -8749,7 +8756,6 @@ dependencies = [
  "rcgen",
  "regex",
  "rusqlite",
- "rustls",
  "semver",
  "serde",
  "serde_json",
@@ -8763,8 +8769,45 @@ dependencies = [
  "toml 1.1.4+spec-1.1.0",
  "transcribe-cpp",
  "ureq",
+ "yappr-link",
  "zbus 5.19.0",
  "zbus 6.3.0",
+]
+
+[[package]]
+name = "yappr-dots"
+version = "1.0.0"
+
+[[package]]
+name = "yappr-link"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bs58",
+ "futures-util",
+ "getrandom 0.4.3",
+ "hound",
+ "log",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2 0.11.0",
+ "tokio",
+ "tokio-rustls",
+ "tokio-tungstenite",
+]
+
+[[package]]
+name = "yappr-phone"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "log",
+ "serde",
+ "serde_json",
+ "tokio",
+ "yappr-core",
+ "yappr-link",
 ]
 
 [[package]]

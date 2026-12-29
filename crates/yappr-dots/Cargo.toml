@@ -1,0 +1,12 @@
+[package]
+name = "yappr-dots"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The two dot displays, for the desktop app and the phone app"
+
+# None, because it also runs inside the phone app's screens as WebAssembly.
+[dependencies]
+
+[lints]
+workspace = true

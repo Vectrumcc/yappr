@@ -9,7 +9,8 @@ pub use settings::Translated;
 
 use crate::{
     catalog::{Catalog, File, Model},
-    download::{DownloadError, RESERVE, Stop, Store, free_space, hex},
+    download::{DownloadError, RESERVE, Stop, Store, free_space},
+    hex,
     recorder::Device,
     settings::Settings,
     view::model_name,

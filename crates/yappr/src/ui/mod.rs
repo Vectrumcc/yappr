@@ -4,7 +4,6 @@
 mod computers;
 mod dictation;
 mod dot_view;
-mod dots;
 mod gnome;
 mod grades;
 mod handy;
@@ -16,6 +15,7 @@ mod models;
 mod overlay;
 mod parts;
 mod picker;
+mod qr;
 mod settings;
 mod setup;
 mod theme;
@@ -37,6 +37,7 @@ use yappr_core::{
     insert::Environment,
     view::View,
 };
+use yappr_dots as dots;
 
 /// What the app looks like right now, for every window.
 pub struct Live {

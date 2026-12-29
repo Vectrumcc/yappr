@@ -16,7 +16,7 @@ use transcribe_cpp::{
     ModelOptions, RunOptions, Session, SessionOptions, VadOptions, VadSession,
 };
 
-pub use transcribe_cpp::CancelToken;
+pub use yappr_link::request::CancelToken;
 
 /// Silero VAD, about 1 MB, always available.
 static VAD_MODEL: &[u8] = include_bytes!("../../../../assets/models/silero-vad-v6.2-F32.gguf");
@@ -222,7 +222,9 @@ impl LoadedModel {
             return Err(EngineError::Cancelled);
         }
         if self.model.supports(Feature::Cancellation) {
-            self.session.set_cancel_token(cancel);
+            let native = transcribe_cpp::CancelToken::new();
+            self.session.set_cancel_token(&native);
+            cancel.when_cancelled(move || native.cancel());
         }
         let options = RunOptions {
             language: language.map(str::to_owned),

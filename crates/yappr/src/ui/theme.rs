@@ -312,6 +312,124 @@ mod tests {
         (a.max(b) + 0.05) / (a.min(b) + 0.05)
     }
 
+    /// The colours the phone app needs, by the names it uses.
+    fn named(t: &Theme) -> [(&'static str, Hsla); 26] {
+        [
+            ("canvas", t.canvas),
+            ("panel", t.panel),
+            ("raised", t.raised),
+            ("field", t.field),
+            ("fieldInRow", t.field_in_row()),
+            ("float", t.float),
+            ("hover", t.hover),
+            ("selected", t.selected),
+            ("line", t.line),
+            ("lineStrong", t.line_strong),
+            ("ink", t.ink),
+            ("ink2", t.ink_2),
+            ("ink3", t.ink_3),
+            ("accent", t.accent),
+            ("accentInk", t.accent_ink),
+            ("accentSoft", t.accent_soft),
+            ("onAccent", t.on_accent()),
+            ("cream", t.cream()),
+            ("live", t.live),
+            ("liveSoft", t.live_soft),
+            ("ring", t.ring),
+            ("ringSoft", t.ring_soft),
+            ("danger", t.danger),
+            ("dangerSoft", t.danger_soft),
+            ("pill", t.pill),
+            ("onPill", t.on_pill),
+        ]
+    }
+
+    fn bytes(colour: Hsla) -> [u8; 4] {
+        let c: Rgba = colour.into();
+        [c.r, c.g, c.b, c.a].map(|v| (v * 255.).round() as u8)
+    }
+
+    fn dots(t: &Theme) -> [[f32; 3]; 5] {
+        let d = &t.dots;
+        [d.voice, d.cursor, d.text, d.failed, d.off]
+    }
+
+    fn css(t: &Theme, indent: &str) -> String {
+        let mut lines = String::new();
+        for (name, colour) in named(t) {
+            let name: String = name
+                .chars()
+                .flat_map(|c| match c {
+                    'A'..='Z' | '0'..='9' => vec!['-', c.to_ascii_lowercase()],
+                    c => vec![c],
+                })
+                .collect();
+            let [r, g, b, a] = bytes(colour);
+            lines += &format!("{indent}--{name}: #{r:02x}{g:02x}{b:02x}{a:02x};\n");
+        }
+        let dots = dots(t).concat();
+        let dots: Vec<_> = dots.iter().map(|v| format!("{v:.4}")).collect();
+        lines + &format!("{indent}--dots: {};\n", dots.join(" "))
+    }
+
+    const SAYS: &str =
+        "Written by a test from crates/yappr/src/ui/theme.rs. Change it there, then run:";
+    const RUN: &str = "YAPPR_WRITE_THEME=1 cargo test -p yappr the_phone_has_the_same_colours";
+
+    fn stylesheet() -> String {
+        let (light, dark) = (Theme::light(), Theme::dark());
+        format!(
+            "/* {SAYS}\n   {RUN} */\n\n:root {{\n  color-scheme: dark;\n{}}}\n\n@media (prefers-color-scheme: light) {{\n  :root {{\n    color-scheme: light;\n{}  }}\n}}\n",
+            css(&dark, "  "),
+            css(&light, "    ")
+        )
+    }
+
+    fn kotlin() -> String {
+        let values = |t: &Theme| {
+            let mut lines = String::new();
+            for (name, colour) in named(t) {
+                let [r, g, b, a] = bytes(colour);
+                lines += &format!("      {name} = 0x{a:02X}{r:02X}{g:02X}{b:02X}.toInt(),\n");
+            }
+            let [r, g, b, a] = bytes(t.on_pill_soft);
+            lines += &format!("      onPillSoft = 0x{a:02X}{r:02X}{g:02X}{b:02X}.toInt(),\n");
+            let dots = dots(t).concat();
+            let dots: Vec<_> = dots.iter().map(|v| format!("{v:.4}f")).collect();
+            let rows: Vec<_> = dots.chunks(3).map(|c| c.join(", ")).collect();
+            lines
+                + &format!(
+                    "      dots = floatArrayOf(\n        {},\n      ),\n",
+                    rows.join(",\n        ")
+                )
+        };
+        let fields: String = named(&Theme::dark())
+            .iter()
+            .map(|(name, _)| format!("  val {name}: Int,\n"))
+            .collect();
+        format!(
+            "package io.github.johannso.yappr\n\nimport android.content.Context\nimport android.content.res.Configuration\n\n/**\n * The desktop's colours. {SAYS}\n * {RUN}\n */\nclass Theme private constructor(\n{fields}  val onPillSoft: Int,\n  /** Voice, cursor, text, failed and off, as red, green and blue. */\n  val dots: FloatArray,\n) {{\n  companion object {{\n    val dark = Theme(\n{}    )\n\n    val light = Theme(\n{}    )\n\n    /** What the phone is set to. */\n    fun of(context: Context): Theme {{\n      val mode = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK\n      return if (mode == Configuration.UI_MODE_NIGHT_NO) light else dark\n    }}\n  }}\n}}\n",
+            values(&Theme::dark()),
+            values(&Theme::light())
+        )
+    }
+
+    #[test]
+    fn the_phone_has_the_same_colours() {
+        let phone = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mobile");
+        let package = "src-tauri/gen/android/app/src/main/java/io/github/johannso/yappr";
+        for (file, wanted) in [
+            (phone.join("src/theme.css"), stylesheet()),
+            (phone.join(package).join("Theme.kt"), kotlin()),
+        ] {
+            if std::env::var_os("YAPPR_WRITE_THEME").is_some() {
+                std::fs::write(&file, &wanted).unwrap();
+            }
+            let there = std::fs::read_to_string(&file).unwrap_or_default();
+            assert!(there == wanted, "{} is old. Run: {RUN}", file.display());
+        }
+    }
+
     #[test]
     fn all_text_can_be_read() {
         for t in [Theme::dark(), Theme::light()] {

@@ -1,12 +1,8 @@
 //! Where everything lives, following the XDG directories.
 
 use anyhow::{Context, Result};
-use std::{
-    fs,
-    io::Write,
-    os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
+pub use yappr_link::files::{private_dir, write_private};
 
 /// One installation's folders. Tests make their own.
 #[derive(Debug, Clone)]
@@ -101,41 +97,10 @@ impl Paths {
     }
 }
 
-pub fn private_dir(path: &Path) -> Result<()> {
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(path)
-        .with_context(|| format!("can't create {}", path.display()))?;
-    fs::set_permissions(path, fs::Permissions::from_mode(0o700))
-        .with_context(|| format!("can't protect {}", path.display()))
-}
-
-/// Replaces `path` in one step, readable by this user only.
-pub fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
-    let dir = path.parent().context("no parent folder")?;
-    let name = path.file_name().context("no file name")?.to_string_lossy();
-    let temporary = dir.join(format!(".{name}.{}.tmp", std::process::id()));
-    let written = (|| {
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(&temporary)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        fs::rename(&temporary, path)
-    })();
-    if written.is_err() {
-        let _ = fs::remove_file(&temporary);
-    }
-    written.with_context(|| format!("can't write {}", path.display()))
-}
-
 #[cfg(test)]
 pub mod testing {
     use super::*;
+    use std::fs;
     use std::sync::atomic::{AtomicU32, Ordering};
 
     /// A folder that disappears with the test.
@@ -168,6 +133,7 @@ pub mod testing {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{fs, os::unix::fs::PermissionsExt};
 
     #[test]
     fn files_and_folders_are_private() {

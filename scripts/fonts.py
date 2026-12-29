@@ -24,6 +24,7 @@ power_settings_new chevron_right expand_more keyboard_arrow_down content_copy
 more_horiz play_arrow stop delete search close check schedule laptop_mac
 laptop keyboard touch_app download translate cancel add undo refresh group
 groups devices bolt bedtime hourglass_top nightlight notes chat dns
+smartphone qr_code_scanner chat_bubble arrow_back
 mic_off touch_long arrow_forward back_hand pan_tool_alt replay star memory pause hub lan cast
 """.split()
 

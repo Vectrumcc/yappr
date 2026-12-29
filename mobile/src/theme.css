@@ -1,0 +1,66 @@
+/* Written by a test from crates/yappr/src/ui/theme.rs. Change it there, then run:
+   YAPPR_WRITE_THEME=1 cargo test -p yappr the_phone_has_the_same_colours */
+
+:root {
+  color-scheme: dark;
+  --canvas: #121116ff;
+  --panel: #1c1b22ff;
+  --raised: #292731ff;
+  --field: #131218ff;
+  --field-in-row: #131218ff;
+  --float: #3a3645ff;
+  --hover: #ffffff0f;
+  --selected: #ffffff1a;
+  --line: #ffffff14;
+  --line-strong: #ffffff2e;
+  --ink: #f7f3ecff;
+  --ink-2: #c2becaff;
+  --ink-3: #9a96a5ff;
+  --accent: #a0c9ffff;
+  --accent-ink: #a0c9ffff;
+  --accent-soft: #a0c9ff26;
+  --on-accent: #121116ff;
+  --cream: #f7f3ecff;
+  --live: #74dda2ff;
+  --live-soft: #74dda229;
+  --ring: #ffb53dff;
+  --ring-soft: #ffb53d26;
+  --danger: #ff7f75ff;
+  --danger-soft: #ff7f7526;
+  --pill: #08080aff;
+  --on-pill: #f7f3ecff;
+  --dots: 0.9686 0.9529 0.9255 0.4549 0.8667 0.6353 0.6275 0.7882 1.0000 1.0000 0.4980 0.4588 0.6039 0.5882 0.6471;
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light;
+    --canvas: #d3e5ffff;
+    --panel: #ffffffff;
+    --raised: #edf3feff;
+    --field: #e3edfeff;
+    --field-in-row: #ffffffff;
+    --float: #c6dcffff;
+    --hover: #2f6fd61a;
+    --selected: #2f6fd630;
+    --line: #1d3f7a24;
+    --line-strong: #1d3f7a4d;
+    --ink: #1a1922ff;
+    --ink-2: #45475aff;
+    --ink-3: #585b72ff;
+    --accent: #a0c9ffff;
+    --accent-ink: #1d57b0ff;
+    --accent-soft: #2f6fd638;
+    --on-accent: #1a1922ff;
+    --cream: #f7f3ecff;
+    --live: #0e6a38ff;
+    --live-soft: #3cc98340;
+    --ring: #8f4500ff;
+    --ring-soft: #ffb53d4d;
+    --danger: #b3261bff;
+    --danger-soft: #ff7f7540;
+    --pill: #08080aff;
+    --on-pill: #f7f3ecff;
+    --dots: 0.1020 0.0980 0.1333 0.1020 0.6196 0.3451 0.1843 0.4353 0.8392 0.8392 0.2275 0.1725 0.3294 0.4078 0.5882;
+  }
+}

@@ -1,6 +1,9 @@
 //! Downloading files that are known in advance, and keeping models.
 
-use crate::catalog::{Catalog, File, Model};
+use crate::{
+    catalog::{Catalog, File, Model},
+    hex,
+};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
@@ -177,10 +180,6 @@ fn fetch_file(
     }
     fs::rename(&part, target)?;
     Ok(())
-}
-
-pub fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 fn part_path(target: &Path) -> PathBuf {

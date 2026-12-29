@@ -50,6 +50,7 @@ yappr pair CODE          use the computer this code comes from; with - instead
 yappr clients            the computers that may use this one
   list
   revoke NAME            stop letting one in
+  typing NAME on|off     whether what is said there can be typed here
 yappr update             install a new version that is ready
 yappr quit               stop Yappr
 ";
@@ -125,6 +126,10 @@ fn dispatch(args: &[&str]) -> Result<()> {
         ["clients"] | ["clients", "list"] => tell_running(&Command::Clients),
         ["clients", "revoke", client] => tell_running(&Command::Revoke {
             client: model(client),
+        }),
+        ["clients", "typing", client, may @ ("on" | "off")] => tell_running(&Command::LetType {
+            client: model(client),
+            may: *may == "on",
         }),
         ["help" | "--help" | "-h"] => {
             say!("{}", HELP.trim_end());

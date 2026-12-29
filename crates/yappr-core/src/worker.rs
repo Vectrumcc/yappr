@@ -1,16 +1,14 @@
 //! The one place on this computer where transcribing happens. Dictations made
 //! here and those of paired computers wait in the same line.
 
-use crate::{
-    engine::{CancelToken, EngineError, Processor},
-    recording::Recording,
-};
-use serde::{Deserialize, Serialize};
+use crate::engine::{CancelToken, EngineError, Processor};
 use std::{
     collections::{HashMap, VecDeque},
     sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
 };
+
+pub use yappr_link::request::{Answer, Problem, Request, Transcriber};
 
 /// Turns speech into text. The real one is
 /// [`LocalEngine`](crate::engine::LocalEngine).
@@ -29,23 +27,6 @@ pub trait Engine: Send {
     fn measure(&mut self, model: &str, cancel: &CancelToken) -> Result<(), EngineError>;
 }
 
-/// Why there is no text.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Problem {
-    Cancelled,
-    /// No model is installed on the computer that should transcribe.
-    NoModel,
-    OutOfMemory,
-    /// Too much is waiting already.
-    Busy,
-    /// The other computer can't be reached.
-    Unreachable,
-    TooLong,
-    #[serde(other)]
-    Failed,
-}
-
 impl From<EngineError> for Problem {
     fn from(e: EngineError) -> Self {
         match e {
@@ -54,23 +35,6 @@ impl From<EngineError> for Problem {
             EngineError::BadModel(_) | EngineError::Failed(_) => Self::Failed,
         }
     }
-}
-
-pub type Answer = Result<Option<String>, Problem>;
-
-/// A dictation to turn into text, here or on another computer.
-pub struct Request {
-    /// May still be growing.
-    pub recording: Arc<Recording>,
-    pub languages: Vec<String>,
-    pub cancel: CancelToken,
-    /// Called exactly once.
-    pub answer: Box<dyn FnOnce(Answer) + Send>,
-}
-
-pub trait Transcriber: Send + Sync {
-    /// Called when recording starts, so everything can get ready.
-    fn transcribe(&self, request: Request);
 }
 
 pub struct Job {

@@ -28,6 +28,7 @@ pub enum Icon {
     Retry,
     MicOff,
     Hold,
+    Phone,
 }
 
 impl Icon {
@@ -55,12 +56,14 @@ impl Icon {
             Self::MicOff => "\u{e02b}",
             Self::Hold => "\u{f38a}",
             Self::Retry => "\u{e042}",
+            Self::Phone => "\u{e7ba}",
         }
     }
 
     pub fn for_kind(kind: yappr_core::net::protocol::Kind) -> Self {
         match kind {
             yappr_core::net::protocol::Kind::Laptop => Self::Laptop,
+            yappr_core::net::protocol::Kind::Phone => Self::Phone,
             yappr_core::net::protocol::Kind::Computer => Self::Computer,
         }
     }

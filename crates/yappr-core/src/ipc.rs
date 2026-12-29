@@ -42,6 +42,11 @@ pub enum Command {
     Revoke {
         client: String,
     },
+    /// Whether a paired device may put text at this computer's cursor.
+    LetType {
+        client: String,
+        may: bool,
+    },
     /// Pairs with the computer this code came from.
     Join {
         code: String,

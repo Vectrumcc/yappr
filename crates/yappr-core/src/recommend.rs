@@ -2,48 +2,23 @@
 
 use crate::catalog::{Catalog, Model};
 use crate::languages;
-use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
-
-/// What a computer can do. Paired computers tell each other.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Machine {
-    /// Speed compared to the benchmark computer's processor.
-    pub cpu: f64,
-    /// Speed compared to the benchmark computer's graphics.
-    pub gpu: Option<f64>,
-    /// Bytes a model may use in main memory.
-    pub memory: u64,
-    /// And on the graphics card.
-    pub gpu_memory: u64,
-    pub disk: u64,
-    /// Seconds of speech per second, for models measured here.
-    pub measured: HashMap<String, f64>,
-}
-
-impl Default for Machine {
-    fn default() -> Self {
-        Self {
-            cpu: 0.5,
-            gpu: None,
-            memory: 8 << 30,
-            gpu_memory: 0,
-            disk: 50 << 30,
-            measured: HashMap::new(),
-        }
-    }
-}
+pub use yappr_link::protocol::Machine;
 
 /// Working memory on top of the file itself.
 fn memory_needed(model: &Model) -> u64 {
     model.file().size / 4 * 5 + (400 << 20)
 }
 
-impl Machine {
+/// What a computer makes of a model.
+pub trait Runs {
     /// Seconds until a 30 second dictation is text, and whether the graphics
     /// card makes it so.
-    pub fn wait(&self, catalog: &Catalog, model: &Model) -> Option<(f64, bool)> {
+    fn wait(&self, catalog: &Catalog, model: &Model) -> Option<(f64, bool)>;
+    fn fits(&self, model: &Model) -> bool;
+}
+
+impl Runs for Machine {
+    fn wait(&self, catalog: &Catalog, model: &Model) -> Option<(f64, bool)> {
         let speech = catalog.methodology.dictation_seconds;
         let known = catalog.results.get(&model.id)?.performance;
         let fits_gpu = memory_needed(model) <= self.gpu_memory;
@@ -59,7 +34,7 @@ impl Machine {
         (realtime > 0.).then_some((speech / realtime, on_gpu))
     }
 
-    pub fn fits(&self, model: &Model) -> bool {
+    fn fits(&self, model: &Model) -> bool {
         let needed = memory_needed(model);
         (needed <= self.memory || (self.gpu.is_some() && needed <= self.gpu_memory))
             && model.file().size + (200 << 20) <= self.disk
