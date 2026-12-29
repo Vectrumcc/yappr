@@ -199,6 +199,17 @@ pub extern "system" fn Java_io_github_johannso_yappr_Phone_nativeLevels<'l>(
     phone().map_or(0, |p| p.levels().recent().0 as jlong)
 }
 
+/// How loud it is right now, from 0 to 1, for the glow around the bubble.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_johannso_yappr_Phone_nativeLoudness<'l>(
+    _: JNIEnv<'l>,
+    _: JClass<'l>,
+) -> jfloat {
+    let levels = phone().map(|p| p.levels().recent().1).unwrap_or_default();
+    // 0.05 is a quiet room.
+    levels.first().map_or(0., |l| (l - 0.05).clamp(0., 1.))
+}
+
 fn floats(env: &JNIEnv, values: &[f32]) -> jfloatArray {
     let Ok(array) = env.new_float_array(values.len() as jint) else {
         return null_mut();

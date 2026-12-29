@@ -137,6 +137,8 @@ object Phone {
   fun cancel(id: Long) = nativeCancel(id)
 
   fun levels() = nativeLevels()
+  /** From 0 to 1. */
+  fun loudness() = nativeLoudness()
   fun dots(scene: Int, frame: Float, part: Float, colours: FloatArray): FloatArray? =
     nativeDots(scene, frame, part, colours)
   fun smallDots(state: Int, frame: Float, part: Float): FloatArray? =
@@ -154,6 +156,7 @@ object Phone {
   @JvmStatic private external fun nativeCancel(id: Long)
   @JvmStatic private external fun nativeTyped(id: Long)
   @JvmStatic private external fun nativeLevels(): Long
+  @JvmStatic private external fun nativeLoudness(): Float
   @JvmStatic private external fun nativeDots(
     scene: Int, frame: Float, part: Float, colours: FloatArray,
   ): FloatArray?

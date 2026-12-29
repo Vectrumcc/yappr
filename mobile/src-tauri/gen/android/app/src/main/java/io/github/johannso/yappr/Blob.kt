@@ -80,6 +80,8 @@ class Blob(context: Context) {
 
   var look = Look.IDLE
   private val clock = DotClock()
+  /** How loud it is, following the voice a little softer. */
+  private var glow = 0f
 
   /** Called as the neck breaks and as it forms. */
   var onSnap: (() -> Unit)? = null
@@ -173,6 +175,9 @@ class Blob(context: Context) {
     tail = if (tail < 0.02f) 0f else tail * fade
     residue = if (residue < 0.02f) 0f else residue * fade
 
+    val loud = if (look == Look.RECORDING) Phone.loudness() else 0f
+    glow += (loud - glow) * (1f - exp(-dt * 14f))
+
     settled = !dragging && tail == 0f && residue == 0f &&
       abs(x - targetX) < 0.5f && abs(y - targetY) < 0.5f &&
       abs(vx) < 8f && abs(vy) < 8f &&
@@ -206,11 +211,18 @@ class Blob(context: Context) {
     color = colours.onPillSoft
   }
   private val dot = Paint(Paint.ANTI_ALIAS_FLAG)
+  private val halo = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    color = colours.live
+    alpha = 0x60
+  }
   private val path = Path()
   private val oval = RectF()
   private val mic: Drawable? = context.getDrawable(R.drawable.ic_keyboard_mic)?.mutate()
 
   fun draw(canvas: Canvas) {
+    if (look == Look.RECORDING) {
+      canvas.drawCircle(x, y, radius * (1.2f + glow * 0.75f), halo)
+    }
     if (attached) {
       drawAttached(canvas)
     } else {
@@ -234,11 +246,13 @@ class Blob(context: Context) {
     val dots = Phone.smallDots(if (voice) 0 else 1, clock.frame(), clock.part()) ?: return
     val at = if (voice) 0 else 6
     dot.color = Color.rgb(colours.dots[at], colours.dots[at + 1], colours.dots[at + 2])
-    val pitch = radius * 0.175f
+    val pitch = radius * 0.155f
+    // On the wall a part of the ball is out of sight. The dots stay in view.
+    val middle = if (attached) x - side * radius * 0.12f else x
     for (row in 0 until 5) for (column in 0 until 9) {
       val size = dots[row * 9 + column]
       if (size > 0.02f) {
-        canvas.drawCircle(x + (column - 4) * pitch, y + (row - 2) * pitch, size * pitch, dot)
+        canvas.drawCircle(middle + (column - 4) * pitch, y + (row - 2) * pitch, size * pitch, dot)
       }
     }
   }
