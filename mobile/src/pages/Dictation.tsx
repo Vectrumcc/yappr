@@ -114,6 +114,18 @@ export const Dictation = ({
                 : "idle"
           }
         />
+        {/* Not next to the button: it would appear under the finger that
+            began, and take the tap that was meant to stop. */}
+        {phase !== "idle" && (
+          <button
+            type="button"
+            className="throw"
+            aria-label="Throw away"
+            onClick={() => dictation?.cancel()}
+          >
+            <Icon name="close" size={24} />
+          </button>
+        )}
       </div>
       <div className="talk">
         <button
@@ -134,16 +146,6 @@ export const Dictation = ({
                 : "Hold and speak"}
           </span>
         </button>
-        {phase !== "idle" && (
-          <button
-            type="button"
-            className="throw"
-            aria-label="Throw away"
-            onClick={() => dictation?.cancel()}
-          >
-            <Icon name="close" size={24} />
-          </button>
-        )}
       </div>
 
       {link === "off" && (

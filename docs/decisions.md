@@ -181,6 +181,12 @@ They are in the git history before 1.0. `data/` is untouched.
   copied on the phone. Which cursor is meant is settled when speaking starts.
 - A computer that was just paired is the chosen one. If the chosen one is
   forgotten, text stays on the phone until someone chooses another.
+- **A second tap on stop does nothing.** It used to throw the dictation away, and
+  fingers do tap twice. In the bubble only holding it does that, and longer than
+  it takes to start. In the app the cross isn't next to the button: it appeared
+  under the finger that had just started, and took the tap for stop. For half a
+  second after stop a tap doesn't start anything new either, in case the text is
+  faster than the finger.
 - **A recording is in a file from its first moment** and only goes away once its
   text is saved, because Android may end the app at any time. One that was cut
   off that way waits in the History.

@@ -411,6 +411,7 @@ textarea.input {
   opacity: 0.45;
 }
 .field {
+  position: relative;
   padding: 22px 10px;
   border-radius: 40px;
   background: var(--field);
@@ -422,7 +423,6 @@ textarea.input {
 }
 .talk {
   display: flex;
-  gap: 8px;
   margin: 10px 0 6px;
 }
 .talk > button:first-child {
@@ -450,11 +450,15 @@ textarea.input {
 .talk > button.writing {
   opacity: 0.45;
 }
-.talk .throw {
+.throw {
+  position: absolute;
+  top: 12px;
+  right: 12px;
   display: grid;
   place-items: center;
-  width: 76px;
-  border-radius: 38px;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
   background: var(--raised);
   color: var(--ink-2);
 }

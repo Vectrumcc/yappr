@@ -32,9 +32,9 @@ import kotlin.math.min
 /**
  * The floating bubble: a microphone at the side of the screen whenever a
  * text field is in use, whatever the keyboard. Tap it to dictate and tap
- * again to finish, or hold it and talk. What it hears is transcribed on the
- * paired computer and typed into the field. It is the desktop's pill, only
- * that this one can be touched.
+ * again to finish, or hold it and talk. Holding it later throws the dictation
+ * away. What it hears is transcribed on a paired computer and typed into the
+ * field. It is the desktop's pill, only that this one can be touched.
  *
  * It is an accessibility service because only one can know that a text field
  * has focus, draw over other apps without a further permission, and type
@@ -355,6 +355,12 @@ class YapprBubbleService : AccessibilityService() {
   private var grabY = 0f
   private var longPressed = false
   /**
+   * What was going on when the finger came down. What only began under the
+   * finger isn't what it was meant for.
+   */
+  private var pressedIn: Dictation.Phase? = null
+  private var pressedAt = 0L
+  /**
    * A drag has begun, but the blob holds still until the full-screen window
    * is up to draw it: two windows showing it mid-move would show it twice.
    */
@@ -370,10 +376,13 @@ class YapprBubbleService : AccessibilityService() {
         grabX = blob.x - downX
         grabY = blob.y - downY
         longPressed = false
+        pressedIn = dictation.phase
+        pressedAt = event.eventTime
         velocity?.recycle()
         velocity = VelocityTracker.obtain()
         blob.pressed = true
-        main.postDelayed(longPress, LONG_PRESS_MS)
+        val idle = pressedIn == Dictation.Phase.IDLE
+        main.postDelayed(longPress, if (idle) LONG_PRESS_MS else CANCEL_PRESS_MS)
         animate()
       }
       MotionEvent.ACTION_MOVE -> {
@@ -415,6 +424,7 @@ class YapprBubbleService : AccessibilityService() {
           }
           !longPressed && !cancelled -> hit?.performClick()
         }
+        pressedIn = null
         velocity?.recycle()
         velocity = null
         animate()
@@ -440,19 +450,26 @@ class YapprBubbleService : AccessibilityService() {
   }
 
   private fun onTap() {
+    // Without a finger, for example with TalkBack, it is a click and nothing more.
+    if (pressedIn != null && (pressedIn != dictation.phase || dictation.justStopped(pressedAt))) return
     hit?.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
     when (dictation.phase) {
       Dictation.Phase.RECORDING -> dictation.stop()
-      Dictation.Phase.WRITING -> cancelDictation()
+      // Often the second tap of a double tap on stop. It must not cost anyone
+      // what they said.
+      Dictation.Phase.WRITING -> {}
       Dictation.Phase.IDLE -> begin(hold = false)
     }
   }
 
   private fun onLongPress() {
     longPressed = true
+    val idle = dictation.phase == Dictation.Phase.IDLE
+    // The text was faster than whoever wanted to throw it away.
+    if (idle && pressedIn != Dictation.Phase.IDLE) return
     hit?.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-    // The way out of a dictation that was started with a tap.
-    if (dictation.phase == Dictation.Phase.IDLE) begin(hold = true) else cancelDictation()
+    // The way out of a dictation, and the only one.
+    if (idle) begin(hold = true) else cancelDictation()
   }
 
   private fun begin(hold: Boolean) {
@@ -598,5 +615,7 @@ class YapprBubbleService : AccessibilityService() {
   private companion object {
     const val PREFERENCES = "bubble"
     const val LONG_PRESS_MS = 280L
+    /** Longer, so that a slow tap on stop doesn't throw anything away. */
+    const val CANCEL_PRESS_MS = 600L
   }
 }

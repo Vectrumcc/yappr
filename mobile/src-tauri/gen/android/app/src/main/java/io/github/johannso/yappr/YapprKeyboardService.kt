@@ -287,7 +287,8 @@ class YapprKeyboardService : InputMethodService() {
       MotionEvent.ACTION_DOWN -> {
         view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
         pressedAt = SystemClock.elapsedRealtime()
-        began = dictation.phase != Dictation.Phase.RECORDING && begin()
+        began = dictation.phase != Dictation.Phase.RECORDING &&
+          !dictation.justStopped(event.eventTime) && begin()
       }
       MotionEvent.ACTION_UP -> {
         val held = SystemClock.elapsedRealtime() - pressedAt > TAP

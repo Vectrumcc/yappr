@@ -3,6 +3,7 @@ package io.github.johannso.yappr
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.os.SystemClock
 import org.json.JSONObject
 
 /**
@@ -25,6 +26,7 @@ class Dictation(
     private set
   private var id = 0L
   private var recorder: Recorder? = null
+  private var stoppedAt = -DOUBLE_TAP_MS
 
   fun open() {
     Phone.open(context)
@@ -45,6 +47,13 @@ class Dictation(
   /** Whether only the app can help: to pair, or to allow the microphone. */
   fun needsApp() =
     !microphoneAllowed() || Phone.link in listOf("unpaired", "not-paired", "wrong-computer")
+
+  /**
+   * Whether a finger that came down at this time, on the clock of touches, only
+   * tapped twice to stop. If the text is faster than the second tap, that one
+   * would begin a recording nobody knows about.
+   */
+  fun justStopped(at: Long = SystemClock.uptimeMillis()) = at - stoppedAt < DOUBLE_TAP_MS
 
   /** Also without a connection. The recording waits in the history then. */
   fun start(toComputer: Boolean = false, private: Boolean = false): Boolean {
@@ -71,11 +80,15 @@ class Dictation(
     if (phase != Phase.RECORDING) return
     recorder?.stop(send = true)
     recorder = null
+    stoppedAt = SystemClock.uptimeMillis()
     phase = Phase.WRITING
     changed()
   }
 
-  /** Throws the recording away, or stops waiting for its text. */
+  /**
+   * Throws the recording away, or stops waiting for its text. Only for
+   * something nobody does by accident: never for a tap where stop just was.
+   */
   fun cancel() {
     if (phase == Phase.IDLE) return
     recorder?.stop(send = false)
@@ -96,6 +109,7 @@ class Dictation(
       "stopped" -> if (current && phase == Phase.RECORDING) {
         recorder?.stop(send = false)
         recorder = null
+        stoppedAt = SystemClock.uptimeMillis()
         phase = Phase.WRITING
         say(context.getString(R.string.long_enough))
       }
@@ -129,5 +143,10 @@ class Dictation(
       else -> return
     }
     changed()
+  }
+
+  private companion object {
+    /** Longer than Android's own, which slow fingers miss. */
+    const val DOUBLE_TAP_MS = 500L
   }
 }
