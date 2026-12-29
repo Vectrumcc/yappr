@@ -319,6 +319,8 @@ With Yappr for Android you speak into the phone, and your computer turns it into
 text. The text appears on the phone or at the cursor of the computer. It needs
 Android 8 or newer and a computer with Yappr in the same network.
 
+<img src="docs/screenshots/phone/dictation.png" alt="Speaking to the computer" width="240"> <img src="docs/screenshots/phone/bubble.png" alt="The bubble next to a text field" width="240"> <img src="docs/screenshots/phone/keyboard.png" alt="The keyboard" width="240">
+
 1. Download `yappr-…-android.apk` from the
    [releases](https://github.com/johannSo/yappr/releases) on the phone and open
    it. Android asks whether you may install apps from there.
