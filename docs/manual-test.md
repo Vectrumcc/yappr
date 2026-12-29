@@ -74,6 +74,8 @@ automatic tests.
 - [ ] Turn on the bubble as the setup says. Speak into a chat, a browser and a
       search field, by tapping and by holding.
 - [ ] The same with the keyboard. Go back to the usual one.
+- [ ] Pair a second computer. Choose each and speak. Then turn the chosen one off:
+      the text is on the phone's clipboard, and nothing is typed on the other.
 - [ ] Take a call while it listens.
 - [ ] Leave the phone alone for an hour, then speak straight away.
 

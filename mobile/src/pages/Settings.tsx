@@ -14,10 +14,15 @@ import {
   Tag,
   Toggle,
 } from "../parts";
-import { changeSettings, unpair, type Snapshot } from "../phone";
+import {
+  changeSettings,
+  transcriberOf,
+  unpair,
+  type Computer,
+  type Snapshot,
+} from "../phone";
 
 const LINKS = {
-  unpaired: ["danger", "not paired"],
   connecting: ["ring", "connecting"],
   connected: ["live", "connected"],
   off: ["ring", "off"],
@@ -29,21 +34,24 @@ const LINKS = {
 
 export const Settings = ({
   now,
+  chosen,
   onTyping,
+  onAdd,
 }: {
   now: Snapshot;
+  chosen: Computer;
   onTyping: () => void;
+  onAdd: () => void;
 }) => {
   const status = useStatus();
-  const [forgetting, setForgetting] = useState(false);
+  const [forgetting, setForgetting] = useState<Computer | null>(null);
   const [picking, setPicking] = useState(false);
   const [spoken, setSpoken] = useState("");
   const [version, setVersion] = useState("");
   const { languages } = now.settings;
   useEffect(() => void nameOf(languages).then(setSpoken), [languages]);
   useEffect(() => void getVersion().then(setVersion), []);
-  const name = now.computer ?? "your computer";
-  const [tone, word] = LINKS[now.link];
+  const far = transcriberOf(now) ?? chosen;
 
   if (picking) {
     return (
@@ -69,39 +77,49 @@ export const Settings = ({
           <Dots height={78} scene="link" />
         </div>
         <Person
-          icon={now.laptop ? "laptop" : "computer"}
-          name={name}
-          below={now.link === "connected" ? "Transcribes here" : word}
+          icon={far.laptop ? "laptop" : "computer"}
+          name={far.name}
+          below={
+            far.link === "connected" ? "Transcribes here" : LINKS[far.link][1]
+          }
           far
         />
       </div>
 
-      <Section>Your computer</Section>
+      <Section>Your computers</Section>
       <div className="rows">
+        {now.computers.map((c) => (
+          <Row
+            key={c.id}
+            left={<Round name={c.laptop ? "laptop" : "computer"} />}
+            title={
+              <>
+                {c.name} <Tag tone={LINKS[c.link][0]}>{LINKS[c.link][1]}</Tag>
+              </>
+            }
+            below={c.version ? `Yappr ${c.version}` : "Turns speech into text"}
+            right={
+              <Button
+                look="plain"
+                size="small"
+                onClick={() => setForgetting(c)}
+              >
+                Forget
+              </Button>
+            }
+          />
+        ))}
         <Row
-          left={<Round name={now.laptop ? "laptop" : "computer"} />}
-          title={
-            <>
-              {name} <Tag tone={tone}>{word}</Tag>
-            </>
-          }
-          below={
-            now.version ? `Yappr ${now.version}` : "Turns speech into text"
-          }
-          right={
-            <Button
-              look="plain"
-              size="small"
-              onClick={() => setForgetting(true)}
-            >
-              Forget
-            </Button>
-          }
+          left={<Round name="scan" />}
+          title="Add a computer"
+          below="Then you choose where the text appears"
+          right={<Icon name="forward" size={24} />}
+          onClick={onAdd}
         />
         {status.localNetworkNeeded && !status.localNetwork && (
           <Row
             title="Allow nearby devices"
-            below={`Android doesn’t let Yappr reach ${name} yet`}
+            below="Android doesn’t let Yappr reach your computers yet"
             right={
               <Button
                 size="small"
@@ -166,15 +184,15 @@ export const Settings = ({
 
       {forgetting && (
         <Dialog
-          title={`Forget ${name}?`}
+          title={`Forget ${forgetting.name}?`}
           yes="Forget"
-          onNo={() => setForgetting(false)}
+          onNo={() => setForgetting(null)}
           onYes={() => {
-            setForgetting(false);
-            void unpair();
+            setForgetting(null);
+            void unpair(forgetting.id);
           }}
         >
-          To use {name} again, you need a new code from it. There, this phone
+          To use {forgetting.name} again, you need a new code from it. There, this phone
           stays in the list under Computers until you remove it.
         </Dialog>
       )}

@@ -71,8 +71,14 @@ async fn pair(text: String) -> Result<()> {
 }
 
 #[tauri::command]
-fn unpair() -> Result<()> {
-    phone()?.unpair();
+fn unpair(id: String) -> Result<()> {
+    phone()?.unpair(&id);
+    Ok(())
+}
+
+#[tauri::command]
+fn choose(id: String) -> Result<()> {
+    phone()?.choose(&id);
     Ok(())
 }
 
@@ -84,7 +90,15 @@ fn reconnect() -> Result<()> {
 
 #[tauri::command]
 fn change_settings(settings: Settings) -> Result<()> {
-    phone()?.change_settings(|s| *s = settings);
+    phone()?.change_settings(|s| {
+        // That one is only changed by `choose`. The screens may still show the
+        // one before.
+        let computer = s.computer.take();
+        *s = Settings {
+            computer,
+            ..settings
+        };
+    });
     Ok(())
 }
 
@@ -161,6 +175,7 @@ pub fn run() {
             snapshot,
             pair,
             unpair,
+            choose,
             reconnect,
             change_settings,
             history,

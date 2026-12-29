@@ -372,13 +372,15 @@ textarea.input {
 /* Dictation */
 .where {
   display: flex;
+  /* Two in a row, however many computers there are. */
+  flex-wrap: wrap;
   padding: 4px;
   margin-bottom: 10px;
   border-radius: 26px;
   background: var(--field);
 }
 .where button {
-  flex: 1;
+  flex: 1 1 40%;
   min-width: 0;
   display: flex;
   align-items: center;
@@ -392,16 +394,20 @@ textarea.input {
     500 15px/1.2 "Fredoka",
     sans-serif;
 }
-.where button span:last-child {
+.where button span:not(.icon) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.where small {
+  font-size: 13px;
+  opacity: 0.7;
 }
 .where button[aria-checked="true"] {
   background: var(--ink);
   color: var(--canvas);
 }
-.where button:disabled {
+.where button:disabled:not([aria-checked="true"]) {
   opacity: 0.45;
 }
 .field {

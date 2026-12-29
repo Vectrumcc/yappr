@@ -35,7 +35,11 @@ object Phone {
   private var started = false
   private lateinit var app: Context
 
-  /** `unpaired`, `connecting`, `connected`, `off` and so on. */
+  /**
+   * How it stands with the computer that transcribes: `connecting`,
+   * `connected`, `off` and so on, or `unpaired` without any. While the chosen
+   * one is off, that is another one if there is one.
+   */
   var link = "connecting"
     private set
   var computer: String? = null
@@ -79,8 +83,12 @@ object Phone {
   }
 
   private fun remember(snapshot: JSONObject) {
-    link = snapshot.optString("link")
-    computer = if (snapshot.isNull("computer")) null else snapshot.optString("computer")
+    val computers = snapshot.optJSONArray("computers")
+    val transcriber = (0 until (computers?.length() ?: 0))
+      .mapNotNull { computers?.optJSONObject(it) }
+      .find { it.optString("id") == snapshot.optString("transcriber") }
+    link = transcriber?.optString("link") ?: "unpaired"
+    computer = transcriber?.optString("name")
   }
 
   private fun dispatch(event: JSONObject) {

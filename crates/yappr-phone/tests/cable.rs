@@ -1,51 +1,23 @@
 //! A phone and a computer with a cable between them that can be pulled at the
 //! worst moment. Whatever happens, no text is typed twice and none is lost.
 
+mod common;
+
+use common::{Computer, Events, end, folder, listening, until};
 use std::{
     fs,
     net::{Shutdown, TcpListener, TcpStream},
     path::PathBuf,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU32, Ordering},
+        atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
 };
-use yappr_core::{
-    net::{
-        identity::{Clients, Identity},
-        protocol::{About, Inserted, Kind, Manage, Status, Typing},
-        server::{Host, InsertAnswer, Server},
-    },
-    worker::{Job, Worker, fake::Fixed},
-};
+use yappr_link::protocol::Typing;
 use yappr_phone::{Ended, Event, Phone, Place, State, To};
 
 const WORDS: &str = "Hello there";
-
-struct Desk {
-    worker: Worker,
-    typed: Mutex<Vec<String>>,
-    /// How long typing takes.
-    slow: Duration,
-}
-
-impl Host for Desk {
-    fn transcribe(&self, job: Job) {
-        self.worker.submit(job);
-    }
-    fn prepare(&self) {}
-    fn manage(&self, _: Manage) {}
-    fn insert(&self, text: String, answer: InsertAnswer) {
-        self.typed.lock().unwrap().push(text);
-        let slow = self.slow;
-        std::thread::spawn(move || {
-            std::thread::sleep(slow);
-            answer(Inserted::Typed);
-        });
-    }
-    fn clients_changed(&self) {}
-}
 
 struct Cable {
     port: u16,
@@ -93,103 +65,46 @@ impl Cable {
 
 struct Room {
     dir: PathBuf,
-    desk: Arc<Desk>,
+    computer: Computer,
     cable: Cable,
     phone: Phone,
-    events: Arc<Mutex<Vec<Event>>>,
-    _server: Server,
-    _status: tokio::sync::watch::Sender<Status>,
-    _runtime: tokio::runtime::Runtime,
-}
-
-fn listening(dir: &std::path::Path) -> (Phone, Arc<Mutex<Vec<Event>>>) {
-    let phone = Phone::open(&dir.join("phone"), "Pixel").unwrap();
-    let events = Arc::new(Mutex::new(Vec::new()));
-    let seen = events.clone();
-    phone.watch(move |e| seen.lock().unwrap().push(e.clone()));
-    (phone, events)
-}
-
-fn until<T>(what: &str, mut check: impl FnMut() -> Option<T>) -> T {
-    let started = Instant::now();
-    loop {
-        if let Some(found) = check() {
-            return found;
-        }
-        assert!(started.elapsed() < Duration::from_secs(20), "no {what}");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    events: Events,
 }
 
 impl Room {
     fn new(transcribing: u64, typing: u64) -> Self {
-        static COUNT: AtomicU32 = AtomicU32::new(0);
-        let n = COUNT.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!("yappr-phone-{}-{n}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
-        let engine = Fixed::new(WORDS, Duration::from_millis(transcribing));
-        let worker = Worker::start(Box::new(engine), Some("m".into()), Duration::from_secs(60));
-        let desk = Arc::new(Desk {
-            worker,
-            typed: Mutex::default(),
-            slow: Duration::from_millis(typing),
-        });
-        let runtime = yappr_link::runtime().unwrap();
-        let status = tokio::sync::watch::channel(Status {
-            typing: Typing::Allowed,
-            ..Status::default()
-        })
-        .0;
-        let clients = Arc::new(Clients::load(&dir).unwrap());
-        let server = runtime
-            .block_on(Server::start(
-                Arc::new(Identity::load_or_create(&dir).unwrap()),
-                clients.clone(),
-                About {
-                    name: "desktop".into(),
-                    kind: Kind::Computer,
-                },
-                0,
-                desk.clone(),
-                status.subscribe(),
-            ))
-            .unwrap();
-        let cable = Cable::new(server.port());
+        let dir = folder();
+        let computer = Computer::new(&dir, "desktop", WORDS, transcribing, typing);
+        let cable = Cable::new(computer.port());
         let (phone, events) = listening(&dir);
-        let mut code = server.code().0;
-        code.addresses = vec![format!("127.0.0.1:{}", cable.port)];
-        phone.pair(&code.to_string()).unwrap();
+        phone.pair(&computer.code(cable.port)).unwrap();
         // Only through the cable, and not past it.
         let file = dir.join("phone/servers.json");
         let mut paired: serde_json::Value =
             serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
         paired[0]["addresses"] = serde_json::json!([format!("127.0.0.1:{}", cable.port)]);
-        fs::write(&file, paired.to_string()).unwrap();
         drop(phone);
         drop(events);
-        clients
-            .let_type(&clients.list()[0].id.clone(), true)
-            .unwrap();
+        fs::write(&file, paired.to_string()).unwrap();
+        computer.let_phone_type();
         let (phone, events) = listening(&dir);
         phone.enter(Place::App);
         let room = Self {
             dir,
-            desk,
+            computer,
             cable,
             phone,
             events,
-            _server: server,
-            _status: status,
-            _runtime: runtime,
         };
         until("connection", || {
-            (room.phone.snapshot().typing == Typing::Allowed).then_some(())
+            let now = room.phone.snapshot();
+            (now.chosen()?.typing == Typing::Allowed).then_some(())
         });
         room
     }
 
     fn typed(&self) -> usize {
-        self.desk.typed.lock().unwrap().len()
+        self.computer.typed().len()
     }
 
     /// Speaks for a third of a second and pulls the cable after `pull`
@@ -225,17 +140,7 @@ impl Room {
     }
 
     fn end(&self, id: u64) -> Event {
-        until("end", || {
-            let events = self.events.lock().unwrap();
-            let end = events.iter().find(|e| match e {
-                Event::Text { id: i, .. }
-                | Event::There { id: i, .. }
-                | Event::Nothing { id: i, .. }
-                | Event::Failed { id: i, .. } => *i == id,
-                _ => false,
-            });
-            end.cloned()
-        })
+        end(&self.events, id)
     }
 }
 
@@ -301,7 +206,7 @@ fn an_app_that_is_closed_while_recording_finds_the_recording_again() {
     assert_eq!(entry.problem.as_deref(), Some("Yappr was closed too early"));
     again.enter(Place::App);
     until("connection", || {
-        (again.snapshot().link == State::Connected).then_some(())
+        (again.snapshot().chosen()?.link == State::Connected).then_some(())
     });
     again.again(id).unwrap();
     until("text", || again.history().remove(0).text);

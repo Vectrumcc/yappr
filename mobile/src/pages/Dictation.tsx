@@ -4,26 +4,42 @@ import { useRef } from "react";
 import { dictation, usePhase, useStatus } from "../android";
 import { Dots } from "../Dots";
 import { Button, Card, Icon, Page, Section } from "../parts";
-import { changeSettings, reconnect, type Entry, type Snapshot } from "../phone";
+import {
+  changeSettings,
+  choose,
+  reconnect,
+  transcriberOf,
+  type Computer,
+  type Entry,
+  type Snapshot,
+} from "../phone";
 import { dayOf, EntryRow } from "./History";
 
 /** Shorter than this is a tap. */
 const TAP = 350;
 
+/** Only an old Yappr can't. Whether it's allowed is another question. */
+const canType = (c: Computer) =>
+  c.link !== "connected" || c.typing !== "impossible";
+
 export const Dictation = ({
   now,
+  chosen,
   entries,
   onOpen,
 }: {
   now: Snapshot;
+  chosen: Computer;
   entries: Entry[];
   onOpen: (id: number) => void;
 }) => {
   const phase = usePhase();
   const status = useStatus();
-  const name = now.computer ?? "your computer";
-  const canType = now.link !== "connected" || now.typing !== "impossible";
-  const there = now.settings.to_computer && canType;
+  const { name, link } = chosen;
+  const there = now.settings.to_computer && canType(chosen);
+  // Another computer transcribes while the chosen one can't.
+  const transcriber = transcriberOf(now);
+  const helper = transcriber?.id === chosen.id ? undefined : transcriber?.name;
   const today = entries
     // What is being said right now is in the title already.
     .filter((e) => dayOf(e.id) === "Today" && !(e.busy && phase !== "idle"))
@@ -59,26 +75,33 @@ export const Dictation = ({
   return (
     <Page title={title} below={below}>
       <div className="where" role="radiogroup" aria-label="Where the text goes">
-        {(
-          [
-            [true, name, now.laptop ? "laptop" : "computer"],
-            [false, "This phone", "phone"],
-          ] as const
-        ).map(([value, label, icon]) => (
+        {/* What is being said goes where it was meant to go at the start. */}
+        {now.computers.map((c) => (
           <button
-            key={label}
+            key={c.id}
             type="button"
             role="radio"
-            aria-checked={there === value}
-            disabled={value && !canType}
-            onClick={() =>
-              void changeSettings(now.settings, { to_computer: value })
-            }
+            aria-checked={there && c.id === chosen.id}
+            disabled={phase !== "idle" || !canType(c)}
+            onClick={() => void choose(c.id)}
           >
-            <Icon name={icon} size={18} />
-            <span>{label}</span>
+            <Icon name={c.laptop ? "laptop" : "computer"} size={18} />
+            <span>{c.name}</span>
+            {c.link === "off" && <small>off</small>}
           </button>
         ))}
+        <button
+          type="button"
+          role="radio"
+          aria-checked={!there}
+          disabled={phase !== "idle"}
+          onClick={() =>
+            void changeSettings(now.settings, { to_computer: false })
+          }
+        >
+          <Icon name="phone" size={18} />
+          <span>This phone</span>
+        </button>
       </div>
       <div className="field">
         <Dots
@@ -123,7 +146,7 @@ export const Dictation = ({
         )}
       </div>
 
-      {now.link === "off" && (
+      {link === "off" && (
         <Card
           title={`${name} is off`}
           action={
@@ -132,38 +155,40 @@ export const Dictation = ({
             </Button>
           }
         >
-          {status.localNetwork
-            ? "Turn it on, or check the network. Until then your recordings wait here."
-            : "This phone may not look for it. Allow nearby devices in Settings."}
+          {!status.localNetwork
+            ? "This phone may not look for it. Allow nearby devices in Settings."
+            : helper
+              ? `Until it’s back, ${helper} turns speech into text${there ? ", and the text is copied on this phone" : ""}.`
+              : "Turn it on, or check the network. Until then your recordings wait here."}
         </Card>
       )}
-      {(now.link === "not-paired" || now.link === "wrong-computer") && (
+      {(link === "not-paired" || link === "wrong-computer") && (
         <Card title={`${name} doesn’t know this phone any more`}>
           Forget it in Settings, then pair it with a new code.
         </Card>
       )}
-      {now.link === "phone-too-old" && (
+      {link === "phone-too-old" && (
         <Card title="This phone needs a newer Yappr">
           Get it from the same place as this one.
         </Card>
       )}
-      {now.link === "computer-too-old" && (
+      {link === "computer-too-old" && (
         <Card title={`${name} needs a newer Yappr`}>Update it there.</Card>
       )}
-      {now.link === "connected" && now.no_model && (
+      {link === "connected" && chosen.no_model && !helper && (
         <Card title={`${name} has no model yet`}>
           Open Yappr there and download one.
         </Card>
       )}
-      {now.link === "connected" &&
+      {link === "connected" &&
         now.settings.to_computer &&
-        now.typing === "not-allowed" && (
+        chosen.typing === "not-allowed" && (
           <Card title={`${name} doesn’t let this phone type yet`}>
             Open Yappr there, go to Computers, and turn on “Let {now.phone} type
             here”. Until then the text is copied on this phone.
           </Card>
         )}
-      {now.link === "connected" && now.typing === "impossible" && (
+      {link === "connected" && chosen.typing === "impossible" && (
         <Card title={`${name} can’t type for you yet`}>
           It needs a newer Yappr for that. Until then the text is copied on this
           phone.

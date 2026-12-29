@@ -6,7 +6,6 @@ import { listen } from "@tauri-apps/api/event";
 import { useEffect, useState } from "react";
 
 export type Link =
-  | "unpaired"
   | "connecting"
   | "connected"
   | "off"
@@ -22,16 +21,30 @@ export interface Settings {
   setup_done: boolean;
 }
 
-export interface Snapshot {
-  link: Link;
-  computer: string | null;
+export interface Computer {
+  id: string;
+  name: string;
   laptop: boolean;
+  link: Link;
   version: string | null;
   typing: "impossible" | "not-allowed" | "allowed";
   no_model: boolean;
+}
+
+export interface Snapshot {
+  computers: Computer[];
+  /** The one whose cursor is meant. */
+  chosen: string | null;
+  /** The chosen one, or another while that one can't. */
+  transcriber: string | null;
   settings: Settings;
   phone: string;
 }
+
+export const chosenOf = (now: Snapshot) =>
+  now.computers.find((c) => c.id === now.chosen);
+export const transcriberOf = (now: Snapshot) =>
+  now.computers.find((c) => c.id === now.transcriber);
 
 export interface Entry {
   /** Also when it was said, in milliseconds. */
@@ -53,7 +66,9 @@ export type PairProblem =
   | "refused";
 
 export const pair = (text: string) => invoke<void>("pair", { text });
-export const unpair = () => invoke<void>("unpair");
+export const unpair = (id: string) => invoke<void>("unpair", { id });
+/** Text goes to this computer's cursor from now on. */
+export const choose = (id: string) => invoke<void>("choose", { id });
 export const reconnect = () => invoke<void>("reconnect");
 export const again = (id: number) => invoke<void>("again", { id });
 export const remove = (id: number) => invoke<void>("delete", { id });

@@ -403,7 +403,7 @@ fn remember(shared: &Shared, server: Server, connected: &Connected) {
         ..server.clone()
     };
     if updated != server {
-        if let Err(e) = shared.servers.put(updated.clone()) {
+        if let Err(e) = shared.servers.update(updated.clone()) {
             log::warn!("{e:#}");
         }
         *lock(&shared.server) = updated;

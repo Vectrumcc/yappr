@@ -1,6 +1,6 @@
 //! Everything the phone app decides. The app, its keyboard and its bubble run
-//! in one process and share one [`Phone`]: one connection, one history.
-//! Android's part only records, types and draws.
+//! in one process and share one [`Phone`]: one connection to each paired
+//! computer, one history. Android's part only records, types and draws.
 //!
 //! No text is ever logged.
 
@@ -17,7 +17,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use yappr_link::{
-    client::{self, Link, PairError, Put, Remote},
+    client::{self, Link, PairError, Put, Remote, View},
     files::write_private,
     levels::Levels,
     paired::{Server, Servers},
@@ -46,7 +46,7 @@ pub enum Place {
 pub enum To {
     /// Whoever recorded gets it, and types or copies it.
     Phone,
-    /// The cursor of the paired computer.
+    /// The cursor of the computer that is chosen when speaking starts.
     Computer,
     /// Only the history, when trying again.
     History,
@@ -59,6 +59,9 @@ pub struct Settings {
     pub keep_history: bool,
     /// What the switch on the Dictation page was left at.
     pub to_computer: bool,
+    /// The chosen computer's id, see [`Phone::choose`]. Without one, or if it's
+    /// gone, it is the one paired first.
+    pub computer: Option<String>,
     pub setup_done: bool,
 }
 
@@ -68,6 +71,7 @@ impl Default for Settings {
             languages: Vec::new(),
             keep_history: true,
             to_computer: true,
+            computer: None,
             setup_done: false,
         }
     }
@@ -76,7 +80,6 @@ impl Default for Settings {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum State {
-    Unpaired,
     Connecting,
     Connected,
     Off,
@@ -87,19 +90,86 @@ pub enum State {
     WrongComputer,
 }
 
-/// Everything the screens show about the connection and the settings.
+/// A paired computer as the screens show it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct Snapshot {
-    pub link: State,
-    /// The computer's name.
-    pub computer: Option<String>,
+pub struct Computer {
+    pub id: String,
+    pub name: String,
     pub laptop: bool,
+    pub link: State,
     pub version: Option<String>,
     pub typing: Typing,
     /// It is connected, but can't transcribe.
     pub no_model: bool,
+}
+
+impl Computer {
+    fn new(server: Server, view: Option<View>) -> Self {
+        let link = match view.as_ref().map(|v| v.link) {
+            None | Some(Link::Connecting) => State::Connecting,
+            Some(Link::Connected) => State::Connected,
+            Some(Link::Off) => State::Off,
+            Some(Link::WrongCertificate) => State::WrongComputer,
+            Some(Link::Refused(Refusal::YouAreTooOld)) => State::PhoneTooOld,
+            Some(Link::Refused(Refusal::IAmTooOld)) => State::ComputerTooOld,
+            Some(Link::Refused(Refusal::NotPaired)) => State::NotPaired,
+            Some(Link::Refused(_)) => State::Off,
+        };
+        let status = view
+            .map(|v| v.status)
+            .filter(|_| link == State::Connected)
+            .unwrap_or_default();
+        Self {
+            id: server.id,
+            name: server.name,
+            laptop: server.kind == Kind::Laptop,
+            link,
+            typing: status.typing,
+            // The version comes first, the rest a moment later.
+            no_model: status.model.is_none() && status.machine != Default::default(),
+            version: Some(status.version).filter(|v| !v.is_empty()),
+        }
+    }
+
+    fn can_transcribe(&self) -> bool {
+        self.link == State::Connected && !self.no_model
+    }
+}
+
+/// Everything the screens show about the computers and the settings.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Snapshot {
+    /// The one paired first comes first.
+    pub computers: Vec<Computer>,
+    /// The id of the one whose cursor is meant. Only that one ever types.
+    pub chosen: Option<String>,
+    /// The id of the one that transcribes: the chosen one, or another while
+    /// that one can't.
+    pub transcriber: Option<String>,
     pub settings: Settings,
     pub phone: String,
+}
+
+impl Snapshot {
+    fn find(&self, id: Option<&String>) -> Option<&Computer> {
+        self.computers.iter().find(|c| Some(&c.id) == id)
+    }
+
+    pub fn chosen(&self) -> Option<&Computer> {
+        self.find(self.chosen.as_ref())
+    }
+
+    pub fn transcriber(&self) -> Option<&Computer> {
+        self.find(self.transcriber.as_ref())
+    }
+
+    /// Who else can transcribe, the chosen one first.
+    fn another(&self, tried: &[String]) -> Option<&Computer> {
+        self.chosen()
+            .into_iter()
+            .chain(&self.computers)
+            .find(|c| c.can_transcribe() && !tried.contains(&c.id))
+    }
 }
 
 /// How a text for the computer's cursor ended.
@@ -171,6 +241,13 @@ pub enum Cant {
 struct Job {
     place: Place,
     to: To,
+    /// Whose cursor it is for. Stays the same if someone chooses another one
+    /// meanwhile.
+    target: Option<Computer>,
+    /// The ids of those who were asked for the text, the current one last.
+    asked: Vec<String>,
+    /// Why the first of them had none.
+    problem: Option<String>,
     /// Said into a field that nothing should be remembered of.
     private: bool,
     recording: Arc<Recording>,
@@ -181,7 +258,9 @@ struct Job {
 struct Inner {
     history: History,
     settings: Settings,
-    remote: Option<Arc<Remote>>,
+    /// The connections, by the computer's id. While someone is on the screen
+    /// there is one to each, so that it's known who is there.
+    remotes: HashMap<String, Arc<Remote>>,
     /// Who is on the screen.
     places: HashSet<Place>,
     /// Counts up when someone arrives, so that an old goodbye is ignored.
@@ -242,7 +321,7 @@ impl Phone {
             inner: Mutex::new(Inner {
                 history,
                 settings,
-                remote: None,
+                remotes: HashMap::new(),
                 places: HashSet::new(),
                 arrivals: 0,
                 jobs: HashMap::new(),
@@ -270,10 +349,6 @@ impl Phone {
 
     // --- The connection ---
 
-    fn server(&self) -> Option<Server> {
-        self.0.servers.list().into_iter().next()
-    }
-
     /// Someone is on the screen and may want to speak.
     pub fn enter(&self, place: Place) {
         {
@@ -285,7 +360,7 @@ impl Phone {
         self.tell_link();
     }
 
-    /// The connection ends a little later, unless someone else needs it.
+    /// The connections end a little later, unless someone else needs them.
     pub fn leave(&self, place: Place) {
         let arrivals = {
             let mut inner = lock(&self.0.inner);
@@ -312,114 +387,130 @@ impl Phone {
         if !inner.jobs.is_empty() {
             return false;
         }
-        inner.remote = None;
+        inner.remotes.clear();
         true
     }
 
-    fn connect(&self) -> Option<Arc<Remote>> {
-        let server = self.server()?;
+    /// To every computer there is no connection to yet.
+    fn connect(&self) {
         let mut inner = lock(&self.0.inner);
-        if inner.remote.is_none() {
-            let shared = Arc::downgrade(&self.0);
-            let remote = Remote::start(
-                self.0.runtime.handle(),
-                server,
-                self.0.servers.clone(),
-                self.0.about.clone(),
-                move || {
-                    if let Some(shared) = shared.upgrade() {
-                        Phone(shared).tell_link();
-                    }
-                },
-            );
-            inner.remote = Some(Arc::new(remote));
+        for server in self.0.servers.list() {
+            inner.remotes.entry(server.id.clone()).or_insert_with(|| {
+                let shared = Arc::downgrade(&self.0);
+                Arc::new(Remote::start(
+                    self.0.runtime.handle(),
+                    server,
+                    self.0.servers.clone(),
+                    self.0.about.clone(),
+                    move || {
+                        if let Some(shared) = shared.upgrade() {
+                            Phone(shared).tell_link();
+                        }
+                    },
+                ))
+            });
         }
-        inner.remote.clone()
     }
 
     /// Tries again now instead of at the next attempt.
     pub fn reconnect(&self) {
-        let busy = {
+        {
             let mut inner = lock(&self.0.inner);
-            let busy = !inner.jobs.is_empty();
-            if !busy {
-                inner.remote = None;
+            if !inner.jobs.is_empty() {
+                return;
             }
-            busy
-        };
-        if !busy {
-            self.connect();
-            self.tell_link();
+            let connected = |r: &Remote| r.view().link == Link::Connected;
+            inner.remotes.retain(|_, remote| connected(remote));
         }
+        self.connect();
+        self.tell_link();
     }
 
     pub fn snapshot(&self) -> Snapshot {
-        let server = self.server();
-        let (settings, remote) = {
-            let inner = lock(&self.0.inner);
-            (inner.settings.clone(), inner.remote.clone())
-        };
-        let view = remote.map(|r| r.view());
-        let link = match (&server, view.as_ref().map(|v| v.link)) {
-            (None, _) => State::Unpaired,
-            (_, None | Some(Link::Connecting)) => State::Connecting,
-            (_, Some(Link::Connected)) => State::Connected,
-            (_, Some(Link::Off)) => State::Off,
-            (_, Some(Link::WrongCertificate)) => State::WrongComputer,
-            (_, Some(Link::Refused(Refusal::YouAreTooOld))) => State::PhoneTooOld,
-            (_, Some(Link::Refused(Refusal::IAmTooOld))) => State::ComputerTooOld,
-            (_, Some(Link::Refused(Refusal::NotPaired))) => State::NotPaired,
-            (_, Some(Link::Refused(_))) => State::Off,
-        };
-        let connected = link == State::Connected;
-        let status = view.map(|v| v.status).filter(|_| connected);
-        Snapshot {
-            link,
-            laptop: server.as_ref().is_some_and(|s| s.kind == Kind::Laptop),
-            computer: server.map(|s| s.name),
-            typing: status.as_ref().map(|s| s.typing).unwrap_or_default(),
-            // The version comes first, the rest a moment later.
-            no_model: status
-                .as_ref()
-                .is_some_and(|s| s.model.is_none() && s.machine != Default::default()),
-            version: status.map(|s| s.version).filter(|v| !v.is_empty()),
-            settings,
+        self.look(&lock(&self.0.inner))
+    }
+
+    fn look(&self, inner: &Inner) -> Snapshot {
+        let computers: Vec<Computer> = self
+            .0
+            .servers
+            .list()
+            .into_iter()
+            .map(|server| {
+                let view = inner.remotes.get(&server.id).map(|r| r.view());
+                Computer::new(server, view)
+            })
+            .collect();
+        let wanted = inner.settings.computer.as_ref();
+        let chosen = computers
+            .iter()
+            .find(|c| Some(&c.id) == wanted)
+            .or(computers.first())
+            .map(|c| c.id.clone());
+        let mut snapshot = Snapshot {
+            computers,
+            transcriber: chosen.clone(),
+            chosen,
+            settings: inner.settings.clone(),
             phone: self.0.about.name.clone(),
+        };
+        // While it isn't known yet whether the chosen one is there, it gets
+        // the chance. Otherwise others would step in whenever the app opens.
+        if snapshot
+            .chosen()
+            .is_some_and(|c| c.link != State::Connecting)
+            && let Some(able) = snapshot.another(&[])
+        {
+            snapshot.transcriber = Some(able.id.clone());
         }
+        snapshot
     }
 
     fn tell_link(&self) {
         self.tell(Event::Link(Box::new(self.snapshot())));
     }
 
-    /// Pairs with the computer a code came from, instead of the one before.
+    /// Pairs with the computer a code came from, next to those there are, and
+    /// chooses it.
     pub fn pair(&self, code: &str) -> Result<(), PairError> {
         let paired = client::pair(code, self.0.about.clone());
         let server = self.0.runtime.block_on(paired)?;
-        for old in self.0.servers.list() {
-            saved(self.0.servers.remove(&old.id));
-        }
+        let id = server.id.clone();
         saved(self.0.servers.put(server));
-        self.reconnect_to_another();
+        // If it was paired before, that connection has the old key.
+        let old = lock(&self.0.inner).remotes.remove(&id);
+        drop(old);
+        self.connect();
+        self.change_settings(|s| s.computer = Some(id));
         Ok(())
     }
 
-    /// Forgets the computer. It keeps listing this phone until it's removed
+    /// Forgets a computer. It keeps listing this phone until it's removed
     /// there.
-    pub fn unpair(&self) {
-        for old in self.0.servers.list() {
-            saved(self.0.servers.remove(&old.id));
-        }
-        self.reconnect_to_another();
+    pub fn unpair(&self, id: &str) {
+        let was_chosen = self.snapshot().chosen.as_deref() == Some(id);
+        saved(self.0.servers.remove(id));
+        // What is still waiting for it goes to another one or stays in the
+        // history.
+        let old = lock(&self.0.inner).remotes.remove(id);
+        drop(old);
+        let others = !self.0.servers.list().is_empty();
+        self.change_settings(|s| {
+            if was_chosen {
+                s.computer = None;
+                // Nobody chose the cursor of the next one.
+                s.to_computer &= !others;
+            }
+        });
     }
 
-    fn reconnect_to_another(&self) {
-        // Whatever is still waiting for the old one is given up, which leaves
-        // its recording in the history.
-        let old = lock(&self.0.inner).remote.take();
-        drop(old);
-        self.connect();
-        self.tell_link();
+    /// Text goes to this computer's cursor from now on. It also transcribes, if
+    /// it can.
+    pub fn choose(&self, id: &str) {
+        self.change_settings(|s| {
+            s.computer = Some(id.to_owned());
+            s.to_computer = true;
+        });
     }
 
     pub fn change_settings(&self, f: impl FnOnce(&mut Settings)) {
@@ -436,14 +527,14 @@ impl Phone {
 
     // --- Dictating ---
 
-    /// Begins a recording. It works without a connection too: the computer
-    /// may be back before the end, and otherwise the recording is kept.
+    /// Begins a recording. It works without a connection too: a computer may be
+    /// back before the end, and otherwise the recording is kept.
     pub fn start(&self, place: Place, to: To, private: bool) -> Result<u64, Cant> {
-        let remote = self.connect().ok_or(Cant::Unpaired)?;
-        let recording = Recording::new();
-        let cancel = CancelToken::new();
-        let (id, languages) = {
+        self.connect();
+        let id = {
             let mut inner = lock(&self.0.inner);
+            let now = self.look(&inner);
+            let first = now.transcriber.clone().ok_or(Cant::Unpaired)?;
             if inner.recording.is_some() {
                 return Err(Cant::Recording);
             }
@@ -457,35 +548,45 @@ impl Phone {
                 Job {
                     place,
                     to,
+                    target: now.chosen().filter(|_| to == To::Computer).cloned(),
+                    asked: vec![first],
+                    problem: None,
                     private,
-                    recording: recording.clone(),
-                    cancel: cancel.clone(),
+                    recording: Recording::new(),
+                    cancel: CancelToken::new(),
                     journal: Some(journal),
                 },
             );
-            (id, listen_for(&inner.settings.languages))
+            id
         };
         self.0.levels.clear();
-        self.request(&remote, id, recording, languages, cancel);
+        self.ask(id);
         self.tell(Event::History);
         Ok(id)
     }
 
-    fn request(
-        &self,
-        remote: &Remote,
-        id: u64,
-        recording: Arc<Recording>,
-        languages: Vec<String>,
-        cancel: CancelToken,
-    ) {
-        let phone = self.clone();
-        remote.transcribe(Request {
-            recording,
-            languages,
-            cancel,
-            answer: Box::new(move |answer| phone.answered(id, answer)),
-        });
+    /// Asks the computer whose turn it is for the text. Never while `inner` is
+    /// locked: the answer may come at once.
+    fn ask(&self, id: u64) {
+        let (remote, request) = {
+            let inner = lock(&self.0.inner);
+            let Some(job) = inner.jobs.get(&id) else {
+                return;
+            };
+            let phone = self.clone();
+            let request = Request {
+                recording: job.recording.clone(),
+                languages: listen_for(&inner.settings.languages),
+                cancel: job.cancel.clone(),
+                answer: Box::new(move |answer| phone.answered(id, answer)),
+            };
+            let remote = job.asked.last().and_then(|id| inner.remotes.get(id));
+            (remote.cloned(), request)
+        };
+        match remote {
+            Some(remote) => remote.transcribe(request),
+            None => (request.answer)(Err(Problem::Unreachable)),
+        }
     }
 
     /// What the microphone heard: 16 kHz, one channel, 16 bits.
@@ -566,20 +667,34 @@ impl Phone {
     /// Only the first answer counts, because it takes the job away.
     fn answered(&self, id: u64, answer: Answer) {
         let mut inner = lock(&self.0.inner);
-        if inner.recording == Some(id) {
-            // It gave up before the end, for example because the recording is
-            // too long for it. The microphone has nothing left to do.
-            inner.recording = None;
-        }
         let Some(mut job) = inner.jobs.remove(&id) else {
             return;
         };
+        if let Err(problem) = &answer
+            && *problem != Problem::Cancelled
+        {
+            let now = self.look(&inner);
+            let name = now
+                .find(job.asked.last())
+                .map_or("the computer", |c| c.name.as_str());
+            job.problem.get_or_insert_with(|| problem.explain(name));
+            // Any of the computers may transcribe. The recording is complete
+            // here, or still growing, so another one gets all of it.
+            if *problem != Problem::TooLong
+                && let Some(other) = now.another(&job.asked)
+            {
+                job.asked.push(other.id.clone());
+                inner.jobs.insert(id, job);
+                drop(inner);
+                return self.ask(id);
+            }
+        }
+        // If it gave up before the end, for example because the recording is
+        // too long for it, the microphone has nothing left to do.
+        inner.recording.take_if(|r| *r == id);
         let place = job.place;
         let stopped = !job.recording.is_finished();
         job.journal = None;
-        let computer = self
-            .server()
-            .map_or_else(|| "the computer".to_owned(), |s| s.name);
         let mut events = Vec::new();
         if stopped {
             events.push(Event::Stopped { id, place });
@@ -587,8 +702,8 @@ impl Phone {
         let text = match answer {
             Ok(text) => text.filter(|t| !t.trim().is_empty()),
             Err(Problem::Cancelled) => return,
-            Err(problem) => {
-                let problem = problem.explain(&computer);
+            Err(_) => {
+                let problem = job.problem.unwrap_or_default();
                 saved(inner.history.change(id, |e| {
                     e.problem = Some(problem.clone());
                     e.busy = false;
@@ -620,7 +735,10 @@ impl Phone {
             e.busy = false;
         }));
         let forget = job.private || !inner.settings.keep_history;
-        let remote = inner.remote.clone();
+        // Only the one it was meant for, whoever transcribed it.
+        let target = job.target.clone();
+        let remote = target.as_ref().and_then(|t| inner.remotes.get(&t.id));
+        let remote = remote.cloned();
         // Still a job, so that the connection stays and `typed` knows it.
         let to = job.to;
         job.private = forget;
@@ -634,6 +752,7 @@ impl Phone {
             To::History => {}
             To::Phone => self.tell(Event::Text { id, place, text }),
             To::Computer => {
+                let computer = target.map_or_else(|| "the computer".to_owned(), |t| t.name);
                 let phone = self.clone();
                 let kept = text.clone();
                 let put = move |put| phone.put(id, place, computer, kept, put);
@@ -702,32 +821,31 @@ impl Phone {
     /// Transcribes a recording that failed. The text goes into the history,
     /// because by now the cursor is somewhere else.
     pub fn again(&self, id: u64) -> Result<(), Cant> {
-        let remote = self.connect().ok_or(Cant::Unpaired)?;
-        let (recording, cancel) = (|| {
+        self.connect();
+        {
             let mut inner = lock(&self.0.inner);
+            let first = self.look(&inner).transcriber.ok_or(Cant::Unpaired)?;
             if inner.jobs.contains_key(&id) {
-                return None;
+                return Err(Cant::Recording);
             }
-            let pcm = inner.history.recording(id).ok()?;
-            let recording = Recording::complete(pcm);
-            let cancel = CancelToken::new();
+            let pcm = inner.history.recording(id).map_err(|_| Cant::Recording)?;
             inner.jobs.insert(
                 id,
                 Job {
                     place: Place::App,
                     to: To::History,
+                    target: None,
+                    asked: vec![first],
+                    problem: None,
                     private: false,
-                    recording: recording.clone(),
-                    cancel: cancel.clone(),
+                    recording: Recording::complete(pcm),
+                    cancel: CancelToken::new(),
                     journal: None,
                 },
             );
             saved(inner.history.change(id, |e| e.busy = true));
-            Some((recording, cancel))
-        })()
-        .ok_or(Cant::Recording)?;
-        let languages = listen_for(&lock(&self.0.inner).settings.languages);
-        self.request(&remote, id, recording, languages, cancel);
+        }
+        self.ask(id);
         self.tell(Event::History);
         Ok(())
     }
