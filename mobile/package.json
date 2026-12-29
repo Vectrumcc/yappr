@@ -1,7 +1,7 @@
 {
   "name": "yappr-mobile",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.1.0",
   "type": "module",
   "scripts": {
     "dots": "cd dots && cargo build --release --target wasm32-unknown-unknown && cp target/wasm32-unknown-unknown/release/yappr_dots_web.wasm ../src/dots.wasm",
