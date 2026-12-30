@@ -382,7 +382,8 @@ pub extern "system" fn Java_io_github_johannso_yappr_Typing_nativeWords<'l>(
     }
 }
 
-/// `what` is the same number as in `Typing.kt`. A place below 0 is none.
+/// `what` is the same number as in `Typing.kt`. A place below 0 is none. The
+/// field may not have said what is before the cursor.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_io_github_johannso_yappr_Typing_nativePress<'l>(
     mut env: JNIEnv<'l>,
@@ -394,7 +395,7 @@ pub extern "system" fn Java_io_github_johannso_yappr_Typing_nativePress<'l>(
     before: JString<'l>,
     time: jlong,
 ) -> jstring {
-    let before = text(&mut env, &before).unwrap_or_default();
+    let before = text(&mut env, &before);
     let press = match what {
         1 => Press::Space,
         2 => Press::Enter,
@@ -406,7 +407,10 @@ pub extern "system" fn Java_io_github_johannso_yappr_Typing_nativePress<'l>(
         }
     };
     let time = u64::try_from(time).unwrap_or_default();
-    json(&env, typing().map(|t| t.press(press, &before, time)))
+    json(
+        &env,
+        typing().map(|t| t.press(press, before.as_deref(), time)),
+    )
 }
 
 #[unsafe(no_mangle)]
@@ -416,9 +420,24 @@ pub extern "system" fn Java_io_github_johannso_yappr_Typing_nativePick<'l>(
     word: JString<'l>,
     before: JString<'l>,
 ) -> jstring {
-    let before = text(&mut env, &before).unwrap_or_default();
+    let before = text(&mut env, &before);
     let word = text(&mut env, &word);
-    json(&env, typing().zip(word).map(|(t, w)| t.pick(&w, &before)))
+    json(
+        &env,
+        typing()
+            .zip(word)
+            .map(|(t, w)| t.pick(&w, before.as_deref())),
+    )
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_johannso_yappr_Typing_nativeInsert<'l>(
+    mut env: JNIEnv<'l>,
+    _: JClass<'l>,
+    spoken: JString<'l>,
+) -> jstring {
+    let spoken = text(&mut env, &spoken);
+    json(&env, typing().zip(spoken).map(|(t, s)| t.insert(&s)))
 }
 
 /// `path` has the columns and rows a finger came by, in turns.
@@ -429,9 +448,14 @@ pub extern "system" fn Java_io_github_johannso_yappr_Typing_nativeGlide<'l>(
     path: JFloatArray<'l>,
     before: JString<'l>,
 ) -> jstring {
-    let before = text(&mut env, &before).unwrap_or_default();
+    let before = text(&mut env, &before);
     let path = points(&env, &path);
-    json(&env, typing().zip(path).map(|(t, p)| t.glide(&p, &before)))
+    json(
+        &env,
+        typing()
+            .zip(path)
+            .map(|(t, p)| t.glide(&p, before.as_deref())),
+    )
 }
 
 #[unsafe(no_mangle)]

@@ -103,7 +103,7 @@ impl Screen {
     #[track_caller]
     fn press(&mut self, press: Press) {
         self.time += 1000;
-        let now = self.typing.press(press, &self.text, self.time);
+        let now = self.typing.press(press, Some(&self.text), self.time);
         self.take(now);
         if self.slow {
             self.typing.suggestions();
@@ -142,14 +142,14 @@ impl Screen {
     #[track_caller]
     fn pick(&mut self, word: &str) {
         assert!(self.offered().iter().any(|w| w == word), "{:?}", self.bar());
-        let now = self.typing.pick(word, &self.text);
+        let now = self.typing.pick(word, Some(&self.text));
         self.take(now);
     }
 
     fn glide(&mut self, word: &str) {
         let places = Places::new(self.settings.current());
         let path: Vec<_> = word.chars().filter_map(|c| places.of(c)).collect();
-        let now = self.typing.glide(&path, &self.text);
+        let now = self.typing.glide(&path, Some(&self.text));
         self.take(now);
     }
 }
@@ -256,15 +256,39 @@ fn shift_is_for_one_letter_and_twice_for_all() {
 fn a_dictated_text_leaves_the_word_before_it_alone() {
     let mut screen = Screen::new("en", CHAT);
     screen.write("wprl");
-    let now = screen.typing.finish();
+    let now = screen.typing.insert("and this was said.");
     screen.take(now);
-    assert_eq!(screen.text, "Wprl");
-    // Then it's put behind it, and typing goes on.
-    screen.text.push_str(" and this was said.");
-    let now = screen.typing.moved(&screen.text, "", false);
-    screen.take(now);
+    assert_eq!(screen.text, "Wprl and this was said.");
     screen.write(" next");
     assert_eq!(screen.text, "Wprl and this was said. Next");
+}
+
+#[test]
+fn what_is_typed_after_a_dictated_text_stands_apart() {
+    let mut screen = Screen::new("en", CHAT);
+    let now = screen.typing.insert("This was said.");
+    screen.take(now);
+    screen.write("next");
+    assert_eq!(screen.text, "This was said. Next");
+    let now = screen.typing.insert("and this");
+    screen.take(now);
+    screen.write(", too");
+    assert_eq!(screen.text, "This was said. Next and this, too");
+}
+
+#[test]
+fn a_field_that_never_answers_can_still_be_typed_into() {
+    let mut screen = Screen::new("en", CHAT);
+    for key in "teh end. so".chars() {
+        let press = match key {
+            ' ' => Press::Space,
+            key => Press::Type(key.to_string(), None),
+        };
+        screen.time += 1000;
+        let now = screen.typing.press(press, None, screen.time);
+        screen.take(now);
+    }
+    assert_eq!(screen.text, "The end. So");
 }
 
 #[test]

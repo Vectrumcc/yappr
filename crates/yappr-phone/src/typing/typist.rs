@@ -62,6 +62,8 @@ pub struct Typist {
     space_at: Option<u64>,
     /// The space at the end came by itself.
     own_space: bool,
+    /// The text at the end was spoken, and what is typed next stands apart.
+    spoken: bool,
     undo: Option<Undo>,
     /// The last press deleted something that wasn't being written.
     deleted: bool,
@@ -88,6 +90,7 @@ impl Default for Typist {
             shift_at: None,
             space_at: None,
             own_space: false,
+            spoken: false,
             undo: None,
             deleted: false,
             kept: HashSet::new(),
@@ -164,6 +167,7 @@ impl Typist {
         self.undo = None;
         self.deleted = false;
         self.own_space = false;
+        self.spoken = false;
         self.space_at = None;
         self.settle();
     }
@@ -186,7 +190,7 @@ impl Typist {
         }
         let word = !self.word.letters.is_empty();
         let text = self.before.trim_end();
-        let open = text.len() < self.before.len() || text.is_empty();
+        let open = text.len() < self.before.len() || text.is_empty() || self.spoken;
         let capital = match self.field.capitals {
             Capitals::None => false,
             Capitals::All => true,
@@ -201,8 +205,11 @@ impl Typist {
     }
 
     /// The text field says what is before the cursor, with the word that is
-    /// being written.
-    fn look(&mut self, text: &str) {
+    /// being written. If it doesn't answer, it's what was there last.
+    fn look(&mut self, text: Option<&str>) {
+        let Some(text) = text else {
+            return;
+        };
         let word = self.word.text();
         text.strip_suffix(word.as_str())
             .unwrap_or(text)
@@ -234,7 +241,7 @@ impl Typist {
     pub fn press(
         &mut self,
         press: Press,
-        text: &str,
+        text: Option<&str>,
         time: u64,
         learned: &mut Learned,
     ) -> Vec<Edit> {
@@ -255,7 +262,14 @@ impl Typist {
         let undo = self.undo.take();
         let space_at = self.space_at.take();
         let own_space = std::mem::take(&mut self.own_space);
+        let apart = std::mem::take(&mut self.spoken) && self.field.suggest;
         let edits = match press {
+            Press::Type(text, touch) if apart && text.starts_with(char::is_alphabetic) => {
+                let space = self.commit(" ".into());
+                let mut edits = vec![space];
+                edits.extend(self.letter(&text, touch, false, learned));
+                edits
+            }
             Press::Type(text, touch) => self.letter(&text, touch, own_space, learned),
             Press::Space if !self.word.letters.is_empty() => {
                 self.space_at = Some(time);
@@ -423,7 +437,7 @@ impl Typist {
         }
     }
 
-    pub fn pick(&mut self, word: &str, text: &str, learned: &mut Learned) -> Vec<Edit> {
+    pub fn pick(&mut self, word: &str, text: Option<&str>, learned: &mut Learned) -> Vec<Edit> {
         self.look(text);
         self.undo = None;
         let typed = self.word.text();
@@ -439,12 +453,18 @@ impl Typist {
         let space = if inside { " " } else { "" };
         let edit = self.commit(format!("{space}{word} "));
         self.own_space = true;
+        self.spoken = false;
         self.space_at = None;
         self.settle();
         vec![edit]
     }
 
-    pub fn glided(&mut self, found: Vec<Found>, text: &str, learned: &mut Learned) -> Vec<Edit> {
+    pub fn glided(
+        &mut self,
+        found: Vec<Found>,
+        text: Option<&str>,
+        learned: &mut Learned,
+    ) -> Vec<Edit> {
         if found.is_empty() || !self.field.suggest {
             return Vec::new();
         }
@@ -460,6 +480,7 @@ impl Typist {
         }
         self.undo = None;
         self.own_space = false;
+        self.spoken = false;
         self.space_at = None;
         if !edits.is_empty() && self.shift != Shift::Lock {
             self.settle();
@@ -486,7 +507,7 @@ impl Typist {
     pub fn moved(&mut self, before: &str, after: &str, resume: bool) -> Vec<Edit> {
         // Android also tells about what was just typed.
         let writing = !self.word.letters.is_empty();
-        if !writing && !self.deleted && alike(before, &self.before) {
+        if resume && !writing && !self.deleted && alike(before, &self.before) {
             return Vec::new();
         }
         self.start_over(before);
@@ -526,6 +547,23 @@ impl Typist {
         let edit = self.commit(word);
         self.settle();
         vec![edit]
+    }
+
+    /// A text that was spoken, after the word that is being written.
+    pub fn insert(&mut self, text: &str) -> Vec<Edit> {
+        let mut edits = self.finish();
+        let apart = self
+            .before
+            .ends_with(|c: char| !c.is_whitespace() && !"([{\"'".contains(c))
+            && !text.starts_with(['.', ',', '!', '?', ';', ':', ')']);
+        let space = if apart && !text.is_empty() { " " } else { "" };
+        edits.push(self.commit(format!("{space}{text}")));
+        self.undo = None;
+        self.own_space = false;
+        self.space_at = None;
+        self.spoken = self.before.ends_with(|c: char| !c.is_whitespace());
+        self.settle();
+        edits
     }
 
     /// The word that was finished before the one that is being written.

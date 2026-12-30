@@ -6,16 +6,20 @@ import android.content.Intent
 import android.inputmethodservice.InputMethodService
 import android.os.Build
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
 import android.os.SystemClock
 import android.view.HapticFeedbackConstants
+import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import android.widget.LinearLayout
 import android.widget.Toast
+import androidx.core.view.WindowCompat
 import kotlin.math.roundToInt
 
 /**
@@ -25,6 +29,15 @@ import kotlin.math.roundToInt
  */
 class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Listener {
   private val main = Handler(Looper.getMainLooper())
+  /**
+   * Whoever asks a text field for its text waits for the app it's in. That may
+   * be slow, and in Yappr itself it would wait for the thread that is waiting.
+   * So all of that happens here, one key after another.
+   */
+  private val asking = HandlerThread("yappr-typing").apply { start() }
+  private val asker = Handler(asking.looper)
+  /** Held from what Rust says until it's done. Nobody waits for an app with it. */
+  private val one = Any()
   private lateinit var dictation: Dictation
   /** A line that is shown for a moment instead of the usual one. */
   private var notice: String? = null
@@ -44,10 +57,11 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
   private var page = 0
   /** [Phone.keyboard] when the keys were made. */
   private var settings = ""
-  private var writing = false
-  private var number = 0L
+  @Volatile private var writing = false
+  @Volatile private var number = 0L
   /** Where the cursor is, or -1. */
-  private var cursor = -1
+  @Volatile private var cursor = -1
+  @Volatile private var selected = false
 
   override fun onCreate() {
     super.onCreate()
@@ -82,6 +96,11 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
     keys = KeysView(this, look, this).also { root.addView(it, LinearLayout.LayoutParams(-1, -2)) }
     emoji = null
     this.root = root
+    window.window?.let {
+      // Android's own buttons are drawn on the panel, too.
+      WindowCompat.getInsetsController(it, it.decorView).isAppearanceLightNavigationBars =
+        look === Theme.light
+    }
     showKeys()
     render()
     return root
@@ -126,10 +145,15 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
 
   /** The language or another setting changed. */
   private fun reload() {
-    val text = before()
-    perform(Typing.finish())
     showKeys()
-    perform(Typing.begin(input, options, text))
+    begin(input, options)
+  }
+
+  /** Tells Rust about the field. */
+  private fun begin(input: Int, options: Int) = decide { connection, before ->
+    // A word from before isn't ours any more.
+    connection.finishComposingText()
+    Typing.begin(input, options, before ?: "")
   }
 
   private fun say(message: String) {
@@ -152,6 +176,9 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
 
   override fun onWindowShown() {
     super.onWindowShown()
+    // Views that were made while it was hidden don't know about the gesture bar.
+    // They would jump up with the first key.
+    root?.requestApplyInsets()
     setOnScreen(true)
     dictation.open()
     render()
@@ -159,26 +186,25 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
 
   override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
     super.onStartInputView(info, restarting)
-    main.removeCallbacks(lookAgain)
+    asker.removeCallbacks(lookAgain)
     input = info?.inputType ?: 0
     options = info?.imeOptions ?: 0
     field = Typing.field(input, options)
     cursor = info?.initialSelEnd ?: -1
+    selected = info != null && info.initialSelStart != info.initialSelEnd
     // Some apps start over while someone types.
     if (!restarting) {
       page = 0
       showEmoji(false)
     }
     showKeys()
-    // A word the app had from before isn't ours any more.
-    currentInputConnection?.finishComposingText()
-    perform(Typing.begin(input, options, before()))
+    begin(input, options)
     render()
   }
 
   override fun onFinishInputView(finishing: Boolean) {
-    main.removeCallbacks(lookAgain)
-    perform(Typing.finish())
+    asker.removeCallbacks(lookAgain)
+    decide(asks = false) { _, _ -> Typing.finish() }
     Typing.save()
     super.onFinishInputView(finishing)
   }
@@ -192,6 +218,7 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
 
   override fun onDestroy() {
     main.removeCallbacksAndMessages(null)
+    asking.quitSafely()
     dictation.close()
     Phone.listen(Phone.Place.KEYBOARD, null)
     setOnScreen(false)
@@ -274,46 +301,59 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
   /** What was said, at the cursor. */
   private fun type(text: String): Boolean {
     if (!onScreen || isPassword()) return false
-    val input = currentInputConnection ?: return false
+    val connection = currentInputConnection ?: return false
     // A word that is being typed stays as it is, and the text comes after it.
-    perform(Typing.finish())
-    val last = input.getTextBeforeCursor(1, 0)?.lastOrNull()
-    if (!input.commitText(Words.spaced(text, last), 1)) return false
-    perform(Typing.moved(before(), "", false))
-    return true
+    return synchronized(one) { perform(connection, Typing.insert(text)) }
   }
 
   // Typing
 
-  private fun before() = currentInputConnection?.getTextBeforeCursor(AROUND, 0)?.toString() ?: ""
+  /** Lets Rust decide with the text before the cursor, and does what it says. */
+  private fun decide(
+    asks: Boolean = true,
+    then: ((InputConnection) -> Unit)? = null,
+    ask: (InputConnection, String?) -> Typing.Now?,
+  ) {
+    // The field that is there now, even if it's another one's turn soon.
+    val connection = currentInputConnection ?: return
+    asker.post {
+      val before = if (asks) connection.getTextBeforeCursor(AROUND, 0)?.toString() else null
+      synchronized(one) { perform(connection, ask(connection, before)) }
+      then?.invoke(connection)
+    }
+  }
 
-  /** Does what Rust says, and looks for words that fit. */
-  private fun perform(now: Typing.Now?) {
-    now ?: return
-    val connection = currentInputConnection
-    if (connection != null && now.edits.isNotEmpty()) {
+  /** Does what Rust says, and looks for words that fit. False if it can't. */
+  private fun perform(connection: InputConnection, now: Typing.Now?): Boolean {
+    now ?: return false
+    var done = true
+    if (now.edits.isNotEmpty()) {
       // What Android tells about the cursor from now on is about this.
-      main.removeCallbacks(lookAgain)
+      if (!selected) asker.removeCallbacks(lookAgain)
       connection.beginBatchEdit()
       for (edit in now.edits) {
-        when (edit.what) {
+        done = when (edit.what) {
           "compose" -> connection.setComposingText(edit.text, 1)
           "commit" -> connection.commitText(edit.text, 1)
           "delete" -> connection.deleteSurroundingText(edit.count, 0)
-          "backspace" -> deleteBackward()
+          "backspace" -> deleteBackward(connection)
           "resume" -> connection.setComposingRegion(cursor - edit.count, cursor)
-        }
+          else -> true
+        } && done
       }
       connection.endBatchEdit()
     }
     writing = now.writing
     number = now.number
-    keys?.shift = now.shift
-    if (!field.suggest) {
-      suggested(emptyList())
-      return
+    main.post {
+      if (now.number != number) return@post
+      keys?.shift = now.shift
+      if (!field.suggest) suggested(emptyList())
     }
-    Typing.suggest(this) { if (it.number == number) suggested(it.words) }
+    if (field.suggest) {
+      Typing.suggest(this) { if (it.number == number) suggested(it.words) }
+    }
+    return done
   }
 
   private fun suggested(words: List<Typing.Suggestion>) {
@@ -324,7 +364,7 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
   }
 
   override fun onType(text: String, x: Float, y: Float) =
-    perform(Typing.press(Typing.Press.TYPE, text, x, y, before()))
+    decide { _, before -> Typing.press(Typing.Press.TYPE, text, x, y, before) }
 
   override fun onKey(does: Typing.Does) {
     when (does) {
@@ -332,9 +372,8 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
         press(Typing.Press.SPACE)
         turnTo(0)
       }
-      Typing.Does.ENTER -> {
-        press(Typing.Press.ENTER)
-        pressEnter()
+      Typing.Does.ENTER -> enterAction().let { action ->
+        press(Typing.Press.ENTER) { pressEnter(it, action) }
       }
       Typing.Does.DELETE -> press(Typing.Press.DELETE)
       Typing.Does.SHIFT -> press(Typing.Press.SHIFT)
@@ -347,33 +386,33 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
     }
   }
 
-  private fun press(press: Typing.Press) = perform(Typing.press(press, "", -1f, -1f, before()))
+  private fun press(press: Typing.Press, then: ((InputConnection) -> Unit)? = null) =
+    decide(then = then) { _, before -> Typing.press(press, "", -1f, -1f, before) }
 
   override fun onHoldGlobe() = showPicker()
 
-  override fun onGlide(path: FloatArray, first: String) {
-    val now = Typing.glide(path, before())
-    if (now == null || now.edits.isEmpty()) {
+  override fun onGlide(path: FloatArray, first: String) = decide { _, before ->
+    Typing.glide(path, before)?.takeIf { it.edits.isNotEmpty() }
       // It was only a careless tap.
-      onType(first, -1f, -1f)
-    } else {
-      perform(now)
-    }
+      ?: Typing.press(Typing.Press.TYPE, first, -1f, -1f, before)
   }
 
-  override fun onPick(word: String) = perform(Typing.pick(word, before()))
+  override fun onPick(word: String) = decide { _, before -> Typing.pick(word, before) }
 
-  override fun onCursor(by: Int) {
-    val connection = currentInputConnection ?: return
-    perform(Typing.finish())
-    val next = if (by < 0) connection.getTextBeforeCursor(2, 0) else connection.getTextAfterCursor(2, 0)
+  override fun onCursor(by: Int) = decide(asks = false, then = { move(it, by) }) { _, _ ->
+    Typing.finish().takeIf { writing }
+  }
+
+  private fun move(connection: InputConnection, by: Int) {
+    val next =
+      if (by < 0) connection.getTextBeforeCursor(2, 0) else connection.getTextAfterCursor(2, 0)
     if (next.isNullOrEmpty()) return
-    // Emoji are two of Java's characters, and nobody stops in between.
-    val pair = next.length == 2 && Character.isSurrogatePair(next[0], next[1])
     if (cursor < 0) {
-      sendDownUpKeyEvents(if (by < 0) KeyEvent.KEYCODE_DPAD_LEFT else KeyEvent.KEYCODE_DPAD_RIGHT)
+      key(connection, if (by < 0) KeyEvent.KEYCODE_DPAD_LEFT else KeyEvent.KEYCODE_DPAD_RIGHT)
       return
     }
+    // Emoji are two of Java's characters, and nobody stops in between.
+    val pair = next.length == 2 && Character.isSurrogatePair(next[0], next[1])
     cursor += if (pair) by * 2 else by
     connection.setSelection(cursor, cursor)
   }
@@ -384,28 +423,42 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
   ) {
     super.onUpdateSelection(oldStart, oldEnd, newStart, newEnd, wordStart, wordEnd)
     cursor = newEnd
-    main.removeCallbacks(lookAgain)
+    selected = newStart != newEnd
+    asker.removeCallbacks(lookAgain)
     val ours = writing && newStart == newEnd && wordEnd == newEnd
     // News about what was typed before may come late. What isn't corrected soon
-    // is true.
-    if (!ours) main.postDelayed(lookAgain, 120)
+    // is true. Typing never selects anything, and the next key is for all of it.
+    if (!ours) asker.postDelayed(lookAgain, if (selected) 0 else 120)
   }
 
   private val lookAgain = Runnable {
     val connection = currentInputConnection ?: return@Runnable
-    val selected = !connection.getSelectedText(0).isNullOrEmpty()
-    if (writing) connection.finishComposingText()
+    val before = connection.getTextBeforeCursor(AROUND, 0)?.toString() ?: return@Runnable
     val after = connection.getTextAfterCursor(1, 0)?.toString() ?: ""
-    perform(Typing.moved(before(), after, resume = !selected && cursor >= 0))
+    synchronized(one) {
+      if (writing) connection.finishComposingText()
+      perform(connection, Typing.moved(before, after, resume = !selected && cursor >= 0))
+    }
   }
 
-  private fun deleteBackward() {
-    val input = currentInputConnection ?: return
-    if (!input.getSelectedText(0).isNullOrEmpty()) {
-      input.commitText("", 1)
+  private fun deleteBackward(connection: InputConnection) =
+    if (selected) {
+      connection.commitText("", 1)
     } else {
       // A key press, so the app deletes what it considers one character.
-      sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
+      key(connection, KeyEvent.KEYCODE_DEL)
+    }
+
+  private fun key(connection: InputConnection, code: Int): Boolean {
+    val time = SystemClock.uptimeMillis()
+    val flags = KeyEvent.FLAG_SOFT_KEYBOARD or KeyEvent.FLAG_KEEP_TOUCH_MODE
+    return listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP).all { action ->
+      connection.sendKeyEvent(
+        KeyEvent(
+          time, SystemClock.uptimeMillis(), action, code, 0, 0,
+          KeyCharacterMap.VIRTUAL_KEYBOARD, 0, flags,
+        ),
+      )
     }
   }
 
@@ -417,12 +470,11 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
     return action.takeUnless { newline }
   }
 
-  private fun pressEnter() {
-    val action = enterAction()
+  private fun pressEnter(connection: InputConnection, action: Int?) {
     if (action == null) {
-      sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
+      key(connection, KeyEvent.KEYCODE_ENTER)
     } else {
-      currentInputConnection?.performEditorAction(action)
+      connection.performEditorAction(action)
     }
   }
 
@@ -459,8 +511,7 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
     val clip = getSystemService(ClipboardManager::class.java).primaryClip ?: return
     val text = clip.getItemAt(0)?.coerceToText(this)?.toString()
     if (text.isNullOrEmpty()) return
-    perform(Typing.finish())
-    currentInputConnection?.commitText(text, 1)
+    decide(asks = false, then = { it.commitText(text, 1) }) { _, _ -> Typing.finish() }
   }
 
   override fun onSettings() = openApp(MainActivity.EXTRA_KEYBOARD)

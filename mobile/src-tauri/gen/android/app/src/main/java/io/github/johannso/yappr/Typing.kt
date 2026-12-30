@@ -10,8 +10,9 @@ import org.json.JSONObject
 
 /**
  * The way to the keyboard's part of Rust, which decides what a key does, what
- * is suggested and what is learned (`crates/yappr-phone/src/typing`). Everything
- * here belongs to the main thread, except for what [suggest] and [save] do.
+ * is suggested and what is learned (`crates/yappr-phone/src/typing`). None of it
+ * waits for anything, and any thread may call it. `before` is the text before the
+ * cursor, or null if the field didn't answer.
  */
 object Typing {
   /** The numbers are the same in `android.rs`. */
@@ -77,7 +78,10 @@ object Typing {
     nativeSpeak((0 until locales.size()).joinToString(",") { locales[it].toLanguageTag() })
   }
 
-  fun nextLanguage() = nativeNextLanguage()
+  /** It's saved, so the answer comes later, as a change of [Phone.keyboard]. */
+  fun nextLanguage() {
+    worker.post { nativeNextLanguage() }
+  }
 
   fun field(input: Int, options: Int): Field {
     val field = JSONObject(nativeField(input, options) ?: "{}")
@@ -109,13 +113,15 @@ object Typing {
   fun begin(input: Int, options: Int, before: String) = now(nativeBegin(input, options, before))
 
   /** [x] and [y] are in columns and rows of the letters, or below 0. */
-  fun press(press: Press, text: String, x: Float, y: Float, before: String) =
+  fun press(press: Press, text: String, x: Float, y: Float, before: String?) =
     now(nativePress(press.ordinal, text, x, y, before, SystemClock.uptimeMillis()))
 
-  fun pick(word: String, before: String) = now(nativePick(word, before))
-  fun glide(path: FloatArray, before: String) = now(nativeGlide(path, before))
+  fun pick(word: String, before: String?) = now(nativePick(word, before))
+  fun glide(path: FloatArray, before: String?) = now(nativeGlide(path, before))
   fun moved(before: String, after: String, resume: Boolean) =
     now(nativeMoved(before, after, resume))
+  /** A text that was spoken. */
+  fun insert(text: String) = now(nativeInsert(text))
   fun finish() = now(nativeFinish())
 
   /** Looks for words on another thread. The first time it reads the list, too. */
@@ -155,13 +161,14 @@ object Typing {
   @JvmStatic private external fun nativeNeedsWords(): String?
   @JvmStatic private external fun nativeWords(language: String, list: ByteArray)
   @JvmStatic private external fun nativePress(
-    what: Int, key: String, x: Float, y: Float, before: String, time: Long,
+    what: Int, key: String, x: Float, y: Float, before: String?, time: Long,
   ): String?
-  @JvmStatic private external fun nativePick(word: String, before: String): String?
-  @JvmStatic private external fun nativeGlide(path: FloatArray, before: String): String?
+  @JvmStatic private external fun nativePick(word: String, before: String?): String?
+  @JvmStatic private external fun nativeGlide(path: FloatArray, before: String?): String?
   @JvmStatic private external fun nativeMoved(
     before: String, after: String, resume: Boolean,
   ): String?
+  @JvmStatic private external fun nativeInsert(text: String): String?
   @JvmStatic private external fun nativeFinish(): String?
   @JvmStatic private external fun nativeSuggestions(): String?
   @JvmStatic private external fun nativeSave()

@@ -154,18 +154,29 @@ struct Inner {
 }
 
 /// Shared by everything that types. Looking for words doesn't block it.
-pub struct Typing(Mutex<Inner>);
+pub struct Typing {
+    inner: Mutex<Inner>,
+    /// Held while the file is written, so that keys don't wait for the disk.
+    file: Mutex<()>,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 impl Typing {
     pub fn open(dir: &Path) -> Self {
-        Self(Mutex::new(Inner {
-            typist: Typist::default(),
-            learned: Learned::load(dir),
-        }))
+        Self {
+            inner: Mutex::new(Inner {
+                typist: Typist::default(),
+                learned: Learned::load(dir),
+            }),
+            file: Mutex::default(),
+        }
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&self.inner)
     }
 
     /// Someone goes into a text field. The `text` is that before the cursor.
@@ -186,23 +197,23 @@ impl Typing {
         self.lock().typist.needs_words()
     }
 
-    /// A key was pressed. `text` is that before the cursor, `time` in
-    /// milliseconds.
-    pub fn press(&self, press: Press, text: &str, time: u64) -> Now {
+    /// A key was pressed. `text` is that before the cursor, if the field said
+    /// it, `time` in milliseconds.
+    pub fn press(&self, press: Press, text: Option<&str>, time: u64) -> Now {
         let inner = &mut *self.lock();
         let edits = inner.typist.press(press, text, time, &mut inner.learned);
         inner.typist.now(edits)
     }
 
     /// Someone tapped a suggestion.
-    pub fn pick(&self, word: &str, text: &str) -> Now {
+    pub fn pick(&self, word: &str, text: Option<&str>) -> Now {
         let inner = &mut *self.lock();
         let edits = inner.typist.pick(word, text, &mut inner.learned);
         inner.typist.now(edits)
     }
 
     /// A finger glided over the letters.
-    pub fn glide(&self, path: &[Point], text: &str) -> Now {
+    pub fn glide(&self, path: &[Point], text: Option<&str>) -> Now {
         let asked = self.lock().typist.asked(&[]);
         let learned = self.lock().learned.words().clone();
         // Without the lock, since this takes longest of all.
@@ -217,6 +228,13 @@ impl Typing {
     pub fn moved(&self, before: &str, after: &str, resume: bool) -> Now {
         let mut inner = self.lock();
         let edits = inner.typist.moved(before, after, resume);
+        inner.typist.now(edits)
+    }
+
+    /// Something was spoken. It never waits for the text field.
+    pub fn insert(&self, text: &str) -> Now {
+        let mut inner = self.lock();
+        let edits = inner.typist.insert(text);
         inner.typist.now(edits)
     }
 
@@ -250,16 +268,21 @@ impl Typing {
     }
 
     pub fn forget(&self) -> anyhow::Result<()> {
+        let _file = lock(&self.file);
         self.lock().learned.forget_all()
     }
 
     /// Writes down what was learned. It waits for the disk.
     pub fn save(&self) {
-        // Locked until it's written, so that forgetting can't come in between
-        // and be undone by it.
-        let mut inner = self.lock();
-        if let Some(bytes) = inner.learned.unsaved() {
-            learned::write(inner.learned.file(), &bytes);
+        // Forgetting waits for this too, or it would be undone.
+        let _file = lock(&self.file);
+        let unsaved = {
+            let mut inner = self.lock();
+            let bytes = inner.learned.unsaved();
+            bytes.map(|b| (inner.learned.file().to_owned(), b))
+        };
+        if let Some((file, bytes)) = unsaved {
+            learned::write(&file, &bytes);
         }
     }
 }
