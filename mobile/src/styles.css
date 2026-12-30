@@ -403,6 +403,9 @@ textarea.input {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.where.few button {
+  flex-basis: 0;
+}
 .where small {
   font-size: 13px;
   opacity: 0.7;

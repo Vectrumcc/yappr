@@ -7,7 +7,6 @@ import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.text.TextUtils
 import android.view.Gravity
-import android.view.HapticFeedbackConstants
 import android.view.View
 import android.widget.HorizontalScrollView
 import android.widget.ImageButton
@@ -126,7 +125,7 @@ class EmojiSearch(
         setTextColor(look.ink)
         background = pressed()
         setOnClickListener {
-          it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+          Feel.tap(it)
           onType(sign)
         }
       }

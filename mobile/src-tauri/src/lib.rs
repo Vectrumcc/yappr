@@ -94,15 +94,15 @@ fn reconnect() -> Result<()> {
 #[tauri::command]
 fn change_settings(settings: Settings) -> Result<()> {
     phone()?.change_settings(|s| {
-        // These are only changed by `choose` and by the globe on the keyboard.
-        // The screens may still show the ones before.
+        // This one is only changed by `choose`. The screens may still show the
+        // one before.
         let computer = s.computer.take();
-        let language = s.keyboard.language.take();
+        let keyboard = std::mem::take(&mut s.keyboard);
         *s = Settings {
             computer,
             ..settings
         };
-        s.keyboard.language = language;
+        s.keyboard.keep_from(&keyboard);
     });
     Ok(())
 }

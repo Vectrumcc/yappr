@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { setup, useStatus } from "../android";
-import { Button, Dialog, Icon, Page, Row, Section, Toggle } from "../parts";
+import { Button, Choices, Dialog, Icon, Page, Row, Section, Toggle } from "../parts";
 import {
   changeSettings,
   forgetWords,
@@ -220,6 +220,33 @@ export const Keyboard = ({
           }
         />
       </div>
+
+      <Section>Height of the keys</Section>
+      <Choices
+        label="Height of the keys"
+        all={[
+          ["small", "Low"],
+          ["normal", "Normal"],
+          ["large", "High"],
+        ]}
+        chosen={keyboard.size}
+        onChoose={(size) => change({ size })}
+      />
+      <Section>Vibration</Section>
+      <Choices
+        label="Vibration"
+        all={[
+          ["off", "Off"],
+          ["phone", "Phone’s"],
+          ["light", "Light"],
+          ["strong", "Strong"],
+        ]}
+        chosen={keyboard.vibration}
+        onChoose={(vibration) => change({ vibration })}
+      />
+      <p className="soft">
+        To type with one hand, hold enter on the keyboard and slide to the hand.
+      </p>
 
       <Section>Shortcuts</Section>
       <p className="soft">

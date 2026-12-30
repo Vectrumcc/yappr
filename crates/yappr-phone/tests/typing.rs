@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 use yappr_phone::typing::{
-    Edit, KeyboardSettings, Kind, List, Now, Press, Shift, Shortcut, Typing,
+    Edit, Hand, KeyboardSettings, Kind, List, Now, Press, Shift, Shortcut, Size, Typing,
     field::Field,
     keys,
     layout::{Does, Language, Page, Places},
@@ -664,4 +664,33 @@ fn an_emoji_is_offered_for_a_word_and_takes_its_place() {
     screen.begin();
     screen.write("pizza");
     assert_ne!(screen.bar().last(), Some(&pizza));
+}
+
+#[test]
+fn the_screens_dont_undo_what_was_changed_on_the_keyboard() {
+    let on_the_keyboard = KeyboardSettings {
+        languages: vec!["de".into(), "en".into()],
+        language: Some("en".into()),
+        one_handed: true,
+        hand: Hand::Left,
+        ..Default::default()
+    };
+    let mut from_the_screen = KeyboardSettings {
+        languages: vec!["de".into(), "en".into()],
+        size: Size::Large,
+        ..Default::default()
+    };
+    from_the_screen.keep_from(&on_the_keyboard);
+    assert_eq!(from_the_screen.current(), Language::English);
+    assert!(from_the_screen.one_handed && from_the_screen.hand == Hand::Left);
+    assert_eq!(from_the_screen.size, Size::Large);
+}
+
+#[test]
+fn settings_from_before_are_still_read() {
+    let old =
+        r#"{"languages":["de"],"language":null,"correct":false,"learn":true,"number_row":true}"#;
+    let settings: KeyboardSettings = serde_json::from_str(old).unwrap();
+    assert!(!settings.correct && settings.number_row);
+    assert!(settings.together && settings.emoji && !settings.one_handed);
 }

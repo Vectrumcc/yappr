@@ -43,7 +43,42 @@ pub struct KeyboardSettings {
     pub number_row: bool,
     /// Suggest one that fits the word.
     pub emoji: bool,
+    pub size: Size,
+    pub vibration: Vibration,
+    /// The keys are narrow, for the thumb of this hand.
+    pub one_handed: bool,
+    pub hand: Hand,
     pub shortcuts: Vec<Shortcut>,
+}
+
+/// How high the keys are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Size {
+    Small,
+    #[default]
+    Normal,
+    Large,
+}
+
+/// What a finger feels with each key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Vibration {
+    Off,
+    /// Whatever the phone does for other keyboards.
+    #[default]
+    Phone,
+    Light,
+    Strong,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Hand {
+    Left,
+    #[default]
+    Right,
 }
 
 /// A few letters that stand for more, such as mfg.
@@ -64,6 +99,10 @@ impl Default for KeyboardSettings {
             learn: true,
             number_row: false,
             emoji: true,
+            size: Size::default(),
+            vibration: Vibration::default(),
+            one_handed: false,
+            hand: Hand::default(),
             shortcuts: Vec::new(),
         }
     }
@@ -105,6 +144,14 @@ impl KeyboardSettings {
         let others = self.known().into_iter().filter(|&l| l != current);
         let others = others.filter(|_| self.together);
         std::iter::once(current).chain(others).collect()
+    }
+
+    /// Takes over what is only changed on the keyboard itself. The screens may
+    /// still show what was there before.
+    pub fn keep_from(&mut self, keyboard: &Self) {
+        self.language.clone_from(&keyboard.language);
+        self.one_handed = keyboard.one_handed;
+        self.hand = keyboard.hand;
     }
 
     /// The globe was tapped.

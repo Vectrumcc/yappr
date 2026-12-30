@@ -3,13 +3,16 @@ package io.github.johannso.yappr
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Intent
+import android.content.res.ColorStateList
+import android.content.res.Configuration
+import android.graphics.drawable.RippleDrawable
 import android.inputmethodservice.InputMethodService
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
 import android.os.SystemClock
-import android.view.HapticFeedbackConstants
+import android.view.Gravity
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -18,6 +21,7 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.ExtractedTextRequest
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
+import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.Toast
 import androidx.core.view.WindowCompat
@@ -44,6 +48,8 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
   private var notice: String? = null
   private val clearNotice = Runnable { notice = null; render() }
 
+  /** Everything, with room beside the [root] when one hand types. */
+  private var frame: LinearLayout? = null
   private var root: LinearLayout? = null
   private var bar: BarView? = null
   private var keys: KeysView? = null
@@ -86,8 +92,13 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
       clipChildren = false
       clipToPadding = false
     }
+    val frame = LinearLayout(this).apply {
+      setBackgroundColor(look.panel)
+      clipChildren = false
+      clipToPadding = false
+    }
     // Room for the gesture bar where the keyboard is drawn behind it.
-    root.setOnApplyWindowInsetsListener { view, insets ->
+    frame.setOnApplyWindowInsetsListener { view, insets ->
       val bottom = if (Build.VERSION.SDK_INT >= 30) {
         insets.getInsets(android.view.WindowInsets.Type.systemBars()).bottom
       } else {
@@ -101,6 +112,7 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
     emoji = null
     search = null
     this.root = root
+    this.frame = frame
     window.window?.let {
       // Android's own buttons are drawn on the panel, too.
       WindowCompat.getInsetsController(it, it.decorView).isAppearanceLightNavigationBars =
@@ -108,13 +120,61 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
     }
     showKeys()
     render()
-    return root
+    return frame
+  }
+
+  private fun isLandscape() =
+    resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+
+  /** Puts the keys where a thumb reaches them, or lets them fill the screen. */
+  private fun arrange() {
+    val frame = frame ?: return
+    val root = root ?: return
+    val narrow = Feel.oneHanded && !isLandscape()
+    val wanted = if (!narrow) "whole" else if (Feel.left) "left" else "right"
+    if (frame.tag == wanted) return
+    frame.tag = wanted
+    frame.removeAllViews()
+    frame.addView(root, LinearLayout.LayoutParams(0, -2, if (narrow) 0.82f else 1f))
+    if (narrow) {
+      val side = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        gravity = Gravity.CENTER
+      }
+      val other = if (Feel.left) R.drawable.ic_keyboard_right else R.drawable.ic_keyboard_left
+      side.addView(sideButton(other, R.string.keyboard_other_hand) {
+        Typing.oneHanded(true, left = !Feel.left)
+      })
+      side.addView(sideButton(R.drawable.ic_keyboard_whole, R.string.keyboard_whole) {
+        Typing.oneHanded(false, Feel.left)
+      })
+      frame.addView(
+        side, if (Feel.left) 1 else 0, LinearLayout.LayoutParams(0, -1, 0.18f),
+      )
+    }
+  }
+
+  private fun sideButton(icon: Int, label: Int, onTap: () -> Unit) = ImageButton(this).apply {
+    setImageResource(icon)
+    imageTintList = ColorStateList.valueOf(look.ink2)
+    background = RippleDrawable(ColorStateList.valueOf(look.selected), null, null)
+    contentDescription = getString(label)
+    layoutParams = LinearLayout.LayoutParams(-1, dp(64))
+    setOnClickListener {
+      Feel.tap(it)
+      onTap()
+    }
   }
 
   /** The keys for this field, page and language. */
   private fun showKeys() {
     settings = Phone.keyboard
+    Feel.read(settings)
+    arrange()
     keys?.apply {
+      tools = KeysView.Tool.entries.filter {
+        it != KeysView.Tool.ONE_HAND || !isLandscape()
+      }
       keys = Typing.keys(input, options, page)
       glides = field.suggest && search == null
       previews = !isPassword()
@@ -183,7 +243,7 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
     super.onWindowShown()
     // Views that were made while it was hidden don't know about the gesture bar.
     // They would jump up with the first key.
-    root?.requestApplyInsets()
+    frame?.requestApplyInsets()
     getSystemService(ClipboardManager::class.java).addPrimaryClipChangedListener(copied)
     setOnScreen(true)
     dictation.open()
@@ -253,7 +313,7 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
   override fun onTalk(view: View, event: MotionEvent): Boolean {
     when (event.actionMasked) {
       MotionEvent.ACTION_DOWN -> {
-        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+        Feel.tap(view)
         pressedAt = SystemClock.elapsedRealtime()
         began = dictation.phase != Dictation.Phase.RECORDING &&
           !dictation.justStopped(event.eventTime) && begin()
@@ -417,6 +477,7 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
 
   override fun onTool(tool: KeysView.Tool) = when (tool) {
     KeysView.Tool.EMOJI -> showEmoji(true)
+    KeysView.Tool.ONE_HAND -> Typing.oneHanded(!Feel.oneHanded, Feel.left)
     KeysView.Tool.SWITCH -> switchKeyboard()
     KeysView.Tool.SETTINGS -> openApp(MainActivity.EXTRA_KEYBOARD)
   }

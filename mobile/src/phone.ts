@@ -26,6 +26,8 @@ export interface Keyboard {
   number_row: boolean;
   /** Suggest one that fits the word. */
   emoji: boolean;
+  size: "small" | "normal" | "large";
+  vibration: "off" | "phone" | "light" | "strong";
   shortcuts: Shortcut[];
 }
 

@@ -19,7 +19,7 @@ use yappr_dots::{Colours, Scene, Small};
 use yappr_phone::{
     Phone, Place, To,
     typing::{
-        List, Press, Typing,
+        Hand, List, Press, Typing,
         field::Field,
         keys,
         layout::{Page, Point},
@@ -309,6 +309,22 @@ pub extern "system" fn Java_io_github_johannso_yappr_Typing_nativeNextLanguage<'
 ) {
     if let Some(phone) = phone() {
         phone.change_settings(|s| s.keyboard.next());
+    }
+}
+
+/// The keys get narrow for one thumb, or wide again.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_johannso_yappr_Typing_nativeOneHanded<'l>(
+    _: JNIEnv<'l>,
+    _: JClass<'l>,
+    on: jboolean,
+    left: jboolean,
+) {
+    if let Some(phone) = phone() {
+        phone.change_settings(|s| {
+            s.keyboard.one_handed = on != 0;
+            s.keyboard.hand = if left == 0 { Hand::Right } else { Hand::Left };
+        });
     }
 }
 

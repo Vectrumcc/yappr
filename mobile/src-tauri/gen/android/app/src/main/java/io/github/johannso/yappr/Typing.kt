@@ -83,6 +83,11 @@ object Typing {
     worker.post { nativeNextLanguage() }
   }
 
+  /** Narrow keys for one thumb. The answer comes like that of [nextLanguage]. */
+  fun oneHanded(on: Boolean, left: Boolean) {
+    worker.post { nativeOneHanded(on, left) }
+  }
+
   fun field(input: Int, options: Int): Field {
     val field = JSONObject(nativeField(input, options) ?: "{}")
     return Field(
@@ -179,6 +184,7 @@ object Typing {
 
   @JvmStatic private external fun nativeSpeak(languages: String)
   @JvmStatic private external fun nativeNextLanguage()
+  @JvmStatic private external fun nativeOneHanded(on: Boolean, left: Boolean)
   @JvmStatic private external fun nativeField(input: Int, options: Int): String?
   @JvmStatic private external fun nativeKeys(input: Int, options: Int, page: Int): String?
   @JvmStatic private external fun nativeBegin(input: Int, options: Int, before: String): String?

@@ -162,6 +162,33 @@ export const Toggle = ({
   </button>
 );
 
+/** One of a few. */
+export const Choices = <T extends string>({
+  label,
+  all,
+  chosen,
+  onChoose,
+}: {
+  label: string;
+  all: readonly (readonly [T, string])[];
+  chosen: T;
+  onChoose: (one: T) => void;
+}) => (
+  <div className="where few" role="radiogroup" aria-label={label}>
+    {all.map(([value, name]) => (
+      <button
+        key={value}
+        type="button"
+        role="radio"
+        aria-checked={value === chosen}
+        onClick={() => onChoose(value)}
+      >
+        <span>{name}</span>
+      </button>
+    ))}
+  </div>
+);
+
 /** Something to know right now. */
 export const Card = ({
   title,

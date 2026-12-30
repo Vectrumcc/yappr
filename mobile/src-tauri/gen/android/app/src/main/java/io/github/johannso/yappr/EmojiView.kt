@@ -8,7 +8,6 @@ import android.graphics.drawable.RippleDrawable
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
-import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -54,7 +53,7 @@ class EmojiView(
         height = dp(44)
         background = pressed()
         setOnClickListener {
-          it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+          Feel.tap(it)
           onType((it as TextView).text.toString())
         }
       }
@@ -99,7 +98,7 @@ class EmojiView(
         gravity = Gravity.CENTER
         background = pressed()
         setOnClickListener {
-          it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+          Feel.tap(it)
           emojis.choose(at)
           popup.dismiss()
           signs.notifyDataSetChanged()
@@ -190,7 +189,7 @@ class EmojiView(
     setOnTouchListener { view, event ->
       when (event.actionMasked) {
         MotionEvent.ACTION_DOWN -> {
-          view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+          Feel.tap(view)
           onDelete()
           main.postDelayed(repeat, 400)
         }

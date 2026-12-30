@@ -8,7 +8,6 @@ import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.text.TextUtils
 import android.view.Gravity
-import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.widget.FrameLayout
@@ -80,7 +79,7 @@ class BarView(context: Context, private val look: Theme, private val on: Listene
     background = pressed(null)
     contentDescription = context.getString(label)
     setOnClickListener {
-      it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+      Feel.tap(it)
       onTap()
     }
   }
@@ -127,7 +126,7 @@ class BarView(context: Context, private val look: Theme, private val on: Listene
         setPadding(dp(16), 0, dp(16), 0)
         background = pressed(round(look.accentSoft))
         setOnClickListener {
-          it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+          Feel.tap(it)
           answer()
           onYes()
         }
@@ -167,7 +166,7 @@ class BarView(context: Context, private val look: Theme, private val on: Listene
     if (suggestion.kind != Typing.Kind.EMOJI) setPadding(dp(6), 0, dp(6), 0)
     background = pressed(if (next) round(look.accentSoft) else null)
     setOnClickListener {
-      it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+      Feel.tap(it)
       if (suggestion.kind == Typing.Kind.EMOJI) on.onPickEmoji(suggestion.text)
       else on.onPick(suggestion.text)
     }
