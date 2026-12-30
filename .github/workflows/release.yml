@@ -24,7 +24,7 @@ env:
 
 jobs:
   check:
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 10
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -51,7 +51,7 @@ jobs:
     if: github.event_name == 'push'
     needs: check
     # The archive needs a glibc at least as new as the one it's built with.
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
@@ -78,7 +78,7 @@ jobs:
   # program also runs on newer ones but not the other way round.
   packages:
     needs: check
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     container: ubuntu:22.04
     timeout-minutes: 180
     steps:
@@ -109,7 +109,7 @@ jobs:
 
   try:
     needs: [check, packages]
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -142,7 +142,7 @@ jobs:
   # or a library's, is ever near the private key.
   sign:
     needs: [archive, try]
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     permissions:
       contents: write
     steps:
@@ -180,7 +180,7 @@ jobs:
   add:
     if: github.event_name == 'workflow_dispatch'
     needs: try
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     permissions:
       contents: write
     steps:
