@@ -41,6 +41,10 @@ class KeysView(context: Context, private val look: Theme, private val on: Listen
     fun onGlide(path: FloatArray, first: String)
     /** A finger on space moves the cursor, by one or minus one. */
     fun onCursor(by: Int)
+    /** A finger slid from delete to the left, over so many words. */
+    fun onSelectWords(count: Int)
+    /** It let go there. */
+    fun onDeleteSelected()
   }
 
   /** What enter offers when it's held, the likeliest first. */
@@ -61,6 +65,8 @@ class KeysView(context: Context, private val look: Theme, private val on: Listen
     var gliding = false
     /** On space, where the cursor last moved. */
     var slid: Float? = null
+    /** On delete, over how many words it slid. */
+    var words: Int? = null
     val path = ArrayList<Float>()
   }
 
@@ -180,6 +186,9 @@ class KeysView(context: Context, private val look: Theme, private val on: Listen
       Typing.Does.SPACE -> {
         text.textSize = dp(14)
         text.color = look.ink3
+        // Two languages may be too long for it.
+        val room = (box.width() - dp(12)) / text.measureText(label(key))
+        if (room < 1) text.textSize *= room
         write(canvas, label(key), box.centerX(), box.centerY())
       }
       Typing.Does.TYPE -> {
@@ -395,6 +404,16 @@ class KeysView(context: Context, private val look: Theme, private val on: Listen
       repeat(abs(steps)) { on.onCursor(if (steps > 0) 1 else -1) }
       return
     }
+    if (key.does == Typing.Does.DELETE) {
+      if (finger.words == null && finger.x - x < dp(20)) return
+      main.removeCallbacks(repeat)
+      val words = ((finger.x - x) / dp(26)).toInt().coerceAtLeast(0)
+      if (words == finger.words) return
+      finger.words = words
+      performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+      on.onSelectWords(words)
+      return
+    }
     if (key.does != Typing.Does.TYPE) return
     finger.path += listOf(x, y)
     val away = hypot(x - finger.x, y - finger.y)
@@ -446,7 +465,10 @@ class KeysView(context: Context, private val look: Theme, private val on: Listen
         } else {
           on.onType(key.types(), -1f, -1f)
         }
-      key.does == Typing.Does.DELETE -> main.removeCallbacks(repeat)
+      key.does == Typing.Does.DELETE -> {
+        main.removeCallbacks(repeat)
+        if (finger.words != null) on.onDeleteSelected()
+      }
       key.does == Typing.Does.SHIFT || finger.slid != null -> {}
       else -> on.onKey(key.does)
     }
@@ -462,6 +484,7 @@ class KeysView(context: Context, private val look: Theme, private val on: Listen
   /** Forgets the fingers without typing anything. */
   private fun release() {
     main.removeCallbacks(repeat)
+    if (fingers.values.any { (it.words ?: 0) > 0 }) on.onSelectWords(0)
     fingers.values.forEach { main.removeCallbacksAndMessages(it) }
     fingers.clear()
   }

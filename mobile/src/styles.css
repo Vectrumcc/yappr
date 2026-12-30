@@ -642,6 +642,11 @@ textarea.input {
 .dialog .choices {
   justify-content: flex-end;
 }
+.dialog .fields {
+  display: grid;
+  gap: 10px;
+  margin: 18px 0 22px;
+}
 .toast {
   position: fixed;
   inset: auto 16px calc(82px + var(--bottom, 0px));

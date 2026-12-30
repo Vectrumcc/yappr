@@ -186,12 +186,17 @@ export const Dialog = ({
   title,
   children,
   yes,
+  look = "danger",
+  busy,
   onYes,
   onNo,
 }: {
   title: string;
   children: ReactNode;
   yes: string;
+  look?: "main" | "danger";
+  /** It can't be a yes yet. */
+  busy?: boolean;
   onYes: () => void;
   onNo: () => void;
 }) => {
@@ -205,12 +210,12 @@ export const Dialog = ({
         onClick={(e) => e.stopPropagation()}
       >
         <h1>{title}</h1>
-        <p>{children}</p>
+        {typeof children === "string" ? <p>{children}</p> : children}
         <div className="choices">
           <Button look="plain" onClick={onNo}>
             Cancel
           </Button>
-          <Button look="danger" onClick={onYes}>
+          <Button look={look} busy={busy} onClick={onYes}>
             {yes}
           </Button>
         </div>

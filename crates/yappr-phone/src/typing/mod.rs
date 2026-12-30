@@ -34,9 +34,20 @@ pub struct KeyboardSettings {
     pub languages: Vec<String>,
     /// The one of them that is on the keys now.
     pub language: Option<String>,
+    /// Words of all the languages count, whichever is on the keys.
+    pub together: bool,
     pub correct: bool,
     pub learn: bool,
     pub number_row: bool,
+    pub shortcuts: Vec<Shortcut>,
+}
+
+/// A few letters that stand for more, such as mfg.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Shortcut {
+    pub from: String,
+    pub to: String,
 }
 
 impl Default for KeyboardSettings {
@@ -44,9 +55,11 @@ impl Default for KeyboardSettings {
         Self {
             languages: Vec::new(),
             language: None,
+            together: true,
             correct: true,
             learn: true,
             number_row: false,
+            shortcuts: Vec::new(),
         }
     }
 }
@@ -79,6 +92,14 @@ impl KeyboardSettings {
             .filter(|w| known.contains(w))
             .or(known.first().copied())
             .unwrap_or(Language::English)
+    }
+
+    /// Whose words count, the one on the keys first.
+    pub fn read(&self) -> Vec<Language> {
+        let current = self.current();
+        let others = self.known().into_iter().filter(|&l| l != current);
+        let others = others.filter(|_| self.together);
+        std::iter::once(current).chain(others).collect()
     }
 
     /// The globe was tapped.
@@ -137,6 +158,8 @@ pub enum Kind {
     Typed,
     /// What space will make of it.
     Correction,
+    /// The same, but someone's own shortcut stands for it.
+    Shortcut,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -189,7 +212,7 @@ impl Typing {
         inner.typist.now(Vec::new())
     }
 
-    /// The list for the language on the keys, as `scripts/words.py` writes it.
+    /// The list of a language, as `scripts/words.py` writes it.
     pub fn read_words(&self, language: Language, list: &str) {
         let words = Arc::new(Words::read(list));
         self.lock().typist.set_words(language, words);
@@ -217,8 +240,11 @@ impl Typing {
 
     /// A finger glided over the letters.
     pub fn glide(&self, path: &[Point], text: Option<&str>) -> Now {
-        let asked = self.lock().typist.asked(&[]);
-        let learned = self.lock().learned.words().clone();
+        let (asked, learned) = {
+            let inner = self.lock();
+            let asked = inner.typist.asked(&[], inner.learned.never_suggested());
+            (asked, inner.learned.words().clone())
+        };
         // Without the lock, since this takes longest of all.
         let found = asked.glided(path, &learned);
         let inner = &mut *self.lock();
@@ -260,10 +286,19 @@ impl Typing {
                     .map(|w2| (w2.to_owned(), inner.learned.times(w, w2)))
                     .collect()
             });
-            (inner.typist.asked(&after), inner.learned.words().clone())
+            let asked = inner.typist.asked(&after, inner.learned.never_suggested());
+            (asked, inner.learned.words().clone())
         };
         let guess = asked.guess(&learned);
         self.lock().typist.set_guess(guess)
+    }
+
+    /// Someone doesn't want to see this word above the keys again.
+    pub fn never_suggest(&self, word: &str) -> Now {
+        let inner = &mut *self.lock();
+        inner.learned.never(word);
+        inner.typist.look_again();
+        inner.typist.now(Vec::new())
     }
 
     pub fn has_learned(&self) -> bool {
@@ -290,10 +325,26 @@ impl Typing {
     }
 }
 
+/// How many of Java's characters before the cursor to delete for one word, for
+/// two, and so on, as long as there are any.
+pub fn words_back(text: &str) -> Vec<usize> {
+    let mut rest = text;
+    let mut all = Vec::new();
+    while !rest.is_empty() {
+        let end = rest.trim_end();
+        let in_word = |c: char| c.is_alphanumeric() || c == '\'' || c == '’' || c == '_';
+        let word = end.ends_with(in_word);
+        let same = |c: char| !c.is_whitespace() && in_word(c) == word;
+        rest = end.trim_end_matches(same);
+        all.push(text[rest.len()..].encode_utf16().count());
+    }
+    all
+}
+
 /// The keys for a field.
 pub fn keys(field: Field, page: Page, settings: &KeyboardSettings) -> Layout {
     layout::layout(
-        settings.current(),
+        &settings.read(),
         field.kind,
         page,
         settings.number_row,

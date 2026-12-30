@@ -19,7 +19,7 @@ object Typing {
   enum class Press { TYPE, SPACE, ENTER, DELETE, SHIFT }
   enum class Does { TYPE, SHIFT, DELETE, LETTERS, SYMBOLS, MORE_SYMBOLS, GLOBE, SPACE, ENTER }
   enum class Shift { OFF, ONCE, LOCK }
-  enum class Kind { WORD, TYPED, CORRECTION }
+  enum class Kind { WORD, TYPED, CORRECTION, SHORTCUT }
 
   /** [x] and [width] are in columns. */
   class Key(
@@ -124,6 +124,14 @@ object Typing {
   fun insert(text: String) = now(nativeInsert(text))
   fun finish() = now(nativeFinish())
 
+  /** How many characters to delete for one word before the cursor, for two … */
+  fun wordsBack(before: String): List<Int> {
+    val all = JSONArray(nativeWordsBack(before) ?: "[]")
+    return all.each { all.getInt(it) }
+  }
+
+  fun neverSuggest(word: String) = now(nativeNeverSuggest(word))
+
   /** Looks for words on another thread. The first time it reads the list, too. */
   fun suggest(context: Context, done: (Suggestions) -> Unit) {
     val app = context.applicationContext
@@ -171,5 +179,7 @@ object Typing {
   @JvmStatic private external fun nativeInsert(text: String): String?
   @JvmStatic private external fun nativeFinish(): String?
   @JvmStatic private external fun nativeSuggestions(): String?
+  @JvmStatic private external fun nativeWordsBack(before: String): String?
+  @JvmStatic private external fun nativeNeverSuggest(word: String): String?
   @JvmStatic private external fun nativeSave()
 }

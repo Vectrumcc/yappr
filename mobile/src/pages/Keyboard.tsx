@@ -2,11 +2,12 @@
 
 import { useState } from "react";
 import { setup, useStatus } from "../android";
-import { Button, Dialog, Page, Row, Section, Toggle } from "../parts";
+import { Button, Dialog, Icon, Page, Row, Section, Toggle } from "../parts";
 import {
   changeSettings,
   forgetWords,
   type Keyboard as Options,
+  type Shortcut,
   type Snapshot,
 } from "../phone";
 
@@ -15,6 +16,65 @@ const LANGUAGES = [
   ["en", "English", "QWERTY"],
   ["de", "Deutsch", "QWERTZ with ä, ö and ü"],
 ] as const;
+
+/** What the keyboard takes for one word, so that it can be typed. */
+const oneWord = (text: string) =>
+  text.replace(/[^\p{L}\p{N}']/gu, "").replace(/^[^\p{L}]+/u, "");
+
+/** A few letters and what becomes of them. Without `old`, it's a new one. */
+const EditShortcut = ({
+  old,
+  taken,
+  onSave,
+  onClose,
+}: {
+  old?: Shortcut;
+  taken: string[];
+  onSave: (shortcut: Shortcut | null) => void;
+  onClose: () => void;
+}) => {
+  const [from, setFrom] = useState(old?.from ?? "");
+  const [to, setTo] = useState(old?.to ?? "");
+  const twice = taken.includes(from.toLowerCase());
+  return (
+    <Dialog
+      title={old ? "Change shortcut" : "New shortcut"}
+      yes="Save"
+      look="main"
+      busy={!from || !to.trim() || twice}
+      onNo={onClose}
+      onYes={() => onSave({ from, to: to.trim() })}
+    >
+      <div className="fields">
+        <input
+          className="input"
+          aria-label="What you type"
+          placeholder="What you type, like mfg"
+          autoCapitalize="none"
+          autoCorrect="off"
+          maxLength={30}
+          value={from}
+          onChange={(e) => setFrom(oneWord(e.target.value))}
+        />
+        <textarea
+          className="input"
+          aria-label="What it becomes"
+          placeholder="What it becomes"
+          rows={3}
+          maxLength={2000}
+          value={to}
+          onChange={(e) => setTo(e.target.value)}
+        />
+        {twice && <span className="soft">You already have this one.</span>}
+        {old && (
+          <Button look="plain" icon="delete" onClick={() => onSave(null)}>
+            Delete it
+          </Button>
+        )}
+      </div>
+    </Dialog>
+  );
+};
 
 export const Keyboard = ({
   now,
@@ -26,7 +86,10 @@ export const Keyboard = ({
   const status = useStatus();
   const [forgetting, setForgetting] = useState(false);
   const [forgotten, setForgotten] = useState(false);
+  /** The number of the shortcut that is being changed, or that of a new one. */
+  const [editing, setEditing] = useState<number | null>(null);
   const { keyboard } = now.settings;
+  const { shortcuts } = keyboard;
   const change = (part: Partial<Options>) =>
     void changeSettings(now.settings, { keyboard: { ...keyboard, ...part } });
   return (
@@ -79,9 +142,22 @@ export const Keyboard = ({
             />
           );
         })}
+        {keyboard.languages.length > 1 && (
+          <Row
+            title="Both at once"
+            below="Words of both languages, whichever keys you see"
+            right={
+              <Toggle
+                on={keyboard.together}
+                label="Both at once"
+                onChange={(together) => change({ together })}
+              />
+            }
+          />
+        )}
       </div>
       <p className="soft">
-        With both, a globe next to the space bar changes between them.
+        With both, a globe next to the space bar changes the keys.
       </p>
 
       <Section>Typing</Section>
@@ -134,6 +210,42 @@ export const Keyboard = ({
         />
       </div>
 
+      <Section>Shortcuts</Section>
+      <p className="soft">
+        Type a few letters and a space, and they become a whole text.
+      </p>
+      <div className="rows">
+        {shortcuts.map(({ from, to }, number) => (
+          <Row
+            key={from}
+            title={from}
+            below={to}
+            right={<Icon name="forward" />}
+            onClick={() => setEditing(number)}
+          />
+        ))}
+        <Row
+          title="New shortcut"
+          onClick={() => setEditing(shortcuts.length)}
+          right={<Icon name="forward" />}
+        />
+      </div>
+
+      {editing !== null && (
+        <EditShortcut
+          old={shortcuts[editing]}
+          taken={shortcuts
+            .filter((_, number) => number !== editing)
+            .map((s) => s.from.toLowerCase())}
+          onClose={() => setEditing(null)}
+          onSave={(shortcut) => {
+            const next = [...shortcuts];
+            next.splice(editing, 1, ...(shortcut ? [shortcut] : []));
+            setEditing(null);
+            change({ shortcuts: next });
+          }}
+        />
+      )}
       {forgetting && (
         <Dialog
           title="Forget learned words?"

@@ -23,6 +23,7 @@ use yappr_phone::{
         field::Field,
         keys,
         layout::{Language, Page, Point},
+        words_back,
     },
 };
 
@@ -498,4 +499,26 @@ pub extern "system" fn Java_io_github_johannso_yappr_Typing_nativeSave<'l>(
     if let Some(typing) = typing() {
         typing.save();
     }
+}
+
+/// For the words before the cursor, how many characters to delete for one, for
+/// two and so on.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_johannso_yappr_Typing_nativeWordsBack<'l>(
+    mut env: JNIEnv<'l>,
+    _: JClass<'l>,
+    before: JString<'l>,
+) -> jstring {
+    let before = text(&mut env, &before);
+    json(&env, before.map(|b| words_back(&b)))
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_johannso_yappr_Typing_nativeNeverSuggest<'l>(
+    mut env: JNIEnv<'l>,
+    _: JClass<'l>,
+    word: JString<'l>,
+) -> jstring {
+    let word = text(&mut env, &word);
+    json(&env, typing().zip(word).map(|(t, w)| t.never_suggest(&w)))
 }

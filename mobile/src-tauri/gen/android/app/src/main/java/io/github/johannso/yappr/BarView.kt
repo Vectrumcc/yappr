@@ -26,6 +26,8 @@ class BarView(context: Context, private val look: Theme, private val on: Listene
   LinearLayout(context) {
   interface Listener {
     fun onPick(word: String)
+    /** Held, because someone doesn't want to see it again. */
+    fun onHold(word: String)
     fun onPaste()
     fun onCancel()
     /** Touches on the microphone. */
@@ -53,6 +55,7 @@ class BarView(context: Context, private val look: Theme, private val on: Listene
     accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
     setOnClickListener { on.onNotice() }
   }
+  private val question = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
   @SuppressLint("ClickableViewAccessibility")
   private val talk = ImageButton(context).apply {
     setOnTouchListener { view, event -> on.onTalk(view, event) }
@@ -91,29 +94,86 @@ class BarView(context: Context, private val look: Theme, private val on: Listene
     middle.addView(words, whole())
     middle.addView(paste, FrameLayout.LayoutParams(dp(52), -1))
     middle.addView(dots, whole().apply { setMargins(dp(4), dp(4), dp(4), dp(4)) })
+    middle.addView(question, whole())
     middle.addView(notice, whole().apply { marginStart = dp(8); marginEnd = dp(8) })
     addView(middle, LayoutParams(0, dp(44), 1f))
     addView(talk, LayoutParams(dp(56), dp(44)).apply { marginStart = dp(2) })
   }
 
+  /** Asks for a yes. Whatever else is done next is a no. */
+  fun ask(text: String, yes: String, onYes: () -> Unit) {
+    question.removeAllViews()
+    question.addView(
+      TextView(context).apply {
+        this.text = text
+        textSize = 15f
+        typeface = Fonts.text(context)
+        setTextColor(look.ink)
+        maxLines = 1
+        ellipsize = TextUtils.TruncateAt.MIDDLE
+        setPadding(dp(10), 0, dp(6), 0)
+        accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+      },
+      LayoutParams(0, -2, 1f),
+    )
+    question.addView(
+      TextView(context).apply {
+        this.text = yes
+        textSize = 15f
+        typeface = Typeface.create(Fonts.text(context), Typeface.BOLD)
+        gravity = Gravity.CENTER
+        setTextColor(look.ink)
+        setPadding(dp(16), 0, dp(16), 0)
+        background = pressed(round(look.accentSoft))
+        setOnClickListener {
+          it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+          answer()
+          onYes()
+        }
+      },
+      LayoutParams(-2, dp(40)),
+    )
+    question.addView(
+      button(R.drawable.ic_keyboard_close, R.string.keyboard_no) { answer() },
+      LayoutParams(dp(44), dp(44)),
+    )
+    again()
+  }
+
+  /** The question is over. */
+  fun answer() {
+    if (question.childCount == 0) return
+    question.removeAllViews()
+    again()
+  }
+
   private fun word(suggestion: Typing.Suggestion) = TextView(context).apply {
-    text = suggestion.text
+    text = suggestion.text.replace('\n', ' ')
     textSize = 17f
     val font = Fonts.text(context)
-    typeface =
-      if (suggestion.kind == Typing.Kind.CORRECTION) Typeface.create(font, Typeface.BOLD) else font
+    val next =
+      suggestion.kind == Typing.Kind.CORRECTION || suggestion.kind == Typing.Kind.SHORTCUT
+    typeface = if (next) Typeface.create(font, Typeface.BOLD) else font
     setTextColor(if (suggestion.kind == Typing.Kind.TYPED) look.ink3 else look.ink)
     gravity = Gravity.CENTER
     maxLines = 1
     // The end of a long word says more than its beginning, which was typed.
-    ellipsize = TextUtils.TruncateAt.START
+    ellipsize = if (suggestion.kind == Typing.Kind.SHORTCUT) {
+      TextUtils.TruncateAt.END
+    } else {
+      TextUtils.TruncateAt.START
+    }
     setPadding(dp(6), 0, dp(6), 0)
-    background = pressed(
-      if (suggestion.kind == Typing.Kind.CORRECTION) round(look.accentSoft) else null,
-    )
+    background = pressed(if (next) round(look.accentSoft) else null)
     setOnClickListener {
       it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
       on.onPick(suggestion.text)
+    }
+    if (suggestion.kind == Typing.Kind.WORD || suggestion.kind == Typing.Kind.CORRECTION) {
+      setOnLongClickListener {
+        on.onHold(suggestion.text)
+        true
+      }
     }
   }
 
@@ -124,19 +184,25 @@ class BarView(context: Context, private val look: Theme, private val on: Listene
       value.forEach { words.addView(word(it), LayoutParams(0, -1, 1f)) }
     }
 
+  private var again = {}
+
   /** Draws how things are. */
   fun show(phase: Dictation.Phase, message: String?, canTalk: Boolean, canPaste: Boolean) {
+    again = { show(phase, message, canTalk, canPaste) }
     val recording = phase == Dictation.Phase.RECORDING
     val busy = phase != Dictation.Phase.IDLE
     // Whoever types on while the text is on its way sees their words.
     val listening = recording || busy && suggestions.isEmpty()
+    val asking = message == null && !listening && question.childCount > 0
+    val usual = message == null && !listening && !asking
     fun View.there(yes: Boolean) { visibility = if (yes) View.VISIBLE else View.GONE }
     cancel.there(busy)
     if (notice.text.toString() != message.orEmpty()) notice.text = message
     notice.there(message != null)
     dots.there(message == null && listening)
-    words.there(message == null && !listening && suggestions.isNotEmpty())
-    paste.there(message == null && !listening && suggestions.isEmpty() && canPaste)
+    question.there(asking)
+    words.there(usual && suggestions.isNotEmpty())
+    paste.there(usual && suggestions.isEmpty() && canPaste)
     dots.scene = when (phase) {
       Dictation.Phase.RECORDING -> DotsView.Scene.VOICE
       Dictation.Phase.WRITING -> DotsView.Scene.WRITING

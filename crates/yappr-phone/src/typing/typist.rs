@@ -2,7 +2,7 @@
 //! before it, and nothing of Android.
 
 use super::{
-    Edit, KeyboardSettings, Kind, Now, Shift, Suggestion, Suggestions,
+    Edit, KeyboardSettings, Kind, Now, Shift, Shortcut, Suggestion, Suggestions,
     field::{Capitals, Field},
     glide,
     guess::{self, For, Found, Typed, with_capital, written_like},
@@ -16,6 +16,10 @@ use std::{collections::HashSet, sync::Arc};
 const DOUBLE_TAP: u64 = 400;
 /// A longer word is none.
 const LONGEST: usize = 40;
+/// How much less likely a word is in one language when the last one was clearly
+/// in another, and how much of that is left for each one before.
+const OTHER_LANGUAGE: f32 = 12.;
+const FADES: f32 = 0.6;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Press {
@@ -49,9 +53,14 @@ pub struct Typist {
     correct: bool,
     learn: bool,
     places: Arc<Places>,
-    words: Option<(Language, Arc<Words>)>,
+    /// Whose words count, the one on the keys first.
+    languages: Vec<Language>,
+    words: Vec<(Language, Arc<Words>)>,
+    shortcuts: Vec<Shortcut>,
     /// The text before the cursor, without the word that is being written.
     before: String,
+    /// Behind the cursor there is a space or a comma already.
+    goes_on: bool,
     word: Typed,
     /// It was glided, so it's whole. What comes next begins another one.
     glided: Vec<String>,
@@ -81,8 +90,11 @@ impl Default for Typist {
             correct: true,
             learn: true,
             places: Arc::new(Places::new(Language::English)),
-            words: None,
+            languages: vec![Language::English],
+            words: Vec::new(),
+            shortcuts: Vec::new(),
             before: String::new(),
+            goes_on: false,
             word: Typed::default(),
             glided: Vec::new(),
             untouched: false,
@@ -133,29 +145,98 @@ impl Typist {
             self.language = language;
             self.places = Arc::new(Places::new(language));
         }
+        self.languages = settings.read();
+        self.words.retain(|(l, _)| settings.read().contains(l));
+        self.shortcuts.clone_from(&settings.shortcuts);
         self.field = field;
         self.correct = settings.correct && field.correct;
         self.learn = settings.learn && field.learn;
         self.kept.clear();
         self.shift = Shift::Off;
         self.shift_at = None;
+        self.goes_on = false;
         self.start_over(text);
     }
 
     pub fn set_words(&mut self, language: Language, words: Arc<Words>) {
-        self.words = Some((language, words));
+        self.words.retain(|(l, _)| *l != language);
+        self.words.push((language, words));
+        self.look_again();
+    }
+
+    /// What was found before no longer counts.
+    pub fn look_again(&mut self) {
         self.guess = None;
         self.number += 1;
     }
 
     pub fn needs_words(&self) -> Option<Language> {
-        let there = self.words.as_ref().map(|(l, _)| *l);
-        (self.field.suggest && there != Some(self.language)).then_some(self.language)
+        let there = |l: &Language| self.words.iter().any(|(w, _)| w == l);
+        let missing = self.languages.iter().find(|l| !there(l));
+        missing.copied().filter(|_| self.field.suggest)
     }
 
-    fn list(&self) -> Option<&Arc<Words>> {
-        let (language, words) = self.words.as_ref()?;
-        (*language == self.language).then_some(words)
+    /// The lists, the one of the language that is likely being written first,
+    /// with how much less likely each is than that.
+    fn lists(&self) -> Vec<List> {
+        let mut lists: Vec<(f32, List)> = self
+            .languages
+            .iter()
+            .filter_map(|l| self.words.iter().find(|(w, _)| w == l))
+            .map(|(language, words)| List {
+                language: *language,
+                words: words.clone(),
+                less: 0.,
+            })
+            .map(|list| (0., list))
+            .collect();
+        if lists.len() < 2 {
+            return lists.into_iter().map(|(_, list)| list).collect();
+        }
+        let mut says = OTHER_LANGUAGE;
+        let last = self.before.split(|c: char| !in_word(c)).rev();
+        for word in last.filter(|w| !w.is_empty()).take(8) {
+            let known: Vec<bool> = lists.iter().map(|(_, l)| knows(&l.words, word)).collect();
+            // Words of both say nothing.
+            if known.iter().filter(|k| **k).count() == 1 {
+                let only = lists.iter_mut().zip(known).find(|(_, known)| *known);
+                only.into_iter().for_each(|((all, _), _)| *all += says);
+                says *= FADES;
+            }
+        }
+        // The one on the keys stays first if there's no reason against it.
+        lists.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let most = lists[0].0;
+        lists
+            .into_iter()
+            .enumerate()
+            .map(|(at, (all, list))| List {
+                less: match at {
+                    0 => 0.,
+                    _ => 4. + most - all,
+                },
+                ..list
+            })
+            .collect()
+    }
+
+    /// What someone's own shortcut stands for.
+    fn shortcut(&self) -> Option<String> {
+        let typed = self.word.text();
+        if self.untouched || !self.glided.is_empty() || self.kept.contains(&typed) {
+            return None;
+        }
+        let small = typed.to_lowercase();
+        let meant = |s: &&Shortcut| !small.is_empty() && s.from.to_lowercase() == small;
+        let to = &self.shortcuts.iter().find(meant)?.to;
+        // At the beginning of a sentence the capital came by itself.
+        let capital =
+            typed.starts_with(char::is_uppercase) && self.field.capitals != Capitals::None;
+        Some(if capital {
+            with_capital(to)
+        } else {
+            to.clone()
+        })
     }
 
     /// Nothing is being written, and this is before the cursor.
@@ -363,10 +444,17 @@ impl Typist {
     }
 
     fn backspace(&mut self, undo: Option<Undo>, learned: &mut Learned) -> Vec<Edit> {
-        if let Some(undo) = undo.filter(|u| self.before.ends_with(&u.now)) {
+        // The field doesn't say all of a long text.
+        let there = |u: &Undo| self.before.ends_with(&u.now) || alike(&self.before, &u.now);
+        if let Some(undo) = undo.filter(there) {
             // They meant what they typed, and always will.
             self.kept.insert(undo.typed.clone());
-            if self.learn {
+            let small = undo.typed.to_lowercase();
+            let shortcut = self
+                .shortcuts
+                .iter()
+                .any(|s| s.from.to_lowercase() == small);
+            if self.learn && !shortcut {
                 learned.word(&undo.typed, true);
             }
             let gone = self.delete(&undo.now);
@@ -394,13 +482,17 @@ impl Typist {
     /// The word is over. This is where it's corrected.
     fn end_word(&mut self, after: &str, learned: &mut Learned) -> Edit {
         let typed = self.word.text();
-        let correction = if !self.glided.is_empty() || self.untouched {
+        let shortcut = self.shortcut();
+        let correction = if shortcut.is_some() {
+            shortcut
+        } else if !self.glided.is_empty() || self.untouched {
             None
         } else if let Some(guess) = self.guess.take().filter(|g| g.number == self.number) {
             guess.correction
         } else {
             // Typed faster than the suggestions came.
-            self.asked(&[]).correction(learned.words())
+            let asked = self.asked(&[], learned.never_suggested());
+            asked.correction(learned.words())
         };
         let word = correction.unwrap_or_else(|| typed.clone());
         self.remember(&word, false, learned);
@@ -417,19 +509,21 @@ impl Typist {
         if !self.learn || !letters || word.starts_with('\'') || word.ends_with('\'') {
             return;
         }
-        let Some(list) = self.list() else {
+        let lists = self.lists();
+        if lists.is_empty() {
             return;
-        };
+        }
         // At the beginning of a sentence nobody knows how it's really written.
         let spelled = |words: &Words| {
             let mut all = words.spellings(word).map(|id| words.text(id).to_owned());
             all.find(|s| s == word || with_capital(s) == word)
         };
-        let listed = spelled(list);
+        let listed = lists.iter().find_map(|l| spelled(&l.words));
         let own = spelled(learned.words());
         let word = listed.as_deref().or(own.as_deref()).unwrap_or(word);
         // In capitals it isn't another word.
-        if listed.is_none() && word.chars().count() > 1 && !knows(list, word) {
+        let known = lists.iter().any(|l| knows(&l.words, word));
+        if listed.is_none() && word.chars().count() > 1 && !known {
             learned.word(word, sure);
         }
         if let Some(before) = last_word(&self.before) {
@@ -451,8 +545,9 @@ impl Typist {
                 .before
                 .ends_with(|c: char| !c.is_whitespace() && !"([{\"'„“«".contains(c));
         let space = if inside { " " } else { "" };
-        let edit = self.commit(format!("{space}{word} "));
-        self.own_space = true;
+        let after = if self.goes_on { "" } else { " " };
+        let edit = self.commit(format!("{space}{word}{after}"));
+        self.own_space = !self.goes_on;
         self.spoken = false;
         self.space_at = None;
         self.settle();
@@ -505,6 +600,8 @@ impl Typist {
     }
 
     pub fn moved(&mut self, before: &str, after: &str, resume: bool) -> Vec<Edit> {
+        self.goes_on =
+            after.starts_with(|c: char| c.is_whitespace() && c != '\n' || ".,!?;:)".contains(c));
         // Android also tells about what was just typed.
         let writing = !self.word.letters.is_empty();
         if resume && !writing && !self.deleted && alike(before, &self.before) {
@@ -574,18 +671,23 @@ impl Typist {
 
     /// Everything a search needs, so that nobody waits for it. `after` are words
     /// that often follow the one before, and how often.
-    pub fn asked(&self, after: &[(String, u32)]) -> Asked {
+    pub fn asked(&self, after: &[(String, u32)], never: &Arc<HashSet<String>>) -> Asked {
         Asked {
             suggest: self.field.suggest,
             correct: self.correct && !self.untouched && !self.kept.contains(&self.word.text()),
-            language: self.language,
-            list: self.list().cloned(),
+            shortcut: self.shortcut(),
+            lists: self.lists(),
+            never: never.clone(),
             places: self.places.clone(),
             word: self.word.clone(),
             glided: self.glided.clone(),
             capital: self.shift != Shift::Off,
             inside: !self.before.trim_end().is_empty() && self.field.capitals != Capitals::Words,
-            after: after.to_vec(),
+            after: after
+                .iter()
+                .filter(|(word, _)| !never.contains(&word.to_lowercase()))
+                .cloned()
+                .collect(),
             number: self.number,
         }
     }
@@ -604,14 +706,24 @@ impl Typist {
     }
 }
 
+/// The words of a language.
+#[derive(Clone)]
+struct List {
+    language: Language,
+    words: Arc<Words>,
+    less: f32,
+}
+
 type Guessed = (u64, Vec<Suggestion>, Option<String>);
 
 /// A question to the lists of words.
 pub struct Asked {
     suggest: bool,
     correct: bool,
-    language: Language,
-    list: Option<Arc<Words>>,
+    shortcut: Option<String>,
+    /// The likeliest language first.
+    lists: Vec<List>,
+    never: Arc<HashSet<String>>,
     places: Arc<Places>,
     word: Typed,
     glided: Vec<String>,
@@ -634,10 +746,11 @@ fn knows(words: &Words, word: &str) -> bool {
 
 impl Asked {
     /// Two words in one, as German likes to do.
-    fn is_compound(&self, list: &Words, word: &str) -> bool {
-        if self.language != Language::German {
+    fn is_compound(&self, word: &str) -> bool {
+        let german = |l: &&List| l.language == Language::German;
+        let Some(List { words: list, .. }) = self.lists.iter().find(german) else {
             return false;
-        }
+        };
         let common = |part: &str| {
             part.chars().count() > 2 && list.spellings(part).any(|id| list.common(id) >= 60)
         };
@@ -647,11 +760,43 @@ impl Asked {
         })
     }
 
+    /// Looks through all lists at once, and leaves out what nobody wants.
+    fn all(&self, learned: &Words, look: impl Fn(&Words) -> Vec<Found> + Sync) -> Vec<Found> {
+        let look = &look;
+        let mut found = std::thread::scope(|scope| {
+            let mut lists = self.lists.iter();
+            let first = lists.next();
+            // One after the other would take twice as long with two languages.
+            let others: Vec<_> = lists
+                .map(|list| (list, scope.spawn(move || look(&list.words))))
+                .collect();
+            let mut found = first.map_or(Vec::new(), |list| look(&list.words));
+            for (list, others) in others {
+                for mut other in others.join().unwrap_or_default() {
+                    other.score -= list.less;
+                    found.push(other);
+                }
+            }
+            found
+        });
+        found.extend(look(learned));
+        found.retain(|f| !self.never.contains(&f.word.to_lowercase()));
+        found.sort_by(|a, b| b.score.total_cmp(&a.score));
+        let mut seen = HashSet::new();
+        found.retain(|f| seen.insert(f.word.clone()));
+        found
+    }
+
     fn search(&self, learned: &Words, what: For, most: usize) -> Vec<Found> {
-        let mut found = self.list.as_ref().map_or(Vec::new(), |list| {
+        // Some of them may be unwanted.
+        let most = if self.never.is_empty() {
+            most
+        } else {
+            most + 3
+        };
+        let mut found = self.all(learned, |list| {
             guess::search(list, &self.places, &self.word, what, most)
         });
-        found.extend(guess::search(learned, &self.places, &self.word, what, most));
         for found in &mut found {
             let times = self.after.iter().find(|(w, _)| *w == found.word);
             found.score += times.map_or(0., |(_, t)| 12. + 6. * (*t).min(4) as f32);
@@ -666,7 +811,7 @@ impl Asked {
     }
 
     fn correct_with(&self, learned: &Words, found: &[Found]) -> Option<String> {
-        let list = self.list.as_ref()?;
+        let first = self.lists.first()?;
         let typed = self.word.text();
         let odd = |c: char| c.is_ascii_digit() || c == '-';
         // iPhone and the like are meant.
@@ -683,22 +828,32 @@ impl Asked {
         if knows(learned, &typed) {
             return None;
         }
-        if knows(list, &typed) {
-            // Cant is a word, but hardly anyone means it.
-            let common = list.spellings(&typed).map(|id| list.common(id)).max()?;
-            let gap = i32::from(best.common) - i32::from(common);
-            return (common <= 80 && best.cost < 0.35 && gap >= 60).then_some(word);
+        // The same letters, though maybe not the same capitals.
+        let same = self.lists.iter().flat_map(|l| {
+            let ids = l.words.spellings(&typed);
+            ids.map(move |id| (l, id, f32::from(l.words.common(id)) - l.less))
+        });
+        if let Some((list, id, common)) = same.max_by(|a, b| a.2.total_cmp(&b.2)) {
+            // Cant is a word, but hardly anyone means it. Neither fur in the
+            // middle of German.
+            let gap = f32::from(best.common) - common;
+            if common <= 80. && best.cost < 0.35 && gap >= 60. {
+                return Some(word);
+            }
+            // A meeting is written like that in English, but not in German.
+            let same = written_like(list.words.text(id), &typed);
+            return Some(same).filter(|same| *same != typed && !knows(&list.words, &typed));
         }
         if best.cost < 0.01 {
             return Some(word);
         }
         // With only a letter missing or doubled, it's no compound.
-        let made = best.cost > 0.65 && self.is_compound(list, &typed);
+        let made = best.cost > 0.65 && self.is_compound(&typed);
         if typed.chars().count() < 2 || made {
             return None;
         }
         // In the middle of a sentence this is a name.
-        let name = self.language == Language::English
+        let name = first.language == Language::English
             && self.inside
             && typed.starts_with(char::is_uppercase)
             && typed.chars().any(char::is_lowercase);
@@ -710,12 +865,7 @@ impl Asked {
         if !self.suggest {
             return Vec::new();
         }
-        let mut found = self.list.as_ref().map_or(Vec::new(), |list| {
-            glide::search(list, &self.places, path, 6)
-        });
-        found.extend(glide::search(learned, &self.places, path, 3));
-        found.sort_by(|a, b| b.score.total_cmp(&a.score));
-        found
+        self.all(learned, |list| glide::search(list, &self.places, path, 6))
     }
 
     /// What goes above the keys, and what space will do.
@@ -743,7 +893,8 @@ impl Asked {
             return (self.number, next.collect(), None);
         }
         let whole = self.search(learned, For::Whole, 3);
-        let correction = self.correct_with(learned, &whole);
+        let correction = self.shortcut.clone();
+        let correction = correction.or_else(|| self.correct_with(learned, &whole));
         let mut all = self.search(learned, For::Beginning, 4);
         all.extend(whole);
         all.sort_by(|a, b| b.score.total_cmp(&a.score));
@@ -753,10 +904,13 @@ impl Asked {
             kind: Kind::Typed,
         }];
         if let Some(text) = &correction {
-            words.push(Suggestion {
-                text: text.clone(),
-                kind: Kind::Correction,
-            });
+            let kind = if self.shortcut.is_some() {
+                Kind::Shortcut
+            } else {
+                Kind::Correction
+            };
+            let text = text.clone();
+            words.push(Suggestion { text, kind });
         }
         for found in all {
             let text = written_like(&found.word, &typed);

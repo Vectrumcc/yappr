@@ -5,9 +5,10 @@ use super::words::Words;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 use yappr_link::files::write_private;
 
@@ -33,13 +34,16 @@ struct Saved {
     words: HashMap<String, Seen>,
     /// The word before, in small letters, then the one after it.
     pairs: HashMap<String, HashMap<String, Seen>>,
+    /// In small letters.
+    never: HashSet<String>,
 }
 
 pub struct Learned {
     file: PathBuf,
     saved: Saved,
     /// Those of the words that count, to search in.
-    words: std::sync::Arc<Words>,
+    words: Arc<Words>,
+    never: Arc<HashSet<String>>,
     changed: bool,
 }
 
@@ -77,6 +81,7 @@ impl Learned {
             file,
             saved,
             words: Default::default(),
+            never: Default::default(),
             changed: false,
         };
         learned.rebuild();
@@ -85,17 +90,38 @@ impl Learned {
 
     fn rebuild(&mut self) {
         let words = self.saved.words.iter().filter(|(_, s)| s.times >= ENOUGH);
-        self.words = std::sync::Arc::new(Words::new(
+        self.words = Arc::new(Words::new(
             words.map(|(word, seen)| (word.as_str(), common(*seen), false)),
         ));
+        self.never = Arc::new(self.saved.never.clone());
     }
 
-    pub fn words(&self) -> &std::sync::Arc<Words> {
+    pub fn words(&self) -> &Arc<Words> {
         &self.words
     }
 
+    /// In small letters.
+    pub fn never_suggested(&self) -> &Arc<HashSet<String>> {
+        &self.never
+    }
+
+    /// Forgets a word and never suggests it again, wherever it's from. Typing it
+    /// often enough brings an own one back.
+    pub fn never(&mut self, word: &str) {
+        let small = word.to_lowercase();
+        self.changed = true;
+        self.saved.words.retain(|w, _| w.to_lowercase() != small);
+        self.saved.pairs.remove(&small);
+        for after in self.saved.pairs.values_mut() {
+            after.retain(|w, _| w.to_lowercase() != small);
+        }
+        self.saved.pairs.retain(|_, after| !after.is_empty());
+        self.saved.never.insert(small);
+        self.rebuild();
+    }
+
     pub fn is_empty(&self) -> bool {
-        self.saved.words.is_empty() && self.saved.pairs.is_empty()
+        self.saved.words.is_empty() && self.saved.pairs.is_empty() && self.saved.never.is_empty()
     }
 
     fn tick(&mut self) -> u64 {
@@ -112,6 +138,9 @@ impl Learned {
         seen.times = (seen.times + 1).max(if sure { ENOUGH } else { 0 });
         seen.last = last;
         let counts = before < ENOUGH && seen.times >= ENOUGH;
+        if counts {
+            self.saved.never.remove(&word.to_lowercase());
+        }
         let words = self.saved.words.iter().map(|(w, s)| (w.clone(), *s));
         let old = make_room(words, MOST_WORDS);
         for word in &old {
@@ -215,6 +244,22 @@ mod tests {
         }
         assert_eq!(learned.after("good"), ["morning", "evening"]);
         assert!(learned.after("bad").is_empty());
+    }
+
+    #[test]
+    fn a_word_nobody_wants_is_gone_until_its_typed_again() {
+        let mut learned = nothing();
+        learned.word("Wprld", true);
+        learned.pair("the", "Wprld");
+        learned.never("wprld");
+        assert_eq!(learned.words().spellings("wprld").count(), 0);
+        assert!(learned.after("the").is_empty());
+        assert!(learned.never_suggested().contains("wprld"));
+        for _ in 0..ENOUGH {
+            learned.word("Wprld", false);
+        }
+        assert_eq!(learned.words().spellings("wprld").count(), 1);
+        assert!(learned.never_suggested().is_empty());
     }
 
     #[test]

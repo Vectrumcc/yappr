@@ -19,9 +19,17 @@ export interface Keyboard {
   languages: string[];
   /** The one on the keys. Only the keyboard changes it. */
   language: string | null;
+  /** Words of both count, whichever is on the keys. */
+  together: boolean;
   correct: boolean;
   learn: boolean;
   number_row: boolean;
+  shortcuts: Shortcut[];
+}
+
+export interface Shortcut {
+  from: string;
+  to: string;
 }
 
 export interface Settings {

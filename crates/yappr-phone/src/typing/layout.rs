@@ -221,14 +221,16 @@ fn pin() -> Layout {
     }
 }
 
-/// `several` languages have a globe to change between them.
+/// `several` languages have a globe to change between them. The space bar names
+/// those whose words count, the one on the keys first.
 pub fn layout(
-    language: Language,
+    languages: &[Language],
     kind: Kind,
     page: Page,
     number_row: bool,
     several: bool,
 ) -> Layout {
+    let language = languages.first().copied().unwrap_or(Language::English);
     match kind {
         Kind::Number | Kind::Phone => return pad(kind),
         Kind::Pin => return pin(),
@@ -309,9 +311,14 @@ pub fn layout(
         _ => typed(",", &["'", "\"", "-", ";", ":"]),
     });
     let rest = columns - last.iter().map(|k| k.width).sum::<f32>() - 2.5;
-    let name = if several { language.name() } else { "" };
-    let mut space = key(Does::Space, name, &[], rest);
-    space.upper = name.to_owned();
+    let names: Vec<&str> = languages.iter().map(|l| l.name()).collect();
+    let name = if several {
+        names.join(" · ")
+    } else {
+        String::new()
+    };
+    let mut space = key(Does::Space, &name, &[], rest);
+    space.upper = name;
     last.push(space);
     last.push(match (kind, language) {
         (Kind::Email | Kind::Web, Language::German) => typed(".", &[".de", ".com", ".org", ".net"]),
@@ -345,7 +352,7 @@ pub struct Places(Vec<(char, Point)>);
 
 impl Places {
     pub fn new(language: Language) -> Self {
-        let layout = layout(language, Kind::Text, Page::Letters, false, false);
+        let layout = layout(&[language], Kind::Text, Page::Letters, false, false);
         let rows = layout.rows.iter().enumerate().take(3);
         Self(
             rows.flat_map(|(y, row)| row.iter().map(move |key| (y, key)))
@@ -405,7 +412,7 @@ mod tests {
             ] {
                 for page in 0..3 {
                     for more in [false, true] {
-                        let l = layout(language, kind, Page::from_number(page), more, more);
+                        let l = layout(&[language], kind, Page::from_number(page), more, more);
                         for row in &l.rows {
                             assert!(row[0].x > -0.01, "{kind:?} {page}");
                             let mut end = row[0].x;
@@ -428,7 +435,7 @@ mod tests {
     fn digits_are_on_the_letters_unless_they_have_a_row() {
         let hold = |number_row| {
             let l = layout(
-                Language::German,
+                &[Language::German],
                 Kind::Text,
                 Page::Letters,
                 number_row,

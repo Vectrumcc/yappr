@@ -15,6 +15,7 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.ExtractedTextRequest
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import android.widget.LinearLayout
@@ -364,6 +365,7 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
   private fun suggested(words: List<Typing.Suggestion>) {
     val bar = bar ?: return
     if (words.isEmpty() && bar.suggestions.isEmpty()) return
+    bar.answer()
     bar.suggestions = words
     render()
   }
@@ -409,6 +411,46 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
   }
 
   override fun onPick(word: String) = decide { _, before -> Typing.pick(word, before) }
+
+  override fun onHold(word: String) {
+    val bar = bar ?: return
+    val yes = getString(R.string.keyboard_never_yes)
+    bar.ask(getString(R.string.keyboard_never, word), yes) {
+      decide(asks = false) { _, _ -> Typing.neverSuggest(word) }
+      // The file has it at once, even if the keyboard is never closed properly.
+      Typing.save()
+    }
+  }
+
+  /** Where the text ended when a finger slid from delete, and [Typing.wordsBack]. */
+  private class Back(val end: Int, val words: List<Int>) {
+    var chosen = 0
+  }
+
+  /** Belongs to [asker]. */
+  private var back: Back? = null
+
+  /** Shows what goes away, so that nobody deletes too much. */
+  override fun onSelectWords(count: Int) = decide(asks = false, then = { connection ->
+    val back = back ?: lookBack(connection).also { back = it }
+    back.chosen = if (count == 0) 0 else back.words.getOrNull(count - 1) ?: back.words.lastOrNull() ?: 0
+    if (back.end >= 0) connection.setSelection(back.end - back.chosen, back.end)
+  }) { _, _ -> Typing.finish() }
+
+  private fun lookBack(connection: InputConnection): Back {
+    // Android's news about the letter that was just deleted may still be on the way.
+    val now = connection.getExtractedText(ExtractedTextRequest(), 0)
+    val before = connection.getTextBeforeCursor(MOST_DELETED, 0)?.toString() ?: ""
+    return Back(now?.let { it.startOffset + it.selectionEnd } ?: cursor, Typing.wordsBack(before))
+  }
+
+  override fun onDeleteSelected() = decide(asks = false, then = { connection ->
+    back?.takeIf { it.chosen > 0 }?.let {
+      if (it.end >= 0) connection.commitText("", 1)
+      else connection.deleteSurroundingText(it.chosen, 0)
+    }
+    back = null
+  }) { _, _ -> null }
 
   override fun onCursor(by: Int) = decide(asks = false, then = { move(it, by) }) { _, _ ->
     Typing.finish().takeIf { writing }
@@ -553,6 +595,8 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
     private const val TAP = 350L
     /** How much text before the cursor Rust gets to see. */
     private const val AROUND = 64
+    /** So much can go away in one slide. */
+    private const val MOST_DELETED = 1000
     /** After that, it's not offered any more. */
     private const val CLIP_IS_NEW = 5 * 60 * 1000L
 

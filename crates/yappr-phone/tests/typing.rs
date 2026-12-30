@@ -2,9 +2,11 @@
 
 use std::path::PathBuf;
 use yappr_phone::typing::{
-    Edit, KeyboardSettings, Kind, Now, Press, Shift, Typing,
+    Edit, KeyboardSettings, Kind, Now, Press, Shift, Shortcut, Typing,
     field::Field,
-    layout::{Language, Places},
+    keys,
+    layout::{Does, Language, Page, Places},
+    words_back,
 };
 
 const CHAT: u32 = 0x4041;
@@ -41,7 +43,7 @@ impl Screen {
         let mut screen = Self {
             typing: Typing::open(dir),
             settings: KeyboardSettings {
-                languages: vec![language.to_owned()],
+                languages: language.split(' ').map(str::to_owned).collect(),
                 ..Default::default()
             },
             field: Field::from_android(input, options),
@@ -52,13 +54,17 @@ impl Screen {
             slow: false,
         };
         screen.begin();
-        if let Some(language) = screen.typing.needs_words() {
+        screen.read();
+        screen
+    }
+
+    fn read(&mut self) {
+        while let Some(language) = self.typing.needs_words() {
             let file = format!("words/{}.txt", language.code());
             let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(file);
             let list = std::fs::read_to_string(file).unwrap();
-            screen.typing.read_words(language, &list);
+            self.typing.read_words(language, &list);
         }
-        screen
     }
 
     fn begin(&mut self) {
@@ -473,4 +479,163 @@ fn deleting_a_space_goes_back_into_the_word() {
     let now = screen.typing.moved(&screen.text, "", true);
     screen.take(now);
     assert_eq!(screen.word, Some(4));
+}
+
+#[test]
+fn two_languages_can_be_mixed() {
+    let mut screen = Screen::new("de en", CHAT);
+    screen.write("das haus ist nciht fuer dich. sorry, i dont know what teh problem is. ");
+    assert_eq!(
+        screen.text,
+        "Das Haus ist nicht für dich. Sorry, I don't know what the problem is. "
+    );
+    screen.write("ich habe das restaurant vergessn. ");
+    assert!(
+        screen.text.ends_with("Ich habe das Restaurant vergessen. "),
+        "{}",
+        screen.text
+    );
+}
+
+#[test]
+fn the_language_on_the_keys_is_the_only_one_if_wanted() {
+    let mut screen = Screen::new("de en", CHAT);
+    screen.settings.together = false;
+    screen.begin();
+    screen.write("das haus ist wihtout ");
+    assert!(!screen.text.ends_with("without "), "{}", screen.text);
+    screen.settings.together = true;
+    screen.begin();
+    screen.read();
+    screen.write("what is this wihtout ");
+    assert!(screen.text.ends_with("without "), "{}", screen.text);
+}
+
+#[test]
+fn the_space_bar_names_the_languages() {
+    let name = |together| {
+        let settings = KeyboardSettings {
+            languages: vec!["de".into(), "en".into()],
+            language: Some("en".into()),
+            together,
+            ..Default::default()
+        };
+        let keys = keys(Field::from_android(CHAT, 0), Page::Letters, &settings);
+        let mut all = keys.rows.into_iter().flatten();
+        all.find(|k| k.does == Does::Space).unwrap().text
+    };
+    assert_eq!(name(true), "English · Deutsch");
+    assert_eq!(name(false), "English");
+}
+
+#[test]
+fn own_shortcuts_become_what_they_stand_for() {
+    let mut screen = Screen::new("de", CHAT);
+    let long = format!(
+        "mit freundlichen Grüßen\nJoni {}",
+        "und so weiter ".repeat(9)
+    );
+    screen.settings.shortcuts = vec![
+        Shortcut {
+            from: "mfg".into(),
+            to: long.clone(),
+        },
+        Shortcut::default(),
+    ];
+    screen.begin();
+    screen.write("mfg");
+    let capital = long.replacen('m', "M", 1);
+    assert_eq!(screen.bar()[1], (capital.clone(), Kind::Shortcut));
+    screen.write(" ");
+    assert_eq!(screen.text, format!("{capital} "));
+    screen.write("<");
+    assert_eq!(screen.text, "Mfg", "delete brings it back");
+    screen.write(" also mfg.");
+    assert_eq!(screen.text, format!("Mfg also {long}."));
+    screen.write(" ");
+    assert!(!screen.typing.has_learned() || screen.typing.suggestions().words.is_empty());
+}
+
+#[test]
+fn a_long_shortcut_can_be_undone_though_the_field_tells_only_its_end() {
+    let mut screen = Screen::new("en", CHAT);
+    let to = "All the best from me and everyone else who lives in this house, really";
+    screen.settings.shortcuts = vec![Shortcut {
+        from: "atb".into(),
+        to: to.into(),
+    }];
+    screen.begin();
+    screen.write("hello. atb ");
+    let end: String = screen.text.chars().skip(screen.text.len() - 64).collect();
+    let now = screen.typing.press(Press::Delete, Some(&end), 1);
+    screen.take(now);
+    assert_eq!(screen.text, "Hello. Atb");
+}
+
+#[test]
+fn an_unwanted_word_is_never_offered_again() {
+    let mut screen = Screen::new("en", CHAT);
+    screen.write("see you tomorr");
+    assert!(screen.offered().contains(&"tomorrow".to_owned()));
+    screen.typing.never_suggest("tomorrow");
+    assert!(!screen.offered().contains(&"tomorrow".to_owned()));
+    screen.write(" ");
+    assert!(!screen.text.contains("tomorrow"), "{}", screen.text);
+}
+
+#[test]
+fn a_word_picked_in_the_middle_brings_no_second_space() {
+    for (after, wanted) in [
+        (" again", "Say world"),
+        (", ok", "Say world"),
+        ("", "Say world "),
+    ] {
+        let mut screen = Screen::new("en", CHAT);
+        screen.text = "Say wprld".into();
+        let now = screen.typing.moved(&screen.text, after, true);
+        screen.take(now);
+        screen.pick("world");
+        assert_eq!(screen.text, wanted, "before {after:?}");
+    }
+}
+
+#[test]
+fn whole_words_are_counted_backwards() {
+    let after = |text: &str| {
+        let text16: Vec<u16> = text.encode_utf16().collect();
+        let left = |n: usize| String::from_utf16(&text16[..text16.len() - n]).unwrap();
+        words_back(text).into_iter().map(left).collect::<Vec<_>>()
+    };
+    assert_eq!(after("I don't know"), ["I don't ", "I ", ""]);
+    assert_eq!(after("so, ok?! "), ["so, ok", "so, ", "so", ""]);
+    assert_eq!(after("great 👍🏽"), ["great ", ""]);
+    assert!(after("").is_empty());
+}
+
+/// `cargo test --release -p yappr-phone --test typing -- --ignored --nocapture`
+#[test]
+#[ignore = "measures"]
+fn how_long_two_languages_take() {
+    let mut screen = Screen::new("de en", CHAT);
+    for word in [
+        "t",
+        "sch",
+        "becuase",
+        "unverstaendlihc",
+        "internationalisatoin",
+    ] {
+        let mut slowest = std::time::Duration::ZERO;
+        for letter in word.chars() {
+            screen.write(&letter.to_string());
+            let start = std::time::Instant::now();
+            screen.typing.suggestions();
+            slowest = slowest.max(start.elapsed());
+        }
+        let start = std::time::Instant::now();
+        screen.write(" ");
+        println!("{word}: {slowest:?}, space {:?}", start.elapsed());
+        let start = std::time::Instant::now();
+        screen.glide("unterstützung");
+        println!("  gliding {:?}", start.elapsed());
+    }
 }
