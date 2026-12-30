@@ -17,6 +17,7 @@ import android.view.MotionEvent
 import android.view.View
 import androidx.core.view.ViewCompat
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat.AccessibilityActionCompat
 import androidx.customview.widget.ExploreByTouchHelper
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -43,10 +44,10 @@ class KeysView(context: Context, private val look: Theme, private val on: Listen
   }
 
   /** What enter offers when it's held, the likeliest first. */
-  enum class Tool(val icon: Int) {
-    EMOJI(R.drawable.ic_keyboard_emoji),
-    SWITCH(R.drawable.ic_keyboard_keyboard),
-    SETTINGS(R.drawable.ic_keyboard_settings),
+  enum class Tool(val icon: Int, val label: Int) {
+    EMOJI(R.drawable.ic_keyboard_emoji, R.string.keyboard_emoji),
+    SWITCH(R.drawable.ic_keyboard_keyboard, R.string.keyboard_switch),
+    SETTINGS(R.drawable.ic_keyboard_settings, R.string.keyboard_settings),
   }
 
   /** One of those that are shown above a held key: an accent or a tool. */
@@ -521,10 +522,20 @@ class KeysView(context: Context, private val look: Theme, private val on: Listen
       node.contentDescription = found?.let { name(it.second) } ?: ""
       node.className = "android.widget.Button"
       node.addAction(AccessibilityNodeInfoCompat.ACTION_CLICK)
+      if (found?.second?.does == Typing.Does.ENTER) {
+        // Nobody can slide to them without seeing them.
+        Tool.entries.forEach {
+          node.addAction(AccessibilityActionCompat(it.label, context.getString(it.label)))
+        }
+      }
       node.setBoundsInParent(bounds)
     }
 
     override fun onPerformActionForVirtualView(id: Int, action: Int, more: Bundle?): Boolean {
+      Tool.entries.find { it.label == action }?.let {
+        on.onTool(it)
+        return true
+      }
       if (action != AccessibilityNodeInfoCompat.ACTION_CLICK) return false
       val (_, key) = at(id) ?: return false
       if (key.does == Typing.Does.TYPE) on.onType(key.types(), -1f, -1f) else on.onKey(key.does)

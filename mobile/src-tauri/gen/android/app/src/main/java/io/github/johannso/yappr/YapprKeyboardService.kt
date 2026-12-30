@@ -179,6 +179,7 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
     // Views that were made while it was hidden don't know about the gesture bar.
     // They would jump up with the first key.
     root?.requestApplyInsets()
+    getSystemService(ClipboardManager::class.java).addPrimaryClipChangedListener(copied)
     setOnScreen(true)
     dictation.open()
     render()
@@ -212,12 +213,14 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
 
   override fun onWindowHidden() {
     super.onWindowHidden()
+    getSystemService(ClipboardManager::class.java).removePrimaryClipChangedListener(copied)
     setOnScreen(false)
     notice = null
     dictation.close()
   }
 
   override fun onDestroy() {
+    getSystemService(ClipboardManager::class.java).removePrimaryClipChangedListener(copied)
     main.removeCallbacksAndMessages(null)
     asking.quitSafely()
     dictation.close()
@@ -394,9 +397,9 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
   override fun onHoldGlobe() = showPicker()
 
   override fun onTool(tool: KeysView.Tool) = when (tool) {
-    KeysView.Tool.EMOJI -> onEmoji()
-    KeysView.Tool.SWITCH -> onSwitch()
-    KeysView.Tool.SETTINGS -> onSettings()
+    KeysView.Tool.EMOJI -> showEmoji(true)
+    KeysView.Tool.SWITCH -> switchKeyboard()
+    KeysView.Tool.SETTINGS -> openApp(MainActivity.EXTRA_KEYBOARD)
   }
 
   override fun onGlide(path: FloatArray, first: String) = decide { _, before ->
@@ -488,8 +491,6 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
 
   // Tools
 
-  override fun onEmoji() = showEmoji(true)
-
   private fun showEmoji(show: Boolean) {
     val root = root ?: return
     val keys = keys ?: return
@@ -506,6 +507,9 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
     ).also { root.addView(it, LinearLayout.LayoutParams(-1, height)) }
   }
 
+  /** Someone copied something, so there may be a button to paste it now. */
+  private val copied = ClipboardManager.OnPrimaryClipChangedListener { render() }
+
   /** Whether there is a text to paste, without looking at it. */
   private fun clip(): ClipDescription? {
     val clipboard = getSystemService(ClipboardManager::class.java)
@@ -521,9 +525,6 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
     if (text.isNullOrEmpty()) return
     decide(asks = false, then = { it.commitText(text, 1) }) { _, _ -> Typing.finish() }
   }
-
-  override fun onSettings() = openApp(MainActivity.EXTRA_KEYBOARD)
-  override fun onSwitch() = switchKeyboard()
 
   private fun switchKeyboard() {
     val switched = Build.VERSION.SDK_INT >= 28 && switchToPreviousInputMethod()

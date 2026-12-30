@@ -18,18 +18,15 @@ import android.widget.TextView
 import kotlin.math.roundToInt
 
 /**
- * The bar above the keys: words to tap, tools when there are none, and the
- * microphone. While someone speaks, it shows the dots.
+ * The bar above the keys: words to tap, or a button to paste when there are
+ * none, and the microphone. While someone speaks, it shows the dots.
  */
 @SuppressLint("ViewConstructor")
 class BarView(context: Context, private val look: Theme, private val on: Listener) :
   LinearLayout(context) {
   interface Listener {
     fun onPick(word: String)
-    fun onEmoji()
     fun onPaste()
-    fun onSettings()
-    fun onSwitch()
     fun onCancel()
     /** Touches on the microphone. */
     fun onTalk(view: View, event: MotionEvent): Boolean
@@ -42,8 +39,9 @@ class BarView(context: Context, private val look: Theme, private val on: Listene
     on.onCancel()
   }
   private val words = LinearLayout(context)
-  private val tools = LinearLayout(context)
-  private val paste: View
+  private val paste = button(R.drawable.ic_keyboard_paste, R.string.keyboard_paste) {
+    on.onPaste()
+  }
   private val dots = DotsView(context, look)
   private val notice = TextView(context).apply {
     textSize = 14f
@@ -88,23 +86,10 @@ class BarView(context: Context, private val look: Theme, private val on: Listene
     setPadding(dp(2), dp(2), dp(2), dp(2))
     addView(cancel, LayoutParams(dp(44), dp(44)))
 
-    paste = button(R.drawable.ic_keyboard_paste, R.string.keyboard_paste) { on.onPaste() }
-    val each = LayoutParams(dp(52), dp(44))
-    tools.addView(button(R.drawable.ic_keyboard_emoji, R.string.keyboard_emoji) { on.onEmoji() }, each)
-    tools.addView(paste, LayoutParams(each))
-    tools.addView(
-      button(R.drawable.ic_keyboard_settings, R.string.keyboard_settings) { on.onSettings() },
-      LayoutParams(each),
-    )
-    tools.addView(
-      button(R.drawable.ic_keyboard_keyboard, R.string.keyboard_switch) { on.onSwitch() },
-      LayoutParams(each),
-    )
-
     val middle = FrameLayout(context)
     val whole = { FrameLayout.LayoutParams(-1, -1) }
     middle.addView(words, whole())
-    middle.addView(tools, whole())
+    middle.addView(paste, FrameLayout.LayoutParams(dp(52), -1))
     middle.addView(dots, whole().apply { setMargins(dp(4), dp(4), dp(4), dp(4)) })
     middle.addView(notice, whole().apply { marginStart = dp(8); marginEnd = dp(8) })
     addView(middle, LayoutParams(0, dp(44), 1f))
@@ -151,8 +136,7 @@ class BarView(context: Context, private val look: Theme, private val on: Listene
     notice.there(message != null)
     dots.there(message == null && listening)
     words.there(message == null && !listening && suggestions.isNotEmpty())
-    tools.there(message == null && !listening && suggestions.isEmpty())
-    paste.there(canPaste)
+    paste.there(message == null && !listening && suggestions.isEmpty() && canPaste)
     dots.scene = when (phase) {
       Dictation.Phase.RECORDING -> DotsView.Scene.VOICE
       Dictation.Phase.WRITING -> DotsView.Scene.WRITING
