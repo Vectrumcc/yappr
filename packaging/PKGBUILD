@@ -4,7 +4,7 @@
 #
 # Versions installed this way are updated by pacman, not by Yappr itself.
 pkgname=yappr
-pkgver=1.2.0
+pkgver=1.3.0
 pkgrel=1
 pkgdesc="Push-to-talk dictation for Linux, on one computer or several"
 arch=(x86_64)

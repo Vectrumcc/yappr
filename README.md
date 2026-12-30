@@ -114,7 +114,7 @@ scripts/package.sh
 ```
 
 ```bash
-dist/yappr-1.2.0/install.sh
+dist/yappr-1.3.0/install.sh
 ```
 
 For the graphics card, whichever way you choose, install its Vulkan driver as
