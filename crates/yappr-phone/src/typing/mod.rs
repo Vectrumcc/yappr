@@ -98,6 +98,9 @@ pub enum Edit {
     Compose { text: String },
     /// This replaces the word that is being written, and is final.
     Commit { text: String },
+    /// The word that is being written stays as it is, and is final. Android may
+    /// have done that already, and then this changes nothing.
+    Finish,
     /// So many of Java's characters before the cursor go away.
     Delete { count: usize },
     /// What the delete key of a real keyboard does.

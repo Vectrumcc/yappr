@@ -544,9 +544,10 @@ impl Typist {
         }
         let word = self.word.text();
         self.undo = None;
-        let edit = self.commit(word);
+        // Not to be written again: whoever closes the keyboard would get it twice.
+        self.commit(word);
         self.settle();
-        vec![edit]
+        vec![Edit::Finish]
     }
 
     /// A text that was spoken, after the word that is being written.

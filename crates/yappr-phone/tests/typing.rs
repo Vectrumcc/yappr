@@ -81,6 +81,7 @@ impl Screen {
                     self.text.replace_range(start.., &text);
                     self.word = None;
                 }
+                Edit::Finish => self.word = None,
                 Edit::Delete { count } => {
                     assert_eq!(self.word, None, "a word is being written");
                     for _ in 0..count {
@@ -274,6 +275,22 @@ fn what_is_typed_after_a_dictated_text_stands_apart() {
     screen.take(now);
     screen.write(", too");
     assert_eq!(screen.text, "This was said. Next and this, too");
+}
+
+#[test]
+fn a_word_isnt_written_twice_when_the_keyboard_closes() {
+    let mut screen = Screen::new("en", CHAT);
+    screen.write("see wprld");
+    // Android finishes the word itself, and the keyboard hears of it later.
+    screen.word = None;
+    let now = screen.typing.finish();
+    screen.take(now);
+    assert_eq!(screen.text, "See wprld");
+    screen.write(" wprl");
+    screen.word = None;
+    let now = screen.typing.insert("This was said.");
+    screen.take(now);
+    assert_eq!(screen.text, "See wprld wprl This was said.");
 }
 
 #[test]

@@ -204,9 +204,10 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
 
   override fun onFinishInputView(finishing: Boolean) {
     asker.removeCallbacks(lookAgain)
+    // Android's own way would finish the word here and now, before the last keys
+    // have reached the field, and they would write it once more.
     decide(asks = false) { _, _ -> Typing.finish() }
     Typing.save()
-    super.onFinishInputView(finishing)
   }
 
   override fun onWindowHidden() {
@@ -335,6 +336,7 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
         done = when (edit.what) {
           "compose" -> connection.setComposingText(edit.text, 1)
           "commit" -> connection.commitText(edit.text, 1)
+          "finish" -> connection.finishComposingText()
           "delete" -> connection.deleteSurroundingText(edit.count, 0)
           "backspace" -> deleteBackward(connection)
           "resume" -> connection.setComposingRegion(cursor - edit.count, cursor)
