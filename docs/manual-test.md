@@ -78,6 +78,17 @@ automatic tests.
       gliding, with emoji. Fast, with both thumbs.
 - [ ] Hold a letter in the first row: nothing of its accents is cut off. Hold enter,
       slide to each of the three and let go.
+- [ ] Write in both languages at once. Type a shortcut. Hold a suggestion and say
+      never.
+- [ ] Slide from delete over several words and back again.
+- [ ] Type with one hand, on each side. Try the heights of the keys and the
+      vibration.
+- [ ] Log in somewhere with a password manager's suggestion above the keys.
+- [ ] Turn on "Keep what I copy". Copy, pin and paste a text. A password copied from
+      a password manager isn't in the list.
+- [ ] Add a word on the phone and speak it. Delete it on the computer: it's gone from
+      the phone.
+- [ ] Tap into a word that was heard wrong and pick another one.
 - [ ] Speak in the middle of a word and go on typing until the text comes.
 - [ ] In a field for a password there are no suggestions and no letters above the
       finger, and nothing can be spoken.

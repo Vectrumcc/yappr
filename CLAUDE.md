@@ -70,7 +70,8 @@ recordings, languages. `crates/yappr-dots` has the dot displays.
 
 `crates/yappr-phone` decides everything for the phone app and knows no Android.
 Its `typing/` is the keyboard: `typist.rs` is what a key does (start there),
-`guess.rs` and `glide.rs` find words, `learned.rs` remembers them.
+`guess.rs` and `glide.rs` find words, `sounds.rs` those that sound alike,
+`learned.rs` remembers them. `taught.rs` shares added words with the computers.
 `mobile/` is the app around it: Tauri with screens in React, a keyboard and a
 bubble in Kotlin. A project of its own, see `mobile/README.md`. Its colours come
 from `theme.rs`: `YAPPR_WRITE_THEME=1 cargo test -p yappr the_phone_has`.

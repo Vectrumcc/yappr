@@ -217,7 +217,19 @@ They are in the git history before 1.0. `data/` is untouched.
 - **Nothing is learned from dictations,** nor from passwords, addresses and private
   tabs. The file has no times in it, and what is rare is forgotten first.
 - **The bar says that there is something to paste, not what.** The clipboard is only
-  read when someone taps it.
+  read when someone taps it. Whoever turns on "Keep what I copy" wants it read. Then
+  it's kept in memory for an hour, and only what is pinned is written down. What an
+  app marks as private never is, nor what comes from a private tab.
+- **Only words added on purpose are shared with computers,** never what was learned
+  from typing. Both sides say what they have, so a deleted word doesn't come back
+  from a computer that was off. Whoever pairs a phone lets it change these words.
+- **With two languages, the last words decide which one is likelier,** so that a
+  German sentence isn't corrected into English.
+- **Words that sound alike are only offered for what was spoken,** because only there
+  is that the usual mistake. Nothing is changed by itself. The last five spoken texts
+  are kept in memory for it.
+- **A password manager's suggestions are drawn by Android.** The keyboard only gives
+  them room and never sees what they say.
 - Passwords can't be spoken. What is said into a private tab isn't kept once it's
   typed.
 - Nothing is backed up to Google, neither the history nor the pairing.

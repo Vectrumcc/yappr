@@ -25,7 +25,9 @@ behaviour. This folder only records, types and draws.
   - `Dictation.kt` is one dictation, from the button to the text. The app, the
     keyboard and the bubble each have one.
   - `YapprKeyboardService.kt` is the keyboard. `KeysView.kt` has the keys and the
-    fingers on them, `BarView.kt` what is above them, `EmojiView.kt` the emoji.
+    fingers on them, `BarView.kt` what is above them, `EmojiView.kt` and
+    `EmojiSearch.kt` the emoji, `ClipsView.kt` what was copied. `Autofill.kt` makes
+    room for password managers, and `Feel.kt` knows the height and vibration.
     `Typing.kt` is their way into Rust, which decides what a key does and which
     words fit (`crates/yappr-phone/src/typing`).
   - `YapprBubbleService.kt` is the bubble next to a text field, an accessibility
@@ -48,14 +50,15 @@ behaviour. This folder only records, types and draws.
 
 ## The keyboard's words
 
-`crates/yappr-phone/words` has a list for each language and the emoji. This writes
-them again:
+`crates/yappr-phone/words` has a list for each language, the emoji and their names.
+This writes them again:
 
 ```bash
 ../scripts/words.py
 ```
 
-For another language, add its list there, and its keys to `typing/layout.rs`.
+For another language, add its list there, its keys to `typing/layout.rs` and its
+sounds to `typing/sounds.rs`.
 
 ## Building
 
