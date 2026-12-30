@@ -31,7 +31,7 @@ env:
 
 jobs:
   apk:
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -101,7 +101,7 @@ jobs:
   sign:
     if: github.ref_type == 'tag' || inputs.tag
     needs: apk
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 15
     steps:
       - uses: actions/download-artifact@v4
@@ -134,7 +134,7 @@ jobs:
   # one of them can.
   release:
     needs: sign
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 240
     permissions:
       contents: write
