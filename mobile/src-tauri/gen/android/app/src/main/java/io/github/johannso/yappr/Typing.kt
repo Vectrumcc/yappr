@@ -40,7 +40,7 @@ object Typing {
   /** [letters] is the row the letters begin in, or -1. */
   class Keys(val columns: Float, val rows: List<List<Key>>, val letters: Int)
   class Field(val kind: String, val suggest: Boolean, val learn: Boolean)
-  class Edit(val what: String, val text: String, val count: Int)
+  class Edit(val what: String, val text: String, val count: Int, val after: Int)
   class Now(val edits: List<Edit>, val shift: Shift, val writing: Boolean, val number: Long)
   class Clip(val text: String, val pinned: Boolean)
   class Suggestion(val text: String, val kind: Kind)
@@ -65,7 +65,10 @@ object Typing {
     return Now(
       edits.each {
         val edit = edits.getJSONObject(it)
-        Edit(edit.getString("do"), edit.optString("text"), edit.optInt("count"))
+        Edit(
+          edit.getString("do"), edit.optString("text"),
+          edit.optInt("count"), edit.optInt("after"),
+        )
       },
       named(now.getString("shift")),
       now.getBoolean("writing"),
@@ -124,8 +127,9 @@ object Typing {
 
   fun pick(word: String, before: String?) = now(nativePick(word, before))
   fun glide(path: FloatArray, before: String?) = now(nativeGlide(path, before))
-  fun moved(before: String, after: String, resume: Boolean) =
-    now(nativeMoved(before, after, resume))
+  /** A word may be [selected]. */
+  fun moved(before: String, selected: String, after: String, resume: Boolean) =
+    now(nativeMoved(before, selected, after, resume))
   /** A text that was spoken. */
   fun insert(text: String) = now(nativeInsert(text))
   fun finish() = now(nativeFinish())
@@ -229,7 +233,7 @@ object Typing {
   @JvmStatic private external fun nativePick(word: String, before: String?): String?
   @JvmStatic private external fun nativeGlide(path: FloatArray, before: String?): String?
   @JvmStatic private external fun nativeMoved(
-    before: String, after: String, resume: Boolean,
+    before: String, selected: String, after: String, resume: Boolean,
   ): String?
   @JvmStatic private external fun nativeInsert(text: String): String?
   @JvmStatic private external fun nativeFinish(): String?

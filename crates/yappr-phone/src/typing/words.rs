@@ -1,6 +1,7 @@
 //! A list of words that can be searched letter by letter.
 
-use std::cmp::Ordering;
+use super::{layout::Language, sounds::Sounds};
+use std::{cmp::Ordering, sync::OnceLock};
 
 /// Belongs to no word.
 const NONE: u32 = u32::MAX;
@@ -49,6 +50,7 @@ pub struct Words {
     nodes: Vec<Node>,
     text: String,
     places: Vec<Place>,
+    sounds: OnceLock<Sounds>,
 }
 
 fn lower(letter: char) -> char {
@@ -84,6 +86,7 @@ impl Words {
             nodes: Vec::with_capacity(words.len() * 3),
             text: String::with_capacity(words.iter().map(|w| w.0.len()).sum()),
             places: Vec::with_capacity(words.len()),
+            sounds: OnceLock::new(),
         };
         all.nodes.push(Node {
             sibling: 0,
@@ -176,6 +179,20 @@ impl Words {
 
     pub fn may_suggest(&self, id: Id) -> bool {
         !self.places[id.0 as usize].never_suggested
+    }
+
+    /// How they all sound. The first time it takes a while, and the language of a
+    /// list never changes.
+    pub fn sounds(&self, language: Language) -> &Sounds {
+        self.sounds.get_or_init(|| {
+            let all = 0..self.places.len() as u32;
+            Sounds::new(language, all.map(|id| (id, self.text(Id(id)))))
+        })
+    }
+
+    /// The word with this number in [`Sounds`].
+    pub fn numbered(&self, number: u32) -> Option<Id> {
+        ((number as usize) < self.places.len()).then_some(Id(number))
     }
 
     /// Every spelling of these letters, the most common first.

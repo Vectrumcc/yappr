@@ -8,9 +8,13 @@ use super::{
     guess::{self, For, Found, Typed, with_capital, written_like},
     layout::{Language, Places, Point, upper},
     learned::Learned,
+    sounds,
     words::Words,
 };
-use std::{collections::HashSet, sync::Arc};
+use std::{
+    collections::{HashSet, VecDeque},
+    sync::Arc,
+};
 
 /// Two taps on shift or space within this are a double tap.
 const DOUBLE_TAP: u64 = 400;
@@ -20,6 +24,9 @@ const LONGEST: usize = 40;
 /// in another, and how much of that is left for each one before.
 const OTHER_LANGUAGE: f32 = 12.;
 const FADES: f32 = 0.6;
+
+/// So many spoken texts can still be corrected by how they sound.
+const HEARD: usize = 5;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Press {
@@ -37,6 +44,23 @@ struct Undo {
     typed: String,
     /// With what came after it.
     now: String,
+}
+
+/// A spoken word that the cursor went into, or that was selected. It isn't being
+/// written, and picking another one replaces it.
+#[derive(Debug, Clone, PartialEq)]
+struct Around {
+    /// The part before the cursor, and that behind it.
+    left: String,
+    right: String,
+    /// The whole word, if it's selected.
+    selected: String,
+}
+
+impl Around {
+    fn word(&self) -> String {
+        format!("{}{}{}", self.left, self.selected, self.right)
+    }
 }
 
 /// What a search found for the word that is being written.
@@ -66,6 +90,10 @@ pub struct Typist {
     glided: Vec<String>,
     /// The cursor went back into it, and it's as it was.
     untouched: bool,
+    around: Option<Around>,
+    /// The words of texts that were spoken lately, in small letters. They're
+    /// never written down.
+    heard: VecDeque<HashSet<String>>,
     shift: Shift,
     shift_at: Option<u64>,
     space_at: Option<u64>,
@@ -98,6 +126,8 @@ impl Default for Typist {
             word: Typed::default(),
             glided: Vec::new(),
             untouched: false,
+            around: None,
+            heard: VecDeque::new(),
             shift: Shift::Off,
             shift_at: None,
             space_at: None,
@@ -130,6 +160,14 @@ fn last_word(text: &str) -> Option<&str> {
         .take_while(|(_, c)| in_word(*c) || *c == '-')
         .last()?;
     Some(&text[start.0..]).filter(|w| w.chars().any(char::is_alphabetic))
+}
+
+/// Whether a sentence begins after this.
+fn begins_sentence(before: &str) -> bool {
+    let text = before.trim_end();
+    let end = text.trim_end_matches(['"', '\'', ')', '“', '”', '’', '»', '«']);
+    let line = before[text.len()..].contains('\n');
+    line || end.is_empty() || end.ends_with(['.', '!', '?', '…'])
 }
 
 /// Whether both are the same text. Only its end may be known.
@@ -266,6 +304,7 @@ impl Typist {
     fn settle(&mut self) {
         self.number += 1;
         self.guess = None;
+        self.around = None;
         if self.shift == Shift::Lock {
             return;
         }
@@ -276,11 +315,7 @@ impl Typist {
             Capitals::None => false,
             Capitals::All => true,
             Capitals::Words => !word && open,
-            Capitals::Sentences => {
-                let end = text.trim_end_matches(['"', '\'', ')', '“', '”', '’', '»', '«']);
-                let line = self.before[text.len()..].contains('\n');
-                !word && open && (line || end.is_empty() || end.ends_with(['.', '!', '?', '…']))
-            }
+            Capitals::Sentences => !word && open && begins_sentence(&self.before),
         };
         self.shift = if capital { Shift::Once } else { Shift::Off };
     }
@@ -310,6 +345,7 @@ impl Typist {
         self.before.truncate(left);
         Edit::Delete {
             count: java_length(text),
+            after: 0,
         }
     }
 
@@ -534,6 +570,9 @@ impl Typist {
     pub fn pick(&mut self, word: &str, text: Option<&str>, learned: &mut Learned) -> Vec<Edit> {
         self.look(text);
         self.undo = None;
+        if let Some(around) = self.around.take() {
+            return self.replace(&around, word, learned);
+        }
         let typed = self.word.text();
         if word == typed {
             self.kept.insert(typed);
@@ -555,6 +594,32 @@ impl Typist {
         self.space_at = None;
         self.settle();
         vec![edit]
+    }
+
+    /// Another word instead of the one that the cursor is in.
+    fn replace(&mut self, around: &Around, word: &str, learned: &mut Learned) -> Vec<Edit> {
+        // The cursor may have moved on.
+        let there = self.before.ends_with(&around.left);
+        if !there || word == around.word() {
+            self.settle();
+            return Vec::new();
+        }
+        let mut edits = Vec::new();
+        if around.selected.is_empty() {
+            let left = self.before.len() - around.left.len();
+            self.before.truncate(left);
+            edits.push(Edit::Delete {
+                count: java_length(&around.left),
+                after: java_length(&around.right),
+            });
+        }
+        self.remember(word, false, learned);
+        edits.push(self.commit(word.to_owned()));
+        self.own_space = false;
+        self.spoken = false;
+        self.space_at = None;
+        self.settle();
+        edits
     }
 
     pub fn glided(
@@ -602,7 +667,42 @@ impl Typist {
         edits
     }
 
-    pub fn moved(&mut self, before: &str, after: &str, resume: bool) -> Vec<Edit> {
+    /// Whether this was in a text that was spoken lately.
+    fn was_heard(&self, word: &str) -> bool {
+        let small = word.to_lowercase();
+        self.heard.iter().any(|text| text.contains(&small))
+    }
+
+    /// The spoken word around the cursor, or the one that is selected.
+    fn look_around(&self, before: &str, selected: &str, after: &str) -> Option<Around> {
+        let start = before.trim_end_matches(in_word).len();
+        let end = after.len() - after.trim_start_matches(in_word).len();
+        let whole = |c: Option<char>| c.is_none_or(|c| !c.is_alphanumeric());
+        let around = if selected.is_empty() {
+            Around {
+                left: before[start..].to_owned(),
+                right: after[..end].to_owned(),
+                selected: String::new(),
+            }
+        } else {
+            Around {
+                left: String::new(),
+                right: String::new(),
+                selected: selected.to_owned(),
+            }
+        };
+        let alone = if selected.is_empty() {
+            !around.left.is_empty()
+                && !around.right.is_empty()
+                && whole(before[..start].chars().next_back())
+                && whole(after[end..].chars().next())
+        } else {
+            whole(before.chars().next_back()) && whole(after.chars().next())
+        };
+        (self.field.suggest && alone && self.was_heard(&around.word())).then_some(around)
+    }
+
+    pub fn moved(&mut self, before: &str, selected: &str, after: &str, resume: bool) -> Vec<Edit> {
         self.goes_on =
             after.starts_with(|c: char| c.is_whitespace() && c != '\n' || ".,!?;:)".contains(c));
         // Android also tells about what was just typed.
@@ -611,6 +711,7 @@ impl Typist {
             return Vec::new();
         }
         self.start_over(before);
+        self.around = self.look_around(before, selected, after);
         if !resume || !self.field.suggest || after.starts_with(|c: char| c.is_alphanumeric()) {
             return Vec::new();
         }
@@ -652,6 +753,11 @@ impl Typist {
 
     /// A text that was spoken, after the word that is being written.
     pub fn insert(&mut self, text: &str) -> Vec<Edit> {
+        let words = text.split(|c| !in_word(c)).filter(|w| !w.is_empty());
+        self.heard.push_back(words.map(str::to_lowercase).collect());
+        if self.heard.len() > HEARD {
+            self.heard.pop_front();
+        }
         let mut edits = self.finish();
         let apart = self
             .before
@@ -674,7 +780,7 @@ impl Typist {
     /// The word that someone thinks of now: the one that is being written, or
     /// that before a single space.
     pub fn subject(&self) -> Option<String> {
-        if !self.field.suggest {
+        if !self.field.suggest || self.around.is_some() {
             return None;
         }
         if !self.word.letters.is_empty() {
@@ -691,7 +797,13 @@ impl Typist {
     /// Everything a search needs, so that nobody waits for it. `after` are words
     /// that often follow the one before, and how often.
     pub fn asked(&self, after: &[(String, u32)], never: &Arc<HashSet<String>>) -> Asked {
+        let around = self.around.as_ref().map(Around::word);
+        let written = Some(self.word.text()).filter(|w| self.untouched && self.was_heard(w));
+        let first = self.around.as_ref().map_or("", |a| &a.left);
+        let first = self.before.strip_suffix(first).unwrap_or(&self.before);
         Asked {
+            heard: around.or(written),
+            first: begins_sentence(first),
             suggest: self.field.suggest,
             correct: self.correct && !self.untouched && !self.kept.contains(&self.word.text()),
             shortcut: self.shortcut(),
@@ -737,6 +849,10 @@ type Guessed = (u64, Vec<Suggestion>, Option<String>);
 
 /// A question to the lists of words.
 pub struct Asked {
+    /// The spoken word that someone went back to. It may have been heard wrong.
+    heard: Option<String>,
+    /// It's the first of a sentence.
+    first: bool,
     suggest: bool,
     correct: bool,
     shortcut: Option<String>,
@@ -887,8 +1003,48 @@ impl Asked {
         self.all(learned, |list| glide::search(list, &self.places, path, 6))
     }
 
+    /// What sounds like the word that was heard, the likeliest first.
+    fn alike(&self, heard: &str, learned: &Words, taught: &[String]) -> Vec<String> {
+        let languages: Vec<_> = self.lists.iter().map(|l| l.language).collect();
+        let look = |list: &List| {
+            let found = sounds::alike(&list.words, list.language, heard);
+            let found = found
+                .into_iter()
+                .map(|(score, word)| (score - list.less, word));
+            found.collect::<Vec<_>>()
+        };
+        let look = &look;
+        // At once, since the first time takes a while with each list.
+        let mut found: Vec<_> = std::thread::scope(|scope| {
+            let all = self.lists.iter().map(|l| scope.spawn(move || look(l)));
+            let all: Vec<_> = all.collect();
+            let all = all.into_iter().flat_map(|a| a.join().unwrap_or_default());
+            all.collect()
+        });
+        if let Some(first) = languages.first() {
+            // Someone's own words are likelier than the rest.
+            let own = sounds::alike(learned, *first, heard);
+            found.extend(own.into_iter().map(|(score, word)| (score + 20., word)));
+        }
+        found.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let taught = sounds::alike_added(taught, &languages, heard);
+        let all = taught.into_iter().chain(found.into_iter().map(|f| f.1));
+        let shouted = heard.chars().count() > 1 && !heard.chars().any(char::is_lowercase);
+        all.filter(|w| !self.never.contains(&w.to_lowercase()))
+            .map(|word| {
+                // Elsewhere a capital means something, as in Essen and essen.
+                if self.first || shouted {
+                    written_like(&word, heard)
+                } else {
+                    word
+                }
+            })
+            .filter(|w| w != heard)
+            .collect()
+    }
+
     /// What goes above the keys, and what space will do.
-    pub fn guess(&self, learned: &Words) -> Guessed {
+    pub fn guess(&self, learned: &Words, taught: &[String]) -> Guessed {
         let word = |text: String| Suggestion {
             text,
             kind: Kind::Word,
@@ -901,6 +1057,24 @@ impl Asked {
             return (self.number, words, None);
         }
         let typed = self.word.text();
+        if let Some(heard) = &self.heard {
+            let alike = self.alike(heard, learned, taught);
+            if !alike.is_empty() {
+                let mut words = vec![Suggestion {
+                    text: heard.clone(),
+                    kind: Kind::Typed,
+                }];
+                for text in alike {
+                    if words.len() < 3 && !words.iter().any(|w| w.text == text) {
+                        words.push(word(text));
+                    }
+                }
+                return (self.number, words, None);
+            }
+            if typed.is_empty() {
+                return (self.number, Vec::new(), None);
+            }
+        }
         if typed.is_empty() {
             let next = self.after.iter().take(3).map(|(next, _)| {
                 word(if self.capital {

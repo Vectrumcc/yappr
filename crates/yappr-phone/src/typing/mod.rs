@@ -12,6 +12,7 @@ pub mod glide;
 pub mod guess;
 pub mod layout;
 pub mod learned;
+pub mod sounds;
 mod typist;
 pub mod words;
 
@@ -179,8 +180,9 @@ pub enum Edit {
     /// The word that is being written stays as it is, and is final. Android may
     /// have done that already, and then this changes nothing.
     Finish,
-    /// So many of Java's characters before the cursor go away.
-    Delete { count: usize },
+    /// So many of Java's characters before the cursor go away, and so many
+    /// `after` it.
+    Delete { count: usize, after: usize },
     /// What the delete key of a real keyboard does.
     Backspace,
     /// So many characters before the cursor are being written again.
@@ -394,10 +396,10 @@ impl Typing {
     }
 
     /// The cursor is somewhere else now. If `resume`, the word it's behind is
-    /// written again.
-    pub fn moved(&self, before: &str, after: &str, resume: bool) -> Now {
+    /// written again. A word may be `selected`.
+    pub fn moved(&self, before: &str, selected: &str, after: &str, resume: bool) -> Now {
         let mut inner = self.lock();
-        let edits = inner.typist.moved(before, after, resume);
+        let edits = inner.typist.moved(before, selected, after, resume);
         inner.typist.now(edits)
     }
 
@@ -418,7 +420,7 @@ impl Typing {
 
     /// What is above the keys. It may take a few milliseconds.
     pub fn suggestions(&self) -> Suggestions {
-        let (asked, learned) = {
+        let (asked, learned, taught) = {
             let inner = self.lock();
             let after = inner.typist.word_before();
             let after = after.map_or(Vec::new(), |w| {
@@ -428,9 +430,10 @@ impl Typing {
                     .collect()
             });
             let asked = inner.typist.asked(&after, inner.learned.never_suggested());
-            (asked, inner.learned.words().clone())
+            let learned = &inner.learned;
+            (asked, learned.words().clone(), learned.taught().clone())
         };
-        let guess = asked.guess(&learned);
+        let guess = asked.guess(&learned, &taught);
         let mut inner = self.lock();
         let mut found = inner.typist.set_guess(guess);
         // It comes after the words, so that they stay where they are.

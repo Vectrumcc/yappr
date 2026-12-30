@@ -445,7 +445,7 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
           "compose" -> connection.setComposingText(edit.text, 1)
           "commit" -> connection.commitText(edit.text, 1)
           "finish" -> connection.finishComposingText()
-          "delete" -> connection.deleteSurroundingText(edit.count, 0)
+          "delete" -> connection.deleteSurroundingText(edit.count, edit.after)
           "backspace" -> deleteBackward(connection)
           "resume" -> connection.setComposingRegion(cursor - edit.count, cursor)
           else -> true
@@ -627,10 +627,12 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
   private val lookAgain = Runnable {
     val connection = currentInputConnection ?: return@Runnable
     val before = connection.getTextBeforeCursor(AROUND, 0)?.toString() ?: return@Runnable
-    val after = connection.getTextAfterCursor(1, 0)?.toString() ?: ""
+    val after = connection.getTextAfterCursor(AROUND, 0)?.toString() ?: ""
+    // Only a word is of interest, not a whole text.
+    val marked = if (selected) connection.getSelectedText(0)?.take(AROUND)?.toString() else null
     synchronized(one) {
       if (writing) connection.finishComposingText()
-      perform(connection, Typing.moved(before, after, resume = !selected && cursor >= 0))
+      perform(connection, Typing.moved(before, marked ?: "", after, resume = !selected && cursor >= 0))
     }
   }
 
@@ -809,7 +811,7 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
   companion object {
     /** Shorter than this is a tap. */
     private const val TAP = 350L
-    /** How much text before the cursor Rust gets to see. */
+    /** How much text on each side of the cursor Rust gets to see. */
     private const val AROUND = 64
     /** So much can go away in one slide. */
     private const val MOST_DELETED = 1000

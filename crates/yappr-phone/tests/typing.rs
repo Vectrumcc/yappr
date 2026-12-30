@@ -15,7 +15,9 @@ struct Screen {
     typing: Typing,
     settings: KeyboardSettings,
     field: Field,
+    /// That before the cursor.
     text: String,
+    after: String,
     /// Where the word that is being written begins.
     word: Option<usize>,
     shift: Shift,
@@ -48,6 +50,7 @@ impl Screen {
             },
             field: Field::from_android(input, options),
             text: String::new(),
+            after: String::new(),
             word: None,
             shift: Shift::Off,
             time: 0,
@@ -69,6 +72,7 @@ impl Screen {
 
     fn begin(&mut self) {
         self.text.clear();
+        self.after.clear();
         self.word = None;
         let now = self.typing.begin(self.field, &self.settings, "");
         self.take(now);
@@ -88,8 +92,9 @@ impl Screen {
                     self.word = None;
                 }
                 Edit::Finish => self.word = None,
-                Edit::Delete { count } => {
+                Edit::Delete { count, after } => {
                     assert_eq!(self.word, None, "a word is being written");
+                    self.after.drain(..after);
                     for _ in 0..count {
                         self.text.pop();
                     }
@@ -318,7 +323,7 @@ fn a_field_that_never_answers_can_still_be_typed_into() {
 fn the_cursor_can_go_back_into_a_word() {
     let mut screen = Screen::new("en", CHAT);
     screen.text = "Say wprld".into();
-    let now = screen.typing.moved(&screen.text, " again", true);
+    let now = screen.typing.moved(&screen.text, "", " again", true);
     screen.take(now);
     assert_eq!(screen.offered()[0], "wprld");
     // It was there before, so nobody asked for a correction.
@@ -326,12 +331,12 @@ fn the_cursor_can_go_back_into_a_word() {
     assert_eq!(screen.text, "Say wprld ");
 
     screen.text = "Say wprld".into();
-    let now = screen.typing.moved(&screen.text, "", true);
+    let now = screen.typing.moved(&screen.text, "", "", true);
     screen.take(now);
     screen.pick("world");
     assert_eq!(screen.text, "Say world ");
 
-    let now = screen.typing.moved("Say wo", "rld", true);
+    let now = screen.typing.moved("Say wo", "", "rld", true);
     assert!(now.edits.is_empty(), "it's in the middle of a word");
 }
 
@@ -465,7 +470,7 @@ fn the_phones_languages_are_the_first_ones() {
 fn hearing_about_what_was_just_typed_changes_nothing() {
     let mut screen = Screen::new("en", CHAT);
     screen.write("say wprld ");
-    let now = screen.typing.moved(&screen.text, "", true);
+    let now = screen.typing.moved(&screen.text, "", "", true);
     assert!(now.edits.is_empty());
     screen.write("<");
     assert_eq!(screen.text, "Say wprld", "it can still be undone");
@@ -476,7 +481,7 @@ fn deleting_a_space_goes_back_into_the_word() {
     let mut screen = Screen::new("en", CHAT);
     screen.write("say hello <");
     assert_eq!((screen.text.as_str(), screen.word), ("Say hello", None));
-    let now = screen.typing.moved(&screen.text, "", true);
+    let now = screen.typing.moved(&screen.text, "", "", true);
     screen.take(now);
     assert_eq!(screen.word, Some(4));
 }
@@ -592,7 +597,7 @@ fn a_word_picked_in_the_middle_brings_no_second_space() {
     ] {
         let mut screen = Screen::new("en", CHAT);
         screen.text = "Say wprld".into();
-        let now = screen.typing.moved(&screen.text, after, true);
+        let now = screen.typing.moved(&screen.text, "", after, true);
         screen.take(now);
         screen.pick("world");
         assert_eq!(screen.text, wanted, "before {after:?}");
@@ -713,6 +718,110 @@ fn only_pinned_texts_are_written_down() {
     screen.settings.clipboard = false;
     screen.begin();
     assert_eq!(screen.typing.clips(0).len(), 1, "the secret is forgotten");
+}
+
+/// Someone speaks, and then taps into the text.
+fn spoken(language: &str, text: &str, tapped: &str) -> Screen {
+    let mut screen = Screen::new(language, CHAT);
+    let now = screen.typing.insert(text);
+    screen.take(now);
+    let (before, after) = tapped.split_once('|').unwrap();
+    assert_eq!(format!("{before}{after}"), screen.text);
+    screen.text = before.into();
+    screen.after = after.into();
+    let now = screen.typing.moved(before, "", after, true);
+    screen.take(now);
+    screen
+}
+
+#[test]
+fn a_word_that_was_heard_wrong_can_be_swapped_for_one_that_sounds_alike() {
+    for (language, tapped, word, wanted) in [
+        (
+            "en",
+            "I left it over th|eir.",
+            "there",
+            "I left it over there.",
+        ),
+        ("en", "Is that you're| car?", "your", "Is that your car?"),
+        (
+            "de",
+            "Ich glaube, da|s er kommt.",
+            "dass",
+            "Ich glaube, dass er kommt.",
+        ),
+        (
+            "de en",
+            "Er ist s|eid gestern da.",
+            "seit",
+            "Er ist seit gestern da.",
+        ),
+        ("de", "Das ess|en ist gut.", "Essen", "Das Essen ist gut."),
+    ] {
+        let mut screen = spoken(language, &tapped.replace('|', ""), tapped);
+        let bar = screen.bar();
+        assert_eq!(bar[0].1, Kind::Typed);
+        screen.pick(word);
+        assert_eq!(screen.text.clone() + &screen.after, wanted);
+        assert!(screen.text.ends_with(word), "the cursor is behind it");
+    }
+}
+
+#[test]
+fn a_selected_word_can_be_swapped_too() {
+    let mut screen = Screen::new("en", CHAT);
+    let now = screen.typing.insert("I left it over their.");
+    screen.take(now);
+    let now = screen.typing.moved("I left it over ", "their", ".", false);
+    assert!(now.edits.is_empty());
+    assert!(screen.offered().contains(&"there".to_owned()));
+    let now = screen.typing.pick("there", Some("I left it over "));
+    let there = Edit::Commit {
+        text: "there".into(),
+    };
+    assert_eq!(now.edits, [there], "it takes the place of what is selected");
+}
+
+#[test]
+fn added_words_come_first_among_those_that_sound_alike() {
+    let mut screen = Screen::new("en", CHAT);
+    screen
+        .typing
+        .set_taught(vec!["Yappr".into(), "Sanity Ventures".into()]);
+    let now = screen.typing.insert("I use yapper every day");
+    screen.take(now);
+    screen.typing.moved("I use yap", "", "per every day", true);
+    assert_eq!(screen.offered()[1], "Yappr");
+    // They're right when typed, too.
+    screen.begin();
+    assert_eq!(screen.write("i like Yappr ").text, "I like Yappr ");
+}
+
+#[test]
+fn only_spoken_words_are_taken_for_heard_wrong() {
+    let screen = Screen::new("en", CHAT);
+    screen.typing.insert("Something else.");
+    let now = screen.typing.moved("I left it over th", "", "eir.", true);
+    assert!(now.edits.is_empty());
+    assert!(screen.offered().is_empty());
+    // Nor in a password.
+    let screen = Screen::new("en", 0x81);
+    screen.typing.insert("their");
+    screen.typing.moved("th", "", "eir", true);
+    assert!(screen.offered().is_empty());
+}
+
+#[test]
+fn typing_on_forgets_the_word_around_the_cursor() {
+    let mut screen = spoken("en", "over their", "over th|eir");
+    screen.write("x");
+    assert_eq!(screen.text.clone() + &screen.after, "over thxeir");
+    assert!(!screen.offered().contains(&"there".to_owned()));
+    let mut screen = spoken("en", "over their", "over th|eir");
+    // The field says that the cursor is elsewhere by now.
+    screen.text = "over the ".into();
+    let now = screen.typing.pick("there", Some(&screen.text));
+    assert!(now.edits.is_empty());
 }
 
 #[test]

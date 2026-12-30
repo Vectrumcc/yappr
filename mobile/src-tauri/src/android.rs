@@ -498,14 +498,16 @@ pub extern "system" fn Java_io_github_johannso_yappr_Typing_nativeMoved<'l>(
     mut env: JNIEnv<'l>,
     _: JClass<'l>,
     before: JString<'l>,
+    selected: JString<'l>,
     after: JString<'l>,
     resume: jboolean,
 ) -> jstring {
     let before = text(&mut env, &before).unwrap_or_default();
+    let selected = text(&mut env, &selected).unwrap_or_default();
     let after = text(&mut env, &after).unwrap_or_default();
     json(
         &env,
-        typing().map(|t| t.moved(&before, &after, resume != 0)),
+        typing().map(|t| t.moved(&before, &selected, &after, resume != 0)),
     )
 }
 
