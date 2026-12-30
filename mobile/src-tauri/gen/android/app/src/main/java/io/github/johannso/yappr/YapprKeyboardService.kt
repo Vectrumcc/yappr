@@ -391,6 +391,12 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
 
   override fun onHoldGlobe() = showPicker()
 
+  override fun onTool(tool: KeysView.Tool) = when (tool) {
+    KeysView.Tool.EMOJI -> onEmoji()
+    KeysView.Tool.SWITCH -> onSwitch()
+    KeysView.Tool.SETTINGS -> onSettings()
+  }
+
   override fun onGlide(path: FloatArray, first: String) = decide { _, before ->
     Typing.glide(path, before)?.takeIf { it.edits.isNotEmpty() }
       // It was only a careless tap.

@@ -76,6 +76,8 @@ automatic tests.
 - [ ] The same with the keyboard. Go back to the usual one.
 - [ ] Write a message with the keyboard, in English and in German: with slips, by
       gliding, with emoji. Fast, with both thumbs.
+- [ ] Hold a letter in the first row: nothing of its accents is cut off. Hold enter,
+      slide to each of the three and let go.
 - [ ] Speak in the middle of a word and go on typing until the text comes.
 - [ ] In a field for a password there are no suggestions and no letters above the
       finger, and nothing can be spoken.

@@ -356,7 +356,8 @@ them on:
 you press space, and writes words you glide over the letters. Delete straight
 after a correction brings back what you typed. Hold a key for accents and digits,
 and slide on the space bar to move the cursor. Emoji, pasting and its settings are
-in the bar above the keys while there is nothing to suggest.
+in the bar above the keys while there is nothing to suggest. Hold enter for emoji,
+your other keyboard and the settings at any time.
 
 It learns your own words, and which one you use next. That stays on the phone. It
 never learns from passwords, addresses, private tabs or dictations. Under Settings,

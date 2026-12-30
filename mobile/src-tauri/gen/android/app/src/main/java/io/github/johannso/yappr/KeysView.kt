@@ -34,15 +34,27 @@ class KeysView(context: Context, private val look: Theme, private val on: Listen
     fun onType(text: String, x: Float, y: Float)
     fun onKey(does: Typing.Does)
     fun onHoldGlobe()
+    /** Chosen from what holding enter shows. */
+    fun onTool(tool: Tool)
     /** Places in turns, as in [onType]. */
     fun onGlide(path: FloatArray, first: String)
     /** A finger on space moves the cursor, by one or minus one. */
     fun onCursor(by: Int)
   }
 
+  /** What enter offers when it's held, the likeliest first. */
+  enum class Tool(val icon: Int) {
+    EMOJI(R.drawable.ic_keyboard_emoji),
+    SWITCH(R.drawable.ic_keyboard_keyboard),
+    SETTINGS(R.drawable.ic_keyboard_settings),
+  }
+
+  /** One of those that are shown above a held key: an accent or a tool. */
+  private class Choice(val text: String, val tool: Tool? = null)
+
   private class Finger(var key: Typing.Key, val row: Int, val x: Float, val y: Float) {
-    /** The accents that are shown above the key, and which one is meant. */
-    var hold: List<String> = emptyList()
+    /** What is shown above the key while it's held, and which one is meant. */
+    var hold: List<Choice> = emptyList()
     var chosen = 0
     var holdLeft = 0f
     var gliding = false
@@ -206,13 +218,21 @@ class KeysView(context: Context, private val look: Theme, private val on: Listen
     drawable.draw(canvas)
   }
 
+  /**
+   * Where something above a key begins. Over the first row there is only the
+   * bar, and what is higher would be cut off.
+   */
+  private fun above(key: RectF, height: Float) =
+    maxOf(key.top - height - dp(2), dp(2) - top)
+
   /** The letter above the finger that hides it. Not where others may look. */
   private fun drawPreview(canvas: Canvas, finger: Finger) {
     if (!previews) return
     place(finger.key, finger.row, box)
     val width = maxOf(box.width(), dp(44))
     val middle = box.centerX().coerceIn(width / 2, this.width - width / 2)
-    box.set(middle - width / 2, box.top - dp(50), middle + width / 2, box.top - dp(2))
+    val top = above(box, dp(48))
+    box.set(middle - width / 2, top, middle + width / 2, top + dp(48))
     fill.color = look.float
     canvas.drawRoundRect(box, dp(14), dp(14), fill)
     text.typeface = Fonts.text(context)
@@ -226,7 +246,7 @@ class KeysView(context: Context, private val look: Theme, private val on: Listen
 
   private fun drawHold(canvas: Canvas, finger: Finger) {
     place(finger.key, finger.row, box)
-    val top = box.top - dp(54)
+    val top = above(box, dp(52))
     val cell = holdCell(finger.hold.size)
     box.set(
       finger.holdLeft - dp(4), top, finger.holdLeft + cell * finger.hold.size + dp(4),
@@ -244,9 +264,14 @@ class KeysView(context: Context, private val look: Theme, private val on: Listen
         fill.color = look.accent
         canvas.drawRoundRect(box, dp(11), dp(11), fill)
       }
-      text.textSize = if (what.length > 1) dp(14) else dp(21)
-      text.color = if (number == finger.chosen) look.onAccent else look.ink
-      write(canvas, what, box.centerX(), box.centerY())
+      val color = if (number == finger.chosen) look.onAccent else look.ink
+      if (what.tool != null) {
+        drawIcon(canvas, what.tool.icon, color)
+        return@forEachIndexed
+      }
+      text.textSize = if (what.text.length > 1) dp(14) else dp(21)
+      text.color = color
+      write(canvas, what.text, box.centerX(), box.centerY())
     }
   }
 
@@ -310,7 +335,7 @@ class KeysView(context: Context, private val look: Theme, private val on: Listen
       }
       Typing.Does.SHIFT -> on.onKey(key.does)
       // Handler.postDelayed only takes a token from Android 9 on.
-      Typing.Does.TYPE, Typing.Does.GLOBE -> main.postAtTime({
+      Typing.Does.TYPE, Typing.Does.GLOBE, Typing.Does.ENTER -> main.postAtTime({
         if (fingers[id] === finger && !finger.gliding) hold(id, finger)
       }, finger, SystemClock.uptimeMillis() + HOLD)
       else -> {}
@@ -325,7 +350,9 @@ class KeysView(context: Context, private val look: Theme, private val on: Listen
       invalidate()
       return
     }
-    val all = finger.key.hold(shift)
+    val all =
+      if (finger.key.does == Typing.Does.ENTER) Tool.entries.map { Choice("", it) }
+      else finger.key.hold(shift).map { Choice(it) }
     if (all.isEmpty()) return
     performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
     place(finger.key, finger.row, box)
@@ -403,11 +430,14 @@ class KeysView(context: Context, private val look: Theme, private val on: Listen
         key.types(),
       )
       finger.hold.isNotEmpty() -> {
-        val all = finger.key.hold(shift)
         val chosen = finger.hold[finger.chosen]
-        // Rust makes the capitals, so it gets the small one.
-        val small = key.hold(Typing.Shift.OFF).getOrNull(all.indexOf(chosen)) ?: chosen
-        on.onType(small, -1f, -1f)
+        if (chosen.tool != null) {
+          on.onTool(chosen.tool)
+        } else {
+          // Rust makes the capitals, so it gets the small one.
+          val at = key.hold(shift).indexOf(chosen.text)
+          on.onType(key.hold(Typing.Shift.OFF).getOrNull(at) ?: chosen.text, -1f, -1f)
+        }
       }
       key.does == Typing.Does.TYPE ->
         if (isLetter(finger)) {
