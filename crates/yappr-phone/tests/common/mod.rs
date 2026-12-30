@@ -3,6 +3,7 @@
 
 use std::{
     fs,
+    net::Ipv4Addr,
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
@@ -105,7 +106,8 @@ impl Computer {
 
     /// One that leads to this port, which may be that of a cable.
     pub fn code(&self, port: u16) -> String {
-        let mut code: Code = self.server.as_ref().unwrap().code().0;
+        let here = [Ipv4Addr::LOCALHOST.into()];
+        let mut code: Code = self.server.as_ref().unwrap().code_for(&here).unwrap().0;
         code.addresses = vec![format!("127.0.0.1:{port}")];
         code.to_string()
     }

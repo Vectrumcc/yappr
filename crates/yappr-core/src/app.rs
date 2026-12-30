@@ -396,13 +396,12 @@ impl App {
         f(&lock(&self.history))
     }
 
-    /// The current pairing code and how long it still works, while sharing.
+    /// The current pairing code and how long it still works, while sharing and
+    /// in a network.
     pub fn code(&self) -> Option<(String, Duration)> {
         let server = lock(&self.outside.server);
-        server.as_ref().map(|s| {
-            let (code, left) = s.code();
-            (code.to_string(), left)
-        })
+        let (code, left) = server.as_ref()?.code()?;
+        Some((code.to_string(), left))
     }
 }
 
@@ -1719,11 +1718,13 @@ impl Hub {
                 }
             }
             Command::Pair => match lock(&self.outside.server).as_ref() {
-                Some(server) => {
-                    let (code, left) = server.code();
-                    let minutes = left.as_secs().div_ceil(60);
-                    answer.ok(format!("{code}\nIt works once, for {minutes} minutes."));
-                }
+                Some(server) => match server.code() {
+                    Some((code, left)) => {
+                        let minutes = left.as_secs().div_ceil(60);
+                        answer.ok(format!("{code}\nIt works once, for {minutes} minutes."));
+                    }
+                    None => answer.error("this computer isn't in a network"),
+                },
                 None => answer.error("sharing is off; turn it on with: yappr serve"),
             },
             Command::Join { code } => {

@@ -1,9 +1,9 @@
 //! The pairing code: where the server is, how to recognise it, and a secret
 //! that works once.
 //!
-//! `yappr://desktop.local:7411/3Fk9-…`. After the slash, in groups of four:
+//! `yappr://192.168.1.20:7411/3Fk9-…`. After the slash, in groups of four:
 //! the first half of the certificate's fingerprint, the secret, and the
-//! server's other addresses.
+//! server's other addresses. Codes from before have a name in the first place.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
@@ -36,24 +36,25 @@ pub fn address(host: &str, port: u16) -> String {
 }
 
 impl Code {
-    /// Every address has the same port.
+    /// Every address has the same port. Without one there is no code, since
+    /// nobody could use it.
     pub fn new(
-        name: &str,
         addresses: &[IpAddr],
         port: u16,
         fingerprint: &[u8; 32],
         secret: [u8; SECRET],
-    ) -> Self {
-        let hosts = [name.to_owned()]
-            .into_iter()
-            .chain(addresses.iter().map(IpAddr::to_string));
+    ) -> Option<Self> {
+        if addresses.is_empty() {
+            return None;
+        }
+        let hosts = addresses.iter().map(IpAddr::to_string);
         let mut short = [0; FINGERPRINT];
         short.copy_from_slice(&fingerprint[..FINGERPRINT]);
-        Self {
+        Some(Self {
             addresses: hosts.map(|h| address(&h, port)).collect(),
             fingerprint: short,
             secret,
-        }
+        })
     }
 
     pub fn parse(text: &str) -> Option<Self> {
@@ -139,26 +140,44 @@ mod tests {
     use super::*;
 
     fn code() -> Code {
-        Code::new(
-            "desktop.local",
-            &["192.168.1.20".parse().unwrap(), "fd00::1".parse().unwrap()],
-            7411,
-            &[7; 32],
-            [9; SECRET],
-        )
+        with(&["192.168.1.20", "10.0.0.5", "fd00::1"]).unwrap()
+    }
+
+    fn with(addresses: &[&str]) -> Option<Code> {
+        let addresses: Vec<_> = addresses.iter().map(|a| a.parse().unwrap()).collect();
+        Code::new(&addresses, 7411, &[7; 32], [9; SECRET])
     }
 
     #[test]
     fn a_code_survives_being_copied() {
         let text = code().to_string();
-        assert!(text.starts_with("yappr://desktop.local:7411/"), "{text}");
+        assert!(text.starts_with("yappr://192.168.1.20:7411/"), "{text}");
         assert_eq!(Code::parse(&text), Some(code()));
         let mangled = format!("  {}\n {} ", &text[..30], &text[30..]);
         assert_eq!(Code::parse(&mangled), Some(code()));
         assert_eq!(
             code().addresses,
-            ["desktop.local:7411", "192.168.1.20:7411", "[fd00::1]:7411"]
+            ["192.168.1.20:7411", "10.0.0.5:7411", "[fd00::1]:7411"]
         );
+    }
+
+    #[test]
+    fn a_network_with_only_ipv6_works_too() {
+        let code = with(&["fd00::1"]).unwrap();
+        assert!(code.to_string().starts_with("yappr://[fd00::1]:7411/"));
+        assert_eq!(Code::parse(&code.to_string()), Some(code));
+    }
+
+    #[test]
+    fn there_is_no_code_without_a_network() {
+        assert_eq!(with(&[]), None);
+    }
+
+    #[test]
+    fn a_code_from_before_with_a_name_still_works() {
+        let mut old = code();
+        old.addresses.insert(0, "desktop.local:7411".into());
+        assert_eq!(Code::parse(&old.to_string()), Some(old));
     }
 
     #[test]

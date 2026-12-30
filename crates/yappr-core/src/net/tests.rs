@@ -14,6 +14,7 @@ use crate::{
     worker::{Answer, Job, Problem, Request, Transcriber, Worker, fake::Fixed},
 };
 use std::{
+    net::{IpAddr, Ipv4Addr},
     sync::{Arc, Mutex, mpsc},
     time::{Duration, Instant},
 };
@@ -22,6 +23,8 @@ use tokio::{
     net::{TcpListener, TcpStream},
     sync::watch,
 };
+
+const HOME: &[IpAddr] = &[IpAddr::V4(Ipv4Addr::new(192, 168, 1, 20))];
 
 struct Desk {
     worker: Worker,
@@ -112,7 +115,7 @@ impl Desktop {
 
     /// A code that only has this computer's own address.
     fn code(&self, port: u16) -> String {
-        let mut code = self.server().code().0;
+        let mut code = self.server().code_for(HOME).unwrap().0;
         code.addresses = vec![format!("127.0.0.1:{port}")];
         code.to_string()
     }
@@ -257,10 +260,20 @@ fn a_code_works_once_and_not_forever() {
     let next = desktop.code(desktop.port);
     assert_ne!(code, next);
     assert!(use_it(&next).is_ok());
-    assert_eq!(
-        desktop.server().code().0.addresses[0],
-        format!("desktop.local:{}", desktop.port)
-    );
+}
+
+#[test]
+fn a_code_has_the_addresses_of_the_network_it_is_in_now() {
+    let desktop = Desktop::new("hi", 0);
+    let at = |addresses: &[IpAddr]| desktop.server().code_for(addresses);
+    let (home, _) = at(HOME).unwrap();
+    assert_eq!(home.addresses, [format!("192.168.1.20:{}", desktop.port)]);
+    let (work, _) = at(&["10.0.0.5".parse().unwrap()]).unwrap();
+    assert_eq!(work.addresses, [format!("10.0.0.5:{}", desktop.port)]);
+    assert_eq!(home.secret, work.secret, "it's still the same code");
+    assert!(at(&[]).is_none());
+    // Coming back doesn't make a new one either.
+    assert_eq!(at(HOME).unwrap().0, home);
 }
 
 #[test]

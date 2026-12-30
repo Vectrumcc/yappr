@@ -915,7 +915,7 @@ impl Main {
             }
             Step::Microphone => self.microphone_question(t, cx),
             Step::Share => {
-                let code = self.core.code().map(|(code, _)| code).unwrap_or_default();
+                let code = self.core.code().map(|(code, _)| code);
                 let body = column()
                     .child(self.speaker(Face::Calm, "Who else is joining?".into(), t, cx))
                     .child(self.title_and_line("Now connect the others", None, t))
@@ -930,25 +930,21 @@ impl Main {
                                     "On a computer, pick “Several computers”, then “Another one”",
                                     "Scan or paste this code. It works for 10 minutes",
                                 ],
-                                if v.sharing_problem.is_none() {
-                                    424.
-                                } else {
-                                    616.
-                                },
+                                if code.is_some() { 424. } else { 616. },
                                 t,
                             ))
-                            .when(v.sharing_problem.is_none(), |s| {
-                                s.children(qr(&code, t).map(|q| q.mt(px(30.))))
-                            }),
+                            .children(code.as_ref().and_then(|c| qr(c, t)).map(|q| q.mt(px(30.)))),
                     )
-                    .when(v.sharing_problem.is_none(), |body| {
-                        let line = self.code_line("share", &code, false, t, cx);
-                        body.child(line.mt(px(12.)).w(px(616.)))
-                    })
+                    .children(code.as_ref().map(|code| {
+                        let line = self.code_line("share", code, false, t, cx);
+                        line.mt(px(12.)).w(px(616.))
+                    }))
                     .child(
                         text(
                             if v.sharing_problem.is_some() {
                                 parts::CANT_SHARE
+                            } else if code.is_none() {
+                                parts::NO_NETWORK
                             } else {
                                 "Waiting for the first one"
                             },
