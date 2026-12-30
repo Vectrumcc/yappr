@@ -45,6 +45,7 @@ class BarView(context: Context, private val look: Theme, private val on: Listene
     on.onPaste()
   }
   private val dots = DotsView(context, look)
+  private val autofill = AutofillRow(context)
   private val notice = TextView(context).apply {
     textSize = 14f
     typeface = Fonts.text(context)
@@ -93,11 +94,18 @@ class BarView(context: Context, private val look: Theme, private val on: Listene
     val whole = { FrameLayout.LayoutParams(-1, -1) }
     middle.addView(words, whole())
     middle.addView(paste, FrameLayout.LayoutParams(dp(52), -1))
+    middle.addView(autofill, whole())
     middle.addView(dots, whole().apply { setMargins(dp(4), dp(4), dp(4), dp(4)) })
     middle.addView(question, whole())
     middle.addView(notice, whole().apply { marginStart = dp(8); marginEnd = dp(8) })
     addView(middle, LayoutParams(0, dp(44), 1f))
     addView(talk, LayoutParams(dp(56), dp(44)).apply { marginStart = dp(2) })
+  }
+
+  /** The suggestions of a password manager. */
+  fun fill(views: List<View>) {
+    autofill.views = views
+    again()
   }
 
   /** Asks for a yes. Whatever else is done next is a no. */
@@ -206,7 +214,9 @@ class BarView(context: Context, private val look: Theme, private val on: Listene
     dots.there(message == null && listening)
     question.there(asking)
     words.there(usual && suggestions.isNotEmpty())
-    paste.there(usual && suggestions.isEmpty() && canPaste)
+    val filling = usual && suggestions.isEmpty() && autofill.views.isNotEmpty()
+    autofill.there(filling)
+    paste.there(usual && suggestions.isEmpty() && canPaste && !filling)
     dots.scene = when (phase) {
       Dictation.Phase.RECORDING -> DotsView.Scene.VOICE
       Dictation.Phase.WRITING -> DotsView.Scene.WRITING

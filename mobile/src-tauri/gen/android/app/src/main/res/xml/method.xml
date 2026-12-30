@@ -4,6 +4,7 @@
      their microphone. -->
 <input-method xmlns:android="http://schemas.android.com/apk/res/android"
     android:settingsActivity="io.github.johannso.yappr.MainActivity"
+    android:supportsInlineSuggestions="true"
     android:supportsSwitchingToNextInputMethod="true">
     <subtype
         android:label="@string/keyboard_subtype"

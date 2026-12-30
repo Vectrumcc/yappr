@@ -8,6 +8,7 @@ import android.content.res.Configuration
 import android.graphics.drawable.RippleDrawable
 import android.inputmethodservice.InputMethodService
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
@@ -19,11 +20,14 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.ExtractedTextRequest
+import android.view.inputmethod.InlineSuggestionsRequest
+import android.view.inputmethod.InlineSuggestionsResponse
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.Toast
+import androidx.annotation.RequiresApi
 import androidx.core.view.WindowCompat
 import kotlin.math.roundToInt
 
@@ -122,6 +126,7 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
       WindowCompat.getInsetsController(it, it.decorView).isAppearanceLightNavigationBars =
         look === Theme.light
     }
+    bar?.fill(autofill)
     showKeys()
     render()
     return frame
@@ -282,6 +287,34 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
     // have reached the field, and they would write it once more.
     decide(asks = false) { _, _ -> Typing.finish() }
     Typing.save()
+  }
+
+  // Password managers
+
+  private var autofill: List<View> = emptyList()
+  /** Those for an earlier field may still be on their way. */
+  private var fills = 0
+
+  @RequiresApi(Build.VERSION_CODES.R)
+  override fun onCreateInlineSuggestionsRequest(more: Bundle): InlineSuggestionsRequest =
+    Autofill.request(this, Theme.of(this))
+
+  @RequiresApi(Build.VERSION_CODES.R)
+  override fun onInlineSuggestionsResponse(response: InlineSuggestionsResponse): Boolean {
+    val turn = ++fills
+    Autofill.show(this, response) { if (turn == fills) fill(it) }
+    return true
+  }
+
+  private fun fill(views: List<View>) {
+    autofill = views
+    bar?.fill(views)
+  }
+
+  override fun onFinishInput() {
+    super.onFinishInput()
+    fills += 1
+    fill(emptyList())
   }
 
   override fun onWindowHidden() {
