@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 use yappr_phone::typing::{
-    Edit, Hand, KeyboardSettings, Kind, List, Now, Press, Shift, Shortcut, Size, Typing,
+    Choice, Edit, Hand, KeyboardSettings, Kind, List, Now, Press, Shift, Shortcut, Size, Typing,
     field::Field,
     keys,
     layout::{Does, Language, Page, Places},
@@ -456,14 +456,66 @@ fn the_phones_languages_are_the_first_ones() {
     settings.speak(&strings(&["en-US"]));
     assert_eq!(settings.languages, ["de", "en"], "nobody asks again");
     assert_eq!(settings.current(), Language::German);
-    settings.next();
-    assert_eq!(settings.current(), Language::English);
-    settings.next();
-    assert_eq!(settings.current(), Language::German);
 
     let mut settings = KeyboardSettings::default();
     settings.speak(&strings(&["ja-JP"]));
     assert_eq!(settings.current(), Language::English);
+}
+
+#[test]
+fn the_globe_offers_each_language_and_both() {
+    let shown = |s: &KeyboardSettings| {
+        let choices = s.choices().into_iter();
+        let line = |c: Choice| format!("{}{} {}", if c.chosen { "*" } else { "" }, c.name, c.keys);
+        choices.map(line).collect::<Vec<_>>()
+    };
+    let mut settings = KeyboardSettings {
+        languages: vec!["en".into(), "de".into()],
+        ..Default::default()
+    };
+    assert_eq!(
+        shown(&settings),
+        [
+            "English QWERTY",
+            "Deutsch QWERTZ",
+            "*English · Deutsch QWERTY"
+        ]
+    );
+    settings.choose("de");
+    assert_eq!(settings.read(), [Language::German]);
+    assert_eq!(
+        shown(&settings),
+        [
+            "English QWERTY",
+            "*Deutsch QWERTZ",
+            "Deutsch · English QWERTZ"
+        ]
+    );
+    settings.choose("");
+    assert_eq!(
+        settings.read(),
+        [Language::German, Language::English],
+        "the keys stay"
+    );
+}
+
+#[test]
+fn the_globe_also_says_what_is_spoken() {
+    let strings = |codes: &[&str]| codes.iter().map(|&c| c.to_owned()).collect::<Vec<_>>();
+    let mut settings = KeyboardSettings {
+        languages: strings(&["en", "de"]),
+        ..Default::default()
+    };
+    assert_eq!(settings.spoken(&strings(&["de", "fr"])), ["de", "fr", "en"]);
+    settings.choose("de");
+    assert_eq!(settings.spoken(&strings(&["de", "fr"])), ["de"]);
+    settings.languages = strings(&["en"]);
+    let any: [String; 0] = [];
+    assert_eq!(
+        settings.spoken(&strings(&["es"])),
+        any,
+        "nobody chose English for speaking"
+    );
 }
 
 #[test]
@@ -676,6 +728,7 @@ fn the_screens_dont_undo_what_was_changed_on_the_keyboard() {
     let on_the_keyboard = KeyboardSettings {
         languages: vec!["de".into(), "en".into()],
         language: Some("en".into()),
+        together: false,
         one_handed: true,
         hand: Hand::Left,
         ..Default::default()
@@ -687,6 +740,7 @@ fn the_screens_dont_undo_what_was_changed_on_the_keyboard() {
     };
     from_the_screen.keep_from(&on_the_keyboard);
     assert_eq!(from_the_screen.current(), Language::English);
+    assert!(!from_the_screen.together);
     assert!(from_the_screen.one_handed && from_the_screen.hand == Hand::Left);
     assert_eq!(from_the_screen.size, Size::Large);
 }

@@ -357,6 +357,8 @@ corrects slips when you press space, and writes words you glide over the letters
 
 - Delete straight after a correction brings back what you typed. Slide from
   delete to the left to remove whole words.
+- Tap the globe to choose English, German or both, for typing and for speaking.
+  Hold it for your other keyboards.
 - Hold a key for accents and digits, and slide on the space bar to move the cursor.
 - Hold enter for emoji, your other keyboard, typing with one hand and the settings.
 - Hold a suggestion to never see it again.

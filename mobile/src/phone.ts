@@ -15,11 +15,11 @@ export type Link =
   | "wrong-computer";
 
 export interface Keyboard {
-  /** With both there is a globe to change between them. */
+  /** With both there is a globe to choose one or both. */
   languages: string[];
   /** The one on the keys. Only the keyboard changes it. */
   language: string | null;
-  /** Words of both count, whichever is on the keys. */
+  /** Both count, whichever is on the keys. Only the keyboard changes it. */
   together: boolean;
   correct: boolean;
   learn: boolean;

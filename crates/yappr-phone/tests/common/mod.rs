@@ -24,12 +24,15 @@ use yappr_phone::{Event, Phone};
 pub struct Desk {
     worker: Worker,
     typed: Mutex<Vec<String>>,
+    /// The languages of each recording.
+    languages: Mutex<Vec<Vec<String>>>,
     /// How long typing takes.
     slow: Duration,
 }
 
 impl Host for Desk {
     fn transcribe(&self, job: Job) {
+        self.languages.lock().unwrap().push(job.languages.clone());
         self.worker.submit(job);
     }
     fn prepare(&self) {}
@@ -64,6 +67,7 @@ impl Computer {
         let desk = Arc::new(Desk {
             worker,
             typed: Mutex::default(),
+            languages: Mutex::default(),
             slow: Duration::from_millis(typing),
         });
         let runtime = yappr_link::runtime().unwrap();
@@ -113,6 +117,10 @@ impl Computer {
 
     pub fn turn_off(&mut self) {
         self.server = None;
+    }
+
+    pub fn languages(&self) -> Vec<Vec<String>> {
+        self.desk.languages.lock().unwrap().clone()
     }
 
     pub fn typed(&self) -> Vec<String> {

@@ -58,6 +58,7 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
   private var bar: BarView? = null
   private var keys: KeysView? = null
   private var emoji: EmojiView? = null
+  private var languages: LanguagePopup? = null
   private val emojis by lazy { Emojis(this) }
   /** While it's there, the keys write into it. */
   private var search: EmojiSearch? = null
@@ -282,6 +283,7 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
   }
 
   override fun onFinishInputView(finishing: Boolean) {
+    languages?.dismiss()
     asker.removeCallbacks(lookAgain)
     // Android's own way would finish the word here and now, before the last keys
     // have reached the field, and they would write it once more.
@@ -504,14 +506,20 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
       Typing.Does.LETTERS -> turnTo(0)
       Typing.Does.SYMBOLS -> turnTo(1)
       Typing.Does.MORE_SYMBOLS -> turnTo(2)
-      // The answer comes with the settings, see [render].
-      Typing.Does.GLOBE -> Typing.nextLanguage()
+      Typing.Does.GLOBE -> chooseLanguage()
       Typing.Does.TYPE -> {}
     }
   }
 
   private fun press(press: Typing.Press, then: ((InputConnection) -> Unit)? = null) =
     decide(then = then) { _, before -> Typing.press(press, "", -1f, -1f, before) }
+
+  private fun chooseLanguage() {
+    val keys = keys ?: return
+    languages?.dismiss()
+    // The answer comes with the settings, see [render].
+    languages = LanguagePopup(this, look, Typing.choices(), Typing::choose).apply { showOver(keys) }
+  }
 
   override fun onHoldGlobe() = showPicker()
 

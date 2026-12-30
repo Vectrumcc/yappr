@@ -39,7 +39,8 @@ pub struct KeyboardSettings {
     pub languages: Vec<String>,
     /// The one of them that is on the keys now.
     pub language: Option<String>,
-    /// Words of all the languages count, whichever is on the keys.
+    /// All the languages count, whichever is on the keys. Otherwise only that
+    /// one does, also for speaking.
     pub together: bool,
     pub correct: bool,
     pub learn: bool,
@@ -156,17 +157,86 @@ impl KeyboardSettings {
     /// still show what was there before.
     pub fn keep_from(&mut self, keyboard: &Self) {
         self.language.clone_from(&keyboard.language);
+        self.together = keyboard.together;
         self.one_handed = keyboard.one_handed;
         self.hand = keyboard.hand;
     }
 
-    /// The globe was tapped.
-    pub fn next(&mut self) {
+    /// What the globe offers: each language alone, then all of them.
+    pub fn choices(&self) -> Vec<Choice> {
         let known = self.known();
-        let now = known.iter().position(|&l| l == self.current());
-        let next = now.and_then(|n| known.get((n + 1) % known.len()));
-        self.language = next.map(|l| l.code().to_owned());
+        let current = self.current();
+        let alone = known.iter().map(|&l| Choice {
+            code: l.code().to_owned(),
+            name: l.name().to_owned(),
+            keys: l.keys(),
+            chosen: !self.together && l == current,
+        });
+        // Named as on the space bar.
+        let others = known.iter().filter(|&&l| l != current);
+        let names: Vec<_> = std::iter::once(&current)
+            .chain(others)
+            .map(|l| l.name())
+            .collect();
+        let all = Choice {
+            code: String::new(),
+            name: names.join(" · "),
+            keys: current.keys(),
+            chosen: self.together,
+        };
+        alone.chain([all]).collect()
     }
+
+    /// Someone chose the one with this code. Without one it's all of them, and
+    /// the keys stay as they are.
+    pub fn choose(&mut self, code: &str) {
+        match Language::from_code(code) {
+            Some(language) => {
+                self.language = Some(language.code().to_owned());
+                self.together = false;
+            }
+            None => self.together = true,
+        }
+    }
+
+    /// What someone speaks into the keyboard. `all` is what they speak in
+    /// general, where none means any.
+    pub fn spoken(&self, all: &[String]) -> Vec<String> {
+        let known = self.known();
+        if known.len() < 2 {
+            // Nobody chose that one for speaking. There may be no keys for what
+            // they speak.
+            return listen_for(all);
+        }
+        if !self.together {
+            return vec![self.current().code().to_owned()];
+        }
+        let mut all = all.to_vec();
+        for code in known.iter().map(|l| l.code()) {
+            if !all.iter().any(|c| c == code) {
+                all.push(code.to_owned());
+            }
+        }
+        all
+    }
+}
+
+/// As on the desktop: someone with one language gets whatever they speak.
+pub fn listen_for(languages: &[String]) -> Vec<String> {
+    match languages {
+        [_] => Vec::new(),
+        several => several.to_vec(),
+    }
+}
+
+/// One line of what the globe shows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Choice {
+    /// Empty for all languages.
+    pub code: String,
+    pub name: String,
+    pub keys: &'static str,
+    pub chosen: bool,
 }
 
 /// What to do to the text field, one after another.

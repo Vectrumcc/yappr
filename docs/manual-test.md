@@ -78,6 +78,7 @@ automatic tests.
       gliding, with emoji. Fast, with both thumbs.
 - [ ] Hold a letter in the first row: nothing of its accents is cut off. Hold enter,
       slide to each of the three and let go.
+- [ ] Tap the globe and choose German, English and both. Type and speak with each.
 - [ ] Write in both languages at once. Type a shortcut. Hold a suggestion and say
       never.
 - [ ] Slide from delete over several words and back again.

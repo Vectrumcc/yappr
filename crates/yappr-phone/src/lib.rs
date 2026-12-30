@@ -647,10 +647,15 @@ impl Phone {
             let Some(job) = inner.jobs.get(&id) else {
                 return;
             };
+            let settings = &inner.settings;
+            let languages = match job.place {
+                Place::Keyboard => settings.keyboard.spoken(&settings.languages),
+                _ => typing::listen_for(&settings.languages),
+            };
             let phone = self.clone();
             let request = Request {
                 recording: job.recording.clone(),
-                languages: listen_for(&inner.settings.languages),
+                languages,
                 cancel: job.cancel.clone(),
                 answer: Box::new(move |answer| phone.answered(id, answer)),
             };
@@ -938,13 +943,5 @@ impl Phone {
     pub fn clear_history(&self) {
         saved(lock(&self.0.inner).history.clear());
         self.tell(Event::History);
-    }
-}
-
-/// As on the desktop: someone with one language gets whatever they speak.
-fn listen_for(languages: &[String]) -> Vec<String> {
-    match languages {
-        [_] => Vec::new(),
-        several => several.to_vec(),
     }
 }

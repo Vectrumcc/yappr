@@ -26,10 +26,18 @@ impl Language {
     }
 
     /// What it calls itself.
-    fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Self::English => "English",
             Self::German => "Deutsch",
+        }
+    }
+
+    /// What people call its keys: their first letters.
+    pub fn keys(self) -> &'static str {
+        match self {
+            Self::English => "QWERTY",
+            Self::German => "QWERTZ",
         }
     }
 
@@ -221,7 +229,7 @@ fn pin() -> Layout {
     }
 }
 
-/// `several` languages have a globe to change between them. The space bar names
+/// `several` languages have a globe to choose from them. The space bar names
 /// those whose words count, the one on the keys first.
 pub fn layout(
     languages: &[Language],

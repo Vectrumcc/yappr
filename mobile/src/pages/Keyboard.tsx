@@ -217,22 +217,10 @@ export const Keyboard = ({
             />
           );
         })}
-        {keyboard.languages.length > 1 && (
-          <Row
-            title="Both at once"
-            below="Words of both languages, whichever keys you see"
-            right={
-              <Toggle
-                on={keyboard.together}
-                label="Both at once"
-                onChange={(together) => change({ together })}
-              />
-            }
-          />
-        )}
       </div>
       <p className="soft">
-        With both, a globe next to the space bar changes the keys.
+        With both, tap the globe next to the space bar to choose one of them or
+        both, for typing and for speaking.
       </p>
 
       <Section>Typing</Section>

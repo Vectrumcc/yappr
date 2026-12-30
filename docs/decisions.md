@@ -225,6 +225,10 @@ They are in the git history before 1.0. `data/` is untouched.
   from a computer that was off. Whoever pairs a phone lets it change these words.
 - **With two languages, the last words decide which one is likelier,** so that a
   German sentence isn't corrected into English.
+- **The globe's choice also counts for speaking into the keyboard,** and only there.
+  One language is told to the computer as it is, since someone just chose it. With
+  both, the languages from the settings count too. The keys stay with both, so
+  whoever wants QWERTZ for it chooses German first.
 - **Words that sound alike are only offered for what was spoken,** because only there
   is that the usual mistake. Nothing is changed by itself. The last five spoken texts
   are kept in memory for it.

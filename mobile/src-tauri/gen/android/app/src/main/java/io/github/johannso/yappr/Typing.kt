@@ -82,12 +82,27 @@ object Typing {
     nativeSpeak((0 until locales.size()).joinToString(",") { locales[it].toLanguageTag() })
   }
 
-  /** It's saved, so the answer comes later, as a change of [Phone.keyboard]. */
-  fun nextLanguage() {
-    worker.post { nativeNextLanguage() }
+  /** One language, or all of them if there is no [code]. */
+  class Choice(val code: String, val name: String, val keys: String, val chosen: Boolean)
+
+  /** What the globe offers. */
+  fun choices(): List<Choice> {
+    val choices = JSONArray(nativeChoices() ?: return emptyList())
+    return choices.each {
+      val choice = choices.getJSONObject(it)
+      Choice(
+        choice.getString("code"), choice.getString("name"), choice.getString("keys"),
+        choice.getBoolean("chosen"),
+      )
+    }
   }
 
-  /** Narrow keys for one thumb. The answer comes like that of [nextLanguage]. */
+  /** It's saved, so the answer comes later, as a change of [Phone.keyboard]. */
+  fun choose(choice: Choice) {
+    worker.post { nativeChoose(choice.code) }
+  }
+
+  /** Narrow keys for one thumb. The answer comes like that of [choose]. */
   fun oneHanded(on: Boolean, left: Boolean) {
     worker.post { nativeOneHanded(on, left) }
   }
@@ -222,7 +237,8 @@ object Typing {
   private val SEARCHING = Any()
 
   @JvmStatic private external fun nativeSpeak(languages: String)
-  @JvmStatic private external fun nativeNextLanguage()
+  @JvmStatic private external fun nativeChoices(): String?
+  @JvmStatic private external fun nativeChoose(code: String)
   @JvmStatic private external fun nativeOneHanded(on: Boolean, left: Boolean)
   @JvmStatic private external fun nativeField(input: Int, options: Int): String?
   @JvmStatic private external fun nativeKeys(input: Int, options: Int, page: Int): String?

@@ -135,6 +135,16 @@ class KeysView(context: Context, private val look: Theme, private val on: Listen
     into.set(key.x * column, row * row(), (key.x + key.width) * column, (row + 1) * row())
   }
 
+  /** Where the globe is in this view, if there is one. */
+  fun globe(): Rect? {
+    keys?.rows?.forEachIndexed { number, row ->
+      val globe = row.find { it.does == Typing.Does.GLOBE } ?: return@forEachIndexed
+      place(globe, number, box)
+      return Rect().also(box::round)
+    }
+    return null
+  }
+
   // Drawing
 
   override fun onDraw(canvas: Canvas) {

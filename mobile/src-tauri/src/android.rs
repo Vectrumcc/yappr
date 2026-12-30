@@ -303,12 +303,23 @@ pub extern "system" fn Java_io_github_johannso_yappr_Typing_nativeSpeak<'l>(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_io_github_johannso_yappr_Typing_nativeNextLanguage<'l>(
-    _: JNIEnv<'l>,
+pub extern "system" fn Java_io_github_johannso_yappr_Typing_nativeChoices<'l>(
+    env: JNIEnv<'l>,
     _: JClass<'l>,
+) -> jstring {
+    let choices = phone().map(|p| p.snapshot().settings.keyboard.choices());
+    json(&env, choices)
+}
+
+/// `code` is that of a choice.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_johannso_yappr_Typing_nativeChoose<'l>(
+    mut env: JNIEnv<'l>,
+    _: JClass<'l>,
+    code: JString<'l>,
 ) {
-    if let Some(phone) = phone() {
-        phone.change_settings(|s| s.keyboard.next());
+    if let (Some(phone), Some(code)) = (phone(), text(&mut env, &code)) {
+        phone.change_settings(|s| s.keyboard.choose(&code));
     }
 }
 
