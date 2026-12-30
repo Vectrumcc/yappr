@@ -12,7 +12,9 @@ pub mod glide;
 pub mod guess;
 pub mod layout;
 pub mod learned;
+pub mod pairs;
 pub mod sounds;
+pub mod tongue;
 mod typist;
 pub mod words;
 
@@ -21,6 +23,7 @@ use emoji::Emoji;
 use field::Field;
 use layout::{Language, Layout, Page, Point};
 use learned::Learned;
+use pairs::Pairs;
 use serde::{Deserialize, Serialize};
 use std::{
     path::Path,
@@ -308,6 +311,8 @@ pub struct Suggestions {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum List {
     Words(Language),
+    /// Which word follows which. It needs the words first.
+    Pairs(Language),
     Emoji(Language),
 }
 
@@ -315,15 +320,17 @@ impl List {
     pub fn file(self) -> String {
         match self {
             Self::Words(language) => format!("{}.txt", language.code()),
+            Self::Pairs(language) => format!("pairs-{}.txt", language.code()),
             Self::Emoji(language) => format!("emoji-{}.txt", language.code()),
         }
     }
 
     pub fn from_file(name: &str) -> Option<Self> {
         let name = name.strip_suffix(".txt")?;
-        match name.strip_prefix("emoji-") {
-            Some(code) => Language::from_code(code).map(Self::Emoji),
-            None => Language::from_code(name).map(Self::Words),
+        match name.split_once('-') {
+            Some(("emoji", code)) => Language::from_code(code).map(Self::Emoji),
+            Some(("pairs", code)) => Language::from_code(code).map(Self::Pairs),
+            _ => Language::from_code(name).map(Self::Words),
         }
     }
 }
@@ -386,10 +393,19 @@ impl Typing {
         lock(&self.inner)
     }
 
+    /// What comes next is typed in this app. The language of the last text there
+    /// is the likeliest.
+    pub fn goes_into(&self, app: &str) {
+        self.lock().typist.goes_into(app);
+    }
+
     /// Someone goes into a text field. The `text` is that before the cursor.
     pub fn begin(&self, field: Field, settings: &KeyboardSettings, text: &str) -> Now {
         let mut inner = self.lock();
-        inner.typist.begin(field, settings, text);
+        let inner = &mut *inner;
+        inner
+            .typist
+            .begin(field, settings, text, &mut inner.learned);
         inner.languages = settings.known();
         inner.suggest_emoji = settings.emoji;
         if !settings.clipboard {
@@ -403,7 +419,16 @@ impl Typing {
         match list {
             List::Words(language) => {
                 let words = Arc::new(Words::read(text));
+                // Now, since nobody waits for it here.
+                words.letters();
                 self.lock().typist.set_words(language, words);
+            }
+            List::Pairs(language) => {
+                let Some(words) = self.lock().typist.words(language) else {
+                    return;
+                };
+                let pairs = Arc::new(Pairs::read(text, &words));
+                self.lock().typist.set_pairs(language, pairs);
             }
             List::Emoji(language) => {
                 let emoji = Arc::new(Emoji::read(text));
@@ -417,7 +442,7 @@ impl Typing {
     /// The list that is still missing to suggest something.
     pub fn needs(&self) -> Option<List> {
         let inner = self.lock();
-        let words = inner.typist.needs_words().map(List::Words);
+        let words = inner.typist.needs();
         let emoji = || {
             let wanted = inner.suggest_emoji && inner.typist.suggests();
             inner.needs_emoji().filter(|_| wanted)

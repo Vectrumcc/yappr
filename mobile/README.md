@@ -50,12 +50,23 @@ behaviour. This folder only records, types and draws.
 
 ## The keyboard's words
 
-`crates/yappr-phone/words` has a list for each language, the emoji and their names.
-This writes them again:
+`crates/yappr-phone/words` has a list for each language, which word follows which,
+the emoji and their names. This writes them again:
 
 ```bash
 ../scripts/words.py
 ```
+
+To see whether a change makes the keyboard better, let it type sentences it doesn't
+know and compare the numbers:
+
+```bash
+../scripts/words.py --sentences /tmp/sentences
+cargo run --release -p yappr-phone --example how_well -- /tmp/sentences
+```
+
+`FAST=1` only looks at what space does and is much quicker. `SHOW=1` prints what
+came out wrong.
 
 For another language, add its list there, its keys to `typing/layout.rs` and its
 sounds to `typing/sounds.rs`.

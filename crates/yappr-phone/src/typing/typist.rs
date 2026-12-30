@@ -8,22 +8,68 @@ use super::{
     guess::{self, For, Found, Typed, with_capital, written_like},
     layout::{Language, Places, Point, upper},
     learned::Learned,
+    pairs::{Context, Near, Pairs},
     sounds,
-    words::Words,
+    tongue::{self, in_word, steps},
+    words::{Id, Words},
 };
 use std::{
     collections::{HashSet, VecDeque},
-    sync::Arc,
+    sync::{Arc, OnceLock},
 };
 
 /// Two taps on shift or space within this are a double tap.
 const DOUBLE_TAP: u64 = 400;
 /// A longer word is none.
 const LONGEST: usize = 40;
-/// How much less likely a word is in one language when the last one was clearly
-/// in another, and how much of that is left for each one before.
-const OTHER_LANGUAGE: f32 = 12.;
-const FADES: f32 = 0.6;
+/// A language that is less likely than this is ruled out. Nothing of it is
+/// suggested any more.
+const RULED_OUT: f32 = 0.06;
+/// How likely a text is in the language on the keys, if there are two and nothing
+/// else is known.
+const ON_THE_KEYS: f32 = 0.6;
+/// How likely it's in the language of the last text, and in that of the last one
+/// in the same app.
+const AS_BEFORE: f32 = 0.85;
+const AS_IN_THIS_APP: f32 = 0.9;
+/// No other language is less likely than this, in steps of how common words are.
+const MOST_LESS: f32 = 90.;
+/// The German list has English words such as "who", and the other way round. One
+/// that is so much more common in a language that is ruled out belongs to that.
+const BELONGS_THERE: f32 = 60.;
+/// How much the word before counts for how likely one is.
+const CONTEXT: f32 = 0.7;
+/// So much likelier than an unknown word a correction has to be, and never less
+/// likely than the least.
+const CLEARLY: f32 = 60.;
+const LEAST: f32 = 10.;
+const ENOUGH: f32 = 95.;
+/// The same for a word that exists but is rare.
+const MORE_LIKELY: f32 = 31.;
+/// It takes at most this many mistakes to be taken for another one.
+const HARDLY_MISSED: f32 = 1.1;
+/// How much likelier a noun has to be than the same word in small letters, as in
+/// das Essen and wir essen.
+const CAPITAL: f32 = 10.;
+/// The same for how two German words are made one.
+const COMPOUND: f32 = 60.;
+/// So many letters each of them has at least, and it's this common, if one has a
+/// slip in it.
+const SHORTEST: usize = 4;
+const WELL_KNOWN: u8 = 95;
+/// How much better a word of the language that is ruled out has to fit before a
+/// slip is left alone.
+const FROM_THERE: f32 = 40.;
+/// How much likelier than it is a word counts that was typed just so, when it's
+/// looked at together with the next one.
+const STAYS: f32 = 26.;
+/// How much more sense both have to make before the first one is changed after all,
+/// and how many others are tried for it.
+const SECOND_LOOK: f32 = 24.8;
+const TRIED: usize = 6;
+/// How much likelier it has to be for one that got its capital on purpose.
+const NAME: f32 = 50.;
+const NOUN: f32 = 15.;
 
 /// So many spoken texts can still be corrected by how they sound.
 const HEARD: usize = 5;
@@ -42,8 +88,28 @@ pub enum Press {
 #[derive(Debug, Clone, PartialEq)]
 struct Undo {
     typed: String,
-    /// With what came after it.
+    /// With what came after it, and the word before if that was changed, too.
     now: String,
+    /// What was there instead of that one.
+    earlier: Option<String>,
+}
+
+/// The word that was written last. The one after it can show that something else
+/// was meant.
+#[derive(Debug, Clone)]
+struct Previous {
+    typed: Typed,
+    written: String,
+    /// What it could have been. It's looked for once.
+    others: Arc<OnceLock<Vec<(String, f32)>>>,
+}
+
+/// The word before, for a question.
+#[derive(Clone)]
+struct Before {
+    asked: Asked,
+    written: String,
+    others: Arc<OnceLock<Vec<(String, f32)>>>,
 }
 
 /// A spoken word that the cursor went into, or that was selected. It isn't being
@@ -65,10 +131,20 @@ impl Around {
 
 /// What a search found for the word that is being written.
 #[derive(Debug, Clone, Default)]
-struct Guess {
+pub struct Guess {
     number: u64,
     words: Vec<Suggestion>,
     correction: Option<String>,
+    /// What the word before should be instead.
+    earlier: Option<String>,
+}
+
+impl Guess {
+    /// Whether this is the word before and this one, both changed.
+    fn is(&self, text: &str) -> bool {
+        let both = self.earlier.as_ref().zip(text.split_once(' '));
+        both.is_some_and(|(earlier, (first, _))| earlier == first)
+    }
 }
 
 pub struct Typist {
@@ -80,6 +156,17 @@ pub struct Typist {
     /// Whose words count, the one on the keys first.
     languages: Vec<Language>,
     words: Vec<(Language, Arc<Words>)>,
+    pairs: Vec<(Language, Arc<Pairs>)>,
+    /// The app this is typed in, or nothing.
+    app: String,
+    /// The one that the next text is in.
+    next_app: String,
+    /// The language of what was typed in this app, if there is no doubt.
+    here: Option<Language>,
+    /// How likely each language was after the last text.
+    last: Vec<(Language, f32)>,
+    /// The same before this one.
+    first: Vec<(Language, f32)>,
     shortcuts: Vec<Shortcut>,
     /// The text before the cursor, without the word that is being written.
     before: String,
@@ -102,6 +189,9 @@ pub struct Typist {
     /// The text at the end was spoken, and what is typed next stands apart.
     spoken: bool,
     undo: Option<Undo>,
+    previous: Option<Previous>,
+    /// The field says what is in it. Only then a finished word may be changed.
+    answers: bool,
     /// The last press deleted something that wasn't being written.
     deleted: bool,
     /// What someone wanted to stay the way it was typed.
@@ -120,6 +210,12 @@ impl Default for Typist {
             places: Arc::new(Places::new(Language::English)),
             languages: vec![Language::English],
             words: Vec::new(),
+            pairs: Vec::new(),
+            app: String::new(),
+            next_app: String::new(),
+            here: None,
+            last: Vec::new(),
+            first: Vec::new(),
             shortcuts: Vec::new(),
             before: String::new(),
             goes_on: false,
@@ -134,16 +230,14 @@ impl Default for Typist {
             own_space: false,
             spoken: false,
             undo: None,
+            previous: None,
+            answers: false,
             deleted: false,
             kept: HashSet::new(),
             guess: None,
             number: 0,
         }
     }
-}
-
-fn in_word(letter: char) -> bool {
-    letter.is_alphabetic() || letter == '\''
 }
 
 /// How Java counts.
@@ -170,6 +264,37 @@ fn begins_sentence(before: &str) -> bool {
     line || end.is_empty() || end.ends_with(['.', '!', '?', '…'])
 }
 
+/// What the next word is looked up after.
+fn context(before: &str) -> Option<Context> {
+    let one = |last: &str| Context {
+        first: None,
+        last: last.to_owned(),
+    };
+    if begins_sentence(before) {
+        return Some(one("."));
+    }
+    if before.ends_with(", ") {
+        return Some(one(","));
+    }
+    let last = last_word(before)?;
+    let earlier = &before[..before.len() - last.len() - 1];
+    let first = context_word(earlier);
+    Some(Context {
+        first,
+        last: last.to_lowercase(),
+    })
+}
+
+fn context_word(before: &str) -> Option<String> {
+    if begins_sentence(before) {
+        return Some(".".into());
+    }
+    if before.ends_with(", ") {
+        return Some(",".into());
+    }
+    last_word(before).map(str::to_lowercase)
+}
+
 /// Whether both are the same text. Only its end may be known.
 fn alike(a: &str, b: &str) -> bool {
     let long = a.chars().count().min(b.chars().count()) >= 30;
@@ -177,14 +302,33 @@ fn alike(a: &str, b: &str) -> bool {
 }
 
 impl Typist {
-    pub fn begin(&mut self, field: Field, settings: &KeyboardSettings, text: &str) {
+    pub fn goes_into(&mut self, app: &str) {
+        app.clone_into(&mut self.next_app);
+    }
+
+    pub fn begin(
+        &mut self,
+        field: Field,
+        settings: &KeyboardSettings,
+        text: &str,
+        learned: &mut Learned,
+    ) {
+        self.keep_language();
+        if let Some(language) = self.here.take().filter(|_| self.learn) {
+            learned.speaks(&self.app, language.code());
+        }
+        self.app.clone_from(&self.next_app);
+        // It was in the app before, and says nothing about this one.
+        self.before.clear();
         let language = settings.current();
         if language != self.language {
             self.language = language;
             self.places = Arc::new(Places::new(language));
         }
         self.languages = settings.read();
-        self.words.retain(|(l, _)| settings.read().contains(l));
+        self.words.retain(|(l, _)| self.languages.contains(l));
+        self.pairs.retain(|(l, _)| self.languages.contains(l));
+        self.first = self.expected(learned.spoken(&self.app));
         self.shortcuts.clone_from(&settings.shortcuts);
         self.field = field;
         self.correct = settings.correct && field.correct;
@@ -193,14 +337,28 @@ impl Typist {
         self.shift = Shift::Off;
         self.shift_at = None;
         self.goes_on = false;
+        let first = std::mem::take(&mut self.first);
         self.start_over(text);
+        self.first = first;
     }
 
     pub fn set_words(&mut self, language: Language, words: Arc<Words>) {
         self.words.retain(|(l, _)| *l != language);
+        self.pairs.retain(|(l, _)| *l != language);
         self.words.push((language, words));
         // Whoever waits for suggestions still gets them, now with these words.
         self.guess = None;
+    }
+
+    pub fn set_pairs(&mut self, language: Language, pairs: Arc<Pairs>) {
+        self.pairs.retain(|(l, _)| *l != language);
+        self.pairs.push((language, pairs));
+        self.guess = None;
+    }
+
+    pub fn words(&self, language: Language) -> Option<Arc<Words>> {
+        let words = self.words.iter().find(|(l, _)| *l == language);
+        words.map(|(_, words)| words.clone())
     }
 
     /// What was found before no longer counts.
@@ -209,54 +367,111 @@ impl Typist {
         self.number += 1;
     }
 
-    pub fn needs_words(&self) -> Option<Language> {
-        let there = |l: &Language| self.words.iter().any(|(w, _)| w == l);
-        let missing = self.languages.iter().find(|l| !there(l));
-        missing.copied().filter(|_| self.field.suggest)
+    pub fn needs(&self) -> Option<super::List> {
+        let words = |l: &&Language| !self.words.iter().any(|(w, _)| w == *l);
+        let pairs = |l: &&Language| !self.pairs.iter().any(|(p, _)| p == *l);
+        let all = || self.languages.iter();
+        let missing = all().find(words).map(|&l| super::List::Words(l));
+        let missing = missing.or_else(|| all().find(pairs).map(|&l| super::List::Pairs(l)));
+        missing.filter(|_| self.field.suggest)
+    }
+
+    /// How likely each language is in a text that nobody has begun yet. `here` is
+    /// the one that was last typed in this app.
+    fn expected(&self, here: Option<&str>) -> Vec<(Language, f32)> {
+        let count = self.languages.len() as f32;
+        if count < 2. {
+            return self.languages.iter().map(|&l| (l, 1.)).collect();
+        }
+        let split = |one: bool, much: f32| {
+            if one {
+                much
+            } else {
+                (1. - much) / (count - 1.)
+            }
+        };
+        let last = |l: Language| {
+            self.last
+                .iter()
+                .find(|(a, _)| *a == l)
+                .map(|(_, much)| *much)
+        };
+        let all = self.languages.iter().enumerate().map(|(at, &language)| {
+            let much = if let Some(here) = here {
+                split(language.code() == here, AS_IN_THIS_APP)
+            } else if let Some(last) = last(language) {
+                last * AS_BEFORE + (1. - last) * (1. - AS_BEFORE) / (count - 1.)
+            } else {
+                split(at == 0, ON_THE_KEYS)
+            };
+            (language, much)
+        });
+        all.collect()
+    }
+
+    /// Which language this text is in, for the next one.
+    fn keep_language(&mut self) {
+        let words = self.before.split(|c| !in_word(c)).filter(|w| !w.is_empty());
+        // Nothing is remembered from a private tab.
+        let there = self.field.suggest && self.field.learn && self.words.len() > 1;
+        if there && words.count() > 0 {
+            // The full stop at the end says nothing about the language.
+            let text = self.before.trim_end_matches(|c| !in_word(c));
+            self.last = self.spoken_in(text);
+            let sure = self.last.iter().find(|(_, much)| *much > 0.95);
+            self.here = sure.map(|(language, _)| *language).or(self.here);
+        }
+    }
+
+    /// How likely each language is after this text.
+    fn spoken_in(&self, text: &str) -> Vec<(Language, f32)> {
+        let known = |l: &Language| self.words.iter().find(|(w, _)| w == l);
+        let there: Vec<_> = self.languages.iter().filter_map(known).collect();
+        let first = |l: Language| {
+            self.first
+                .iter()
+                .find(|(f, _)| *f == l)
+                .map_or(0.5, |f| f.1)
+        };
+        let mut first: Vec<f32> = there.iter().map(|(l, _)| first(*l)).collect();
+        let sum: f32 = first.iter().sum();
+        first.iter_mut().for_each(|f| *f /= sum);
+        let lists: Vec<&Words> = there.iter().map(|(_, words)| &**words).collect();
+        let after = if lists.len() < 2 {
+            first
+        } else {
+            tongue::after(&lists, &first, text)
+        };
+        there.into_iter().map(|(l, _)| *l).zip(after).collect()
     }
 
     /// The lists, the one of the language that is likely being written first,
-    /// with how much less likely each is than that.
+    /// with how much less likely each is than that. After the first few words of
+    /// a sentence, the others are ruled out.
     fn lists(&self) -> Vec<List> {
-        let mut lists: Vec<(f32, List)> = self
-            .languages
-            .iter()
-            .filter_map(|l| self.words.iter().find(|(w, _)| w == l))
-            .map(|(language, words)| List {
-                language: *language,
-                words: words.clone(),
-                less: 0.,
-            })
-            .map(|list| (0., list))
-            .collect();
-        if lists.len() < 2 {
-            return lists.into_iter().map(|(_, list)| list).collect();
-        }
-        let mut says = OTHER_LANGUAGE;
-        let last = self.before.split(|c: char| !in_word(c)).rev();
-        for word in last.filter(|w| !w.is_empty()).take(8) {
-            let known: Vec<bool> = lists.iter().map(|(_, l)| knows(&l.words, word)).collect();
-            // Words of both say nothing.
-            if known.iter().filter(|k| **k).count() == 1 {
-                let only = lists.iter_mut().zip(known).find(|(_, known)| *known);
-                only.into_iter().for_each(|((all, _), _)| *all += says);
-                says *= FADES;
-            }
-        }
+        self.lists_after(&self.before)
+    }
+
+    fn lists_after(&self, before: &str) -> Vec<List> {
+        let mut spoken = self.spoken_in(before);
         // The one on the keys stays first if there's no reason against it.
-        lists.sort_by(|a, b| b.0.total_cmp(&a.0));
-        let most = lists[0].0;
-        lists
-            .into_iter()
-            .enumerate()
-            .map(|(at, (all, list))| List {
-                less: match at {
-                    0 => 0.,
-                    _ => 4. + most - all,
-                },
-                ..list
+        spoken.sort_by(|a, b| b.1.total_cmp(&a.1));
+        let most = spoken.first().map_or(1., |(_, much)| *much);
+        let context = context(before);
+        let lists = spoken.into_iter().filter_map(|(language, much)| {
+            let words = self.words(language)?;
+            let pairs = self.pairs.iter().find(|(l, _)| *l == language);
+            let less = steps((much / most).max(1e-9).ln()) - steps(0.);
+            Some(List {
+                language,
+                pairs: pairs.map(|(_, pairs)| pairs.clone()),
+                context: context.clone(),
+                words,
+                less: (-less).min(MOST_LESS),
+                ruled_out: much < RULED_OUT,
             })
-            .collect()
+        });
+        lists.collect()
     }
 
     /// What someone's own shortcut stands for.
@@ -280,11 +495,17 @@ impl Typist {
 
     /// Nothing is being written, and this is before the cursor.
     fn start_over(&mut self, text: &str) {
+        if text.trim().is_empty() && !self.before.trim().is_empty() {
+            // It was sent. What comes next is likely in the same language.
+            self.keep_language();
+            self.first = self.expected(None);
+        }
         text.clone_into(&mut self.before);
         self.word = Typed::default();
         self.glided.clear();
         self.untouched = false;
         self.undo = None;
+        self.previous = None;
         self.deleted = false;
         self.own_space = false;
         self.spoken = false;
@@ -324,6 +545,7 @@ impl Typist {
     /// The text field says what is before the cursor, with the word that is
     /// being written. If it doesn't answer, it's what was there last.
     fn look(&mut self, text: Option<&str>) {
+        self.answers = text.is_some();
         let Some(text) = text else {
             return;
         };
@@ -391,7 +613,7 @@ impl Typist {
             Press::Type(text, touch) => self.letter(&text, touch, own_space, learned),
             Press::Space if !self.word.letters.is_empty() => {
                 self.space_at = Some(time);
-                vec![self.end_word(" ", learned)]
+                self.end_word(" ", learned)
             }
             // It's there already.
             Press::Space if own_space && self.before.ends_with(' ') => Vec::new(),
@@ -439,7 +661,7 @@ impl Typist {
             let stop = one.is_some_and(|c| ".,!?;:)".contains(c));
             if !self.word.letters.is_empty() {
                 if stop {
-                    return vec![self.end_word(text, learned)];
+                    return self.end_word(text, learned);
                 }
                 // Something like and/or or an address is written as it is.
                 let word = self.word.text();
@@ -461,7 +683,7 @@ impl Typist {
         };
         let mut edits = Vec::new();
         if !self.glided.is_empty() {
-            edits.push(self.end_word(" ", learned));
+            edits.extend(self.end_word(" ", learned));
         }
         let letter = match self.shift {
             Shift::Off => letter,
@@ -491,14 +713,20 @@ impl Typist {
                 .shortcuts
                 .iter()
                 .any(|s| s.from.to_lowercase() == small);
-            if self.learn && !shortcut {
+            let changed = !undo.now.trim_end().ends_with(&undo.typed);
+            if self.learn && !shortcut && changed {
                 learned.word(&undo.typed, true);
             }
-            let gone = self.delete(&undo.now);
+            let mut edits = vec![self.delete(&undo.now)];
+            if let Some(earlier) = undo.earlier {
+                edits.push(self.commit(earlier + " "));
+            }
             self.word = Typed::from(undo.typed.as_str());
-            return vec![gone, self.compose()];
+            edits.push(self.compose());
+            return edits;
         }
         if self.word.letters.is_empty() {
+            self.previous = None;
             self.before.pop();
             return vec![Edit::Backspace];
         }
@@ -516,29 +744,63 @@ impl Typist {
         vec![self.compose()]
     }
 
-    /// The word is over. This is where it's corrected.
-    fn end_word(&mut self, after: &str, learned: &mut Learned) -> Edit {
+    /// The word is over. This is where it's corrected, and the one before if it
+    /// makes more sense now.
+    fn end_word(&mut self, after: &str, learned: &mut Learned) -> Vec<Edit> {
         let typed = self.word.text();
         let shortcut = self.shortcut();
-        let correction = if shortcut.is_some() {
-            shortcut
-        } else if !self.glided.is_empty() || self.untouched {
-            None
+        let as_it_is = shortcut.is_some() || !self.glided.is_empty() || self.untouched;
+        let (correction, earlier) = if as_it_is {
+            (shortcut, None)
         } else if let Some(guess) = self.guess.take().filter(|g| g.number == self.number) {
-            guess.correction
+            (guess.correction, guess.earlier)
         } else {
             // Typed faster than the suggestions came.
             let asked = self.asked(&[], learned.never_suggested());
-            asked.correction(learned.words())
+            asked.corrections(learned.words())
         };
+        let previous = self.previous.take().map(|p| p.written);
+        let there = |p: &String| {
+            self.before
+                .strip_suffix(' ')
+                .is_some_and(|b| b.ends_with(p))
+        };
+        let previous = previous.filter(there);
         let word = correction.unwrap_or_else(|| typed.clone());
-        self.remember(&word, false, learned);
         let now = word.clone() + after;
-        self.undo = (word != typed).then(|| Undo {
-            typed,
-            now: now.clone(),
+        let sure = as_it_is || self.kept.contains(&typed) || !self.correct;
+        let next = (!sure && after == " ").then(|| Previous {
+            typed: self.word.clone(),
+            written: word.clone(),
+            others: Arc::default(),
         });
-        self.commit(now)
+        let mut edits = Vec::new();
+        let changed = earlier.zip(previous);
+        if let Some((earlier, previous)) = changed {
+            edits.push(self.commit(now.clone()));
+            edits.push(self.delete(&format!("{previous} {now}")));
+            self.before.push_str(&earlier);
+            self.before.push(' ');
+            self.remember(&word, false, learned);
+            self.before.push_str(&now);
+            let now = format!("{earlier} {now}");
+            edits.push(Edit::Commit { text: now.clone() });
+            self.undo = Some(Undo {
+                typed,
+                now,
+                earlier: Some(previous),
+            });
+        } else {
+            self.remember(&word, false, learned);
+            self.undo = (word != typed).then(|| Undo {
+                typed,
+                now: now.clone(),
+                earlier: None,
+            });
+            edits.push(self.commit(now));
+        }
+        self.previous = next;
+        edits
     }
 
     fn remember(&self, word: &str, sure: bool, learned: &mut Learned) {
@@ -571,6 +833,18 @@ impl Typist {
     pub fn pick(&mut self, word: &str, text: Option<&str>, learned: &mut Learned) -> Vec<Edit> {
         self.look(text);
         self.undo = None;
+        let two = |g: &Guess| g.number == self.number && g.is(word);
+        if self.guess.as_ref().is_some_and(two) {
+            // It's what space would do.
+            let edits = self.end_word(" ", learned);
+            self.previous = None;
+            self.own_space = true;
+            self.spoken = false;
+            self.space_at = None;
+            self.settle();
+            return edits;
+        }
+        self.previous = None;
         if let Some(around) = self.around.take() {
             return self.replace(&around, word, learned);
         }
@@ -635,7 +909,7 @@ impl Typist {
         self.look(text);
         let mut edits = Vec::new();
         if !self.word.letters.is_empty() {
-            edits.push(self.end_word(" ", learned));
+            edits.extend(self.end_word(" ", learned));
         } else if self
             .before
             .ends_with(|c: char| !c.is_whitespace() && !"([{\"'„“«/@#-_".contains(c))
@@ -802,36 +1076,73 @@ impl Typist {
         let written = Some(self.word.text()).filter(|w| self.untouched && self.was_heard(w));
         let first = self.around.as_ref().map_or("", |a| &a.left);
         let first = self.before.strip_suffix(first).unwrap_or(&self.before);
+        let lists = self.lists();
+        let correct = self.correct && !self.untouched && !self.kept.contains(&self.word.text());
+        let previous = self
+            .previous
+            .as_ref()
+            .filter(|_| correct && self.answers && self.glided.is_empty());
+        let previous = previous.and_then(|p| {
+            let before = self.before.strip_suffix(' ')?.strip_suffix(&*p.written)?;
+            let asked = self.asked_for(before, p.typed.clone(), never);
+            Some(Box::new(Before {
+                asked,
+                written: p.written.clone(),
+                others: p.others.clone(),
+            }))
+        });
+        let after = after
+            .iter()
+            .filter(|(word, _)| !never.contains(&word.to_lowercase()) && !is_foreign(&lists, word))
+            .cloned()
+            .collect();
         Asked {
             heard: around.or(written),
             first: begins_sentence(first),
             suggest: self.field.suggest,
-            correct: self.correct && !self.untouched && !self.kept.contains(&self.word.text()),
+            correct,
+            previous,
             shortcut: self.shortcut(),
-            lists: self.lists(),
+            lists,
             never: never.clone(),
             places: self.places.clone(),
             word: self.word.clone(),
             glided: self.glided.clone(),
             capital: self.shift != Shift::Off,
             inside: !self.before.trim_end().is_empty() && self.field.capitals != Capitals::Words,
-            after: after
-                .iter()
-                .filter(|(word, _)| !never.contains(&word.to_lowercase()))
-                .cloned()
-                .collect(),
+            after,
+            there: Arc::default(),
             number: self.number,
         }
     }
 
+    /// The same for a word that was finished already.
+    fn asked_for(&self, before: &str, word: Typed, never: &Arc<HashSet<String>>) -> Asked {
+        Asked {
+            heard: None,
+            first: begins_sentence(before),
+            suggest: true,
+            correct: true,
+            previous: None,
+            shortcut: None,
+            lists: self.lists_after(before),
+            never: never.clone(),
+            places: self.places.clone(),
+            word,
+            glided: Vec::new(),
+            capital: false,
+            inside: !before.trim_end().is_empty() && self.field.capitals != Capitals::Words,
+            after: Vec::new(),
+            there: Arc::default(),
+            number: 0,
+        }
+    }
+
     /// Keeps what was found, for the next space, if it isn't too late.
-    pub fn set_guess(&mut self, (number, words, correction): Guessed) -> Suggestions {
+    pub fn set_guess(&mut self, guess: Guess) -> Suggestions {
+        let (number, words) = (guess.number, guess.words.clone());
         if number == self.number {
-            self.guess = Some(Guess {
-                number,
-                words: words.clone(),
-                correction,
-            });
+            self.guess = Some(guess);
         }
         let words = self.guess.as_ref().map_or(words, |g| g.words.clone());
         Suggestions { words, number }
@@ -843,12 +1154,36 @@ impl Typist {
 struct List {
     language: Language,
     words: Arc<Words>,
+    pairs: Option<Arc<Pairs>>,
+    /// What was written before the word, as the pairs have it.
+    context: Option<Context>,
     less: f32,
+    /// The text is in another language. Nothing of this is suggested, but its
+    /// words are still no mistakes.
+    ruled_out: bool,
 }
 
-type Guessed = (u64, Vec<Suggestion>, Option<String>);
+impl List {
+    /// What often follows the word before.
+    fn near(&self) -> Option<Near> {
+        let (pairs, context) = self.pairs.as_ref().zip(self.context.as_ref())?;
+        Some(pairs.near(context, &self.words))
+    }
+
+    /// How common a word is here, with regard to those before.
+    fn common(&self, id: Id) -> f32 {
+        let usual = f32::from(self.words.common(id));
+        let near = self.near().and_then(|n| n.value(self.words.text(id)));
+        near.map_or(usual, |here| in_context(usual, here))
+    }
+}
+
+fn in_context(usual: f32, here: f32) -> f32 {
+    usual.max(usual + CONTEXT * (here - usual))
+}
 
 /// A question to the lists of words.
+#[derive(Clone)]
 pub struct Asked {
     /// The spoken word that someone went back to. It may have been heard wrong.
     heard: Option<String>,
@@ -856,6 +1191,8 @@ pub struct Asked {
     first: bool,
     suggest: bool,
     correct: bool,
+    /// The word before, and what was written for it.
+    previous: Option<Box<Before>>,
     shortcut: Option<String>,
     /// The likeliest language first.
     lists: Vec<List>,
@@ -868,53 +1205,181 @@ pub struct Asked {
     /// Not the first word of a text.
     inside: bool,
     after: Vec<(String, u32)>,
+    /// How well a word of the languages that are ruled out would fit. It's looked
+    /// for once.
+    there: Arc<OnceLock<f32>>,
     number: u64,
 }
 
 /// Whether this is a word the way it's written here.
 fn knows(words: &Words, word: &str) -> bool {
+    how_common(words, word).is_some()
+}
+
+/// How common it is, if it's a word the way it's written here.
+fn how_common(words: &Words, word: &str) -> Option<u8> {
     let shouted = word.chars().count() > 1 && !word.chars().any(char::is_lowercase);
-    words.spellings(word).any(|id| {
+    let mut spellings = words.spellings(word);
+    let id = spellings.find(|&id| {
         let known = words.text(id);
         shouted || known == word || with_capital(known) == word
-    })
+    })?;
+    Some(words.common(id))
+}
+
+/// Whether a word belongs to a language that is ruled out. Someone's own words are
+/// in no list, so they never do.
+fn is_foreign(lists: &[List], word: &str) -> bool {
+    // System is German, and system isn't.
+    let exact = |l: &List| {
+        let mut ids = l.words.spellings(word);
+        ids.find(|&id| l.words.text(id) == word)
+            .map(|id| l.words.common(id))
+    };
+    let (out, open): (Vec<&List>, Vec<&List>) = lists.iter().partition(|l| l.ruled_out);
+    let there = out.iter().filter_map(|l| exact(l)).max();
+    match open.iter().filter_map(|l| exact(l)).max() {
+        Some(here) => {
+            there.is_some_and(|there| f32::from(there) >= f32::from(here) + BELONGS_THERE)
+        }
+        None => {
+            let known = |lists: &[&List]| lists.iter().any(|l| knows(&l.words, word));
+            known(&out) && !known(&open)
+        }
+    }
 }
 
 impl Asked {
-    /// Two words in one, as German likes to do.
-    fn is_compound(&self, word: &str) -> bool {
+    /// How common two words in one would be, as German likes to make them. The
+    /// rarer they are, the likelier it only looks like that.
+    fn compound(&self, word: &str) -> Option<f32> {
         let german = |l: &&List| l.language == Language::German;
-        let Some(List { words: list, .. }) = self.lists.iter().find(german) else {
-            return false;
-        };
+        let list = &self.lists.iter().find(german)?.words;
         let common = |part: &str| {
-            part.chars().count() > 2 && list.spellings(part).any(|id| list.common(id) >= 60)
+            let ids = list.spellings(part).map(|id| list.common(id));
+            let common = ids.max().filter(|_| part.chars().count() > 2);
+            common.map(|c| tongue::logarithm(c.into()))
         };
-        word.char_indices().skip(3).any(|(at, _)| {
+        let splits = word.char_indices().skip(3).filter_map(|(at, _)| {
             let (first, second) = word.split_at(at);
-            common(second) && (common(first) || first.strip_suffix('s').is_some_and(common))
+            let first = common(first).or_else(|| common(first.strip_suffix('s')?));
+            Some(first? + common(second)?)
+        });
+        let best = splits.max_by(f32::total_cmp)?;
+        Some(steps(best) + COMPOUND)
+    }
+
+    /// The same with a slip in one of the two words. The list can't have all that
+    /// people put together.
+    fn joined(&self, list: &Words) -> Vec<Found> {
+        let letters = &self.word.letters;
+        let mut found = Vec::new();
+        for at in SHORTEST..(letters.len() + 1).saturating_sub(SHORTEST) {
+            let part = |range: std::ops::Range<usize>| Typed {
+                letters: letters[range.clone()].to_vec(),
+                touches: self.word.touches[range].to_vec(),
+            };
+            let (first, second) = (part(0..at), part(at..letters.len()));
+            let known = |part: &str| {
+                let mut ids = list.spellings(part);
+                ids.find(|&id| list.common(id) >= WELL_KNOWN && list.may_suggest(id))
+            };
+            let look = |part: &Typed| {
+                let found = guess::search(list, &self.places, part, For::Whole, 1).pop();
+                found.filter(|f| f.common >= WELL_KNOWN && f.word.chars().count() >= SHORTEST)
+            };
+            let text = first.text();
+            let bare = known(&text).or_else(|| known(text.strip_suffix('s')?));
+            let (start, end, sum, cost) = if let Some(id) = bare {
+                let Some(end) = look(&second) else { continue };
+                let sum = [list.common(id), end.common];
+                (text, end.word, sum, end.cost)
+            } else if let Some(id) = known(&second.text()) {
+                let Some(start) = look(&first) else { continue };
+                let sum = [list.common(id), start.common];
+                (start.word, list.text(id).to_owned(), sum, start.cost)
+            } else {
+                continue;
+            };
+            let word = start.to_lowercase() + &end.to_lowercase();
+            // It's a noun if the second one is.
+            let noun = end.starts_with(char::is_uppercase);
+            let likely = sum.map(|c| tongue::logarithm(c.into())).iter().sum();
+            found.push(Found {
+                word: if noun { with_capital(&word) } else { word },
+                score: steps(likely) + COMPOUND - guess::MISTAKE * cost,
+                cost,
+                longer: false,
+                common: 0,
+            });
+        }
+        found.retain(|f| f.cost > 0.);
+        found
+    }
+
+    /// The lists that something may be suggested from.
+    fn open(&self) -> impl Iterator<Item = &List> {
+        self.lists.iter().filter(|l| !l.ruled_out)
+    }
+
+    /// Looks through these lists at once, and leaves out what nobody wants.
+    fn all(&self, learned: &Words, look: impl Fn(&Words) -> Vec<Found> + Sync) -> Vec<Found> {
+        self.sorted(learned, &self.usual(&look), &look)
+    }
+
+    /// What is in the lists, whatever was written before. That takes longest.
+    fn usual(&self, look: &(impl Fn(&Words) -> Vec<Found> + Sync)) -> Vec<Vec<Found>> {
+        std::thread::scope(|scope| {
+            let mut lists = self.open();
+            let first = lists.next();
+            // One after the other would take twice as long with two languages.
+            let others: Vec<_> = lists.map(|l| scope.spawn(move || look(&l.words))).collect();
+            let first = first.map(|l| look(&l.words));
+            let others = others.into_iter().map(|o| o.join().unwrap_or_default());
+            first.into_iter().chain(others).collect()
         })
     }
 
-    /// Looks through all lists at once, and leaves out what nobody wants.
-    fn all(&self, learned: &Words, look: impl Fn(&Words) -> Vec<Found> + Sync) -> Vec<Found> {
-        let look = &look;
-        let mut found = std::thread::scope(|scope| {
-            let mut lists = self.lists.iter();
-            let first = lists.next();
-            // One after the other would take twice as long with two languages.
-            let others: Vec<_> = lists
-                .map(|list| (list, scope.spawn(move || look(&list.words))))
-                .collect();
-            let mut found = first.map_or(Vec::new(), |list| look(&list.words));
-            for (list, others) in others {
-                for mut other in others.join().unwrap_or_default() {
-                    other.score -= list.less;
-                    found.push(other);
+    /// The same for whole words, with those that are two in one.
+    fn whole(&self, most: usize) -> Vec<Vec<Found>> {
+        let look = |list: &Words| guess::search(list, &self.places, &self.word, For::Whole, most);
+        let mut all = self.usual(&look);
+        for (list, found) in self.open().zip(&mut all) {
+            let poor = found.first().is_none_or(|f| f.score < ENOUGH);
+            if poor && list.language == Language::German {
+                found.extend(self.joined(&list.words));
+            }
+        }
+        all
+    }
+
+    /// With what often follows the words before, the likeliest first.
+    fn sorted(
+        &self,
+        learned: &Words,
+        usual: &[Vec<Found>],
+        look: &impl Fn(&Words) -> Vec<Found>,
+    ) -> Vec<Found> {
+        let mut found: Vec<Found> = Vec::new();
+        for (list, usual) in self.open().zip(usual) {
+            let start = found.len();
+            found.extend(usual.iter().cloned());
+            if let Some(near) = list.near() {
+                for mut one in look(&near.words) {
+                    let mut ids = list.words.spellings(&one.word);
+                    let id = ids.find(|&id| list.words.text(id) == one.word);
+                    let usual = id.map_or(0., |id| f32::from(list.words.common(id)));
+                    let here = near.value(&one.word).unwrap_or(usual);
+                    one.score += in_context(usual, here) - f32::from(one.common);
+                    found.push(one);
                 }
             }
-            found
-        });
+            found[start..].iter_mut().for_each(|f| f.score -= list.less);
+        }
+        if self.lists.iter().any(|l| l.ruled_out) {
+            // What someone added themselves is welcome in every language.
+            found.retain(|f| knows(learned, &f.word) || !is_foreign(&self.lists, &f.word));
+        }
         found.extend(look(learned));
         found.retain(|f| !self.never.contains(&f.word.to_lowercase()));
         found.sort_by(|a, b| b.score.total_cmp(&a.score));
@@ -925,29 +1390,147 @@ impl Asked {
 
     fn search(&self, learned: &Words, what: For, most: usize) -> Vec<Found> {
         // Some of them may be unwanted.
-        let most = if self.never.is_empty() {
-            most
-        } else {
-            most + 3
+        let ruled_out = self.lists.iter().any(|l| l.ruled_out);
+        let most = most + if self.never.is_empty() { 0 } else { 3 };
+        let most = most + if ruled_out { 3 } else { 0 };
+        let look = |list: &Words| guess::search(list, &self.places, &self.word, what, most);
+        let usual = match what {
+            For::Whole => self.whole(most),
+            For::Beginning => self.usual(&look),
         };
-        let mut found = self.all(learned, |list| {
-            guess::search(list, &self.places, &self.word, what, most)
-        });
-        for found in &mut found {
+        let mut found = self.sorted(learned, &usual, &look);
+        self.as_usual(&mut found);
+        found
+    }
+
+    /// What someone wrote after the same word before is likelier.
+    fn as_usual(&self, found: &mut [Found]) {
+        for found in found.iter_mut() {
             let times = self.after.iter().find(|(w, _)| *w == found.word);
             found.score += times.map_or(0., |(_, t)| 12. + 6. * (*t).min(4) as f32);
         }
         found.sort_by(|a, b| b.score.total_cmp(&a.score));
-        found
     }
 
-    /// What space will make of the word, if anything.
-    pub fn correction(&self, learned: &Words) -> Option<String> {
-        self.correct_with(learned, &self.search(learned, For::Whole, 3))
+    /// What space will make of the word, if anything, and of the one before.
+    pub fn corrections(&self, learned: &Words) -> (Option<String>, Option<String>) {
+        self.look_back(learned).unwrap_or_else(|| {
+            let found = self.search(learned, For::Whole, 3);
+            (self.correct_with(learned, &found), None)
+        })
+    }
+
+    /// What this word may be, each with how likely that is.
+    fn others(&self, learned: &Words) -> Vec<(String, f32)> {
+        let typed = self.word.text();
+        let same = self.correct_with(learned, &[]);
+        let same = same.unwrap_or_else(|| typed.clone());
+        let mut all = vec![(same, self.as_typed(learned))];
+        for one in self.search(learned, For::Whole, TRIED) {
+            let word = written_like(&one.word, &typed);
+            if all.len() <= TRIED && !all.iter().any(|(w, _)| *w == word) {
+                all.push((word, one.score));
+            }
+        }
+        all
+    }
+
+    /// Looks at the word before once more, now that the next one is there. Both
+    /// have to make sense together. None if there is nothing to look at.
+    fn look_back(&self, learned: &Words) -> Option<(Option<String>, Option<String>)> {
+        let before = self.previous.as_ref()?;
+        if self.shortcut.is_some() || knows(learned, &before.asked.word.text()) {
+            return None;
+        }
+        let others = before.others.get_or_init(|| before.asked.others(learned));
+        if others.len() < 2 || !others.iter().any(|(w, _)| *w == before.written) {
+            return None;
+        }
+        let look = |list: &Words| guess::search(list, &self.places, &self.word, For::Whole, TRIED);
+        let usual = self.whole(TRIED);
+        // How likely each is together with the best that can follow it.
+        let together = |word: &str, score: f32| {
+            let mut asked = self.after(word);
+            if word != before.written {
+                asked.after.clear();
+            }
+            let mut found = asked.sorted(learned, &usual, &look);
+            asked.as_usual(&mut found);
+            let correction = asked.correct_with(learned, &found);
+            let next = asked.as_typed(learned);
+            let next = match (&correction, found.first()) {
+                (Some(_), Some(first)) => first.score.max(next),
+                _ => next,
+            };
+            let near = asked.lists.first().and_then(List::near);
+            let rest = near.map_or(0., |n| n.rest);
+            (score + next - CONTEXT * rest, correction)
+        };
+        let all = others.iter().map(|(word, score)| {
+            let (both, correction) = together(word, *score);
+            (both, word, correction)
+        });
+        let mut all: Vec<_> = all.collect();
+        let now = all
+            .iter()
+            .position(|(_, word, _)| **word == before.written)?;
+        let now = all.swap_remove(now);
+        let best = all.into_iter().max_by(|a, b| a.0.total_cmp(&b.0))?;
+        Some(if best.0 > now.0 + SECOND_LOOK {
+            (best.2, Some(best.1.clone()))
+        } else {
+            (now.2, None)
+        })
+    }
+
+    /// The same question if this was the word before.
+    fn after(&self, word: &str) -> Asked {
+        let mut asked = self.clone();
+        asked.previous = None;
+        for list in &mut asked.lists {
+            if let Some(context) = &mut list.context {
+                context.last = word.to_lowercase();
+            }
+        }
+        asked
+    }
+
+    /// How likely another word has to be to replace what was typed.
+    fn as_typed(&self, learned: &Words) -> f32 {
+        let typed = self.word.text();
+        if knows(learned, &typed) {
+            return f32::from(u8::MAX);
+        }
+        let same = self.lists.iter().flat_map(|l| {
+            let ids = l.words.spellings(&typed);
+            ids.map(move |id| l.common(id) - l.less)
+        });
+        let same = same.max_by(f32::total_cmp);
+        same.map_or_else(|| self.enough(&typed), |common| common + STAYS)
+    }
+
+    /// The same for one that is in no list. The more it looks like a word, the
+    /// likelier it is one.
+    fn enough(&self, typed: &str) -> f32 {
+        let Some(first) = self.lists.first() else {
+            return f32::MAX;
+        };
+        // In the middle of a sentence this is a name, or a noun in German.
+        let capital = self.inside
+            && !self.first
+            && typed.starts_with(char::is_uppercase)
+            && typed.chars().any(char::is_lowercase);
+        let meant = match first.language {
+            _ if !capital => 0.,
+            Language::English => NAME,
+            Language::German => NOUN,
+        };
+        let unknown = steps(tongue::unknown(&first.words, typed));
+        let enough = (unknown + CLEARLY).clamp(LEAST, ENOUGH) + meant;
+        enough.max(self.compound(typed).unwrap_or(LEAST))
     }
 
     fn correct_with(&self, learned: &Words, found: &[Found]) -> Option<String> {
-        let first = self.lists.first()?;
         let typed = self.word.text();
         let odd = |c: char| c.is_ascii_digit() || c == '-';
         // iPhone and the like are meant.
@@ -956,45 +1539,69 @@ impl Asked {
         if !self.correct || typed.contains(odd) || typed.ends_with('\'') || inner {
             return None;
         }
-        let best = found.first()?;
-        let word = written_like(&best.word, &typed);
-        if word == typed {
+        if knows(learned, &typed) {
             return None;
         }
-        if knows(learned, &typed) {
+        let best = found.first();
+        let best = best.map(|b| (b, written_like(&b.word, &typed)));
+        if best.as_ref().is_some_and(|(_, word)| *word == typed) {
             return None;
         }
         // The same letters, though maybe not the same capitals.
         let same = self.lists.iter().flat_map(|l| {
             let ids = l.words.spellings(&typed);
-            ids.map(move |id| (l, id, f32::from(l.words.common(id)) - l.less))
+            ids.map(move |id| (l, id, l.common(id) - l.less))
         });
-        if let Some((list, id, common)) = same.max_by(|a, b| a.2.total_cmp(&b.2)) {
+        // Another language only says that it's a word, not how to write it.
+        let same = same.max_by(|a, b| {
+            let open = b.0.ruled_out.cmp(&a.0.ruled_out);
+            open.then(a.2.total_cmp(&b.2))
+        });
+        if let Some((list, id, common)) = same {
             // Cant is a word, but hardly anyone means it. Neither fur in the
             // middle of German.
-            let gap = f32::from(best.common) - common;
-            if common <= 80. && best.cost < 0.35 && gap >= 60. {
-                return Some(word);
+            if let Some((best, word)) = best {
+                let other = word.to_lowercase() != typed.to_lowercase();
+                let likelier = best.score >= common + MORE_LIKELY;
+                if other && likelier && best.cost < HARDLY_MISSED {
+                    return Some(word);
+                }
+            }
+            if list.ruled_out {
+                return None;
             }
             // A meeting is written like that in English, but not in German.
             let same = written_like(list.words.text(id), &typed);
-            return Some(same).filter(|same| *same != typed && !knows(&list.words, &typed));
+            let mut spellings = list.words.spellings(&typed);
+            let as_typed = spellings.find(|&id| list.words.text(id) == typed);
+            let likelier = match as_typed {
+                Some(id) => common + list.less >= list.common(id) + CAPITAL,
+                None => !knows(&list.words, &typed),
+            };
+            return Some(same).filter(|same| *same != typed && likelier);
         }
+        let (best, word) = best?;
         if best.cost < 0.01 {
             return Some(word);
         }
-        // With only a letter missing or doubled, it's no compound.
-        let made = best.cost > 0.65 && self.is_compound(&typed);
-        if typed.chars().count() < 2 || made {
+        if self.is_borrowed(best.score) {
             return None;
         }
-        // In the middle of a sentence this is a name.
-        let name = first.language == Language::English
-            && self.inside
-            && typed.starts_with(char::is_uppercase)
-            && typed.chars().any(char::is_lowercase);
-        let enough = if name { 110. } else { 62. };
-        (best.score >= enough).then_some(word)
+        (best.score >= self.enough(&typed)).then_some(word)
+    }
+
+    /// Whether it's rather a slip in a word of the language that is ruled out,
+    /// with this score to beat.
+    fn is_borrowed(&self, score: f32) -> bool {
+        let there = self.there.get_or_init(|| {
+            let others = self.lists.iter().filter(|l| l.ruled_out);
+            let best = others.filter_map(|list| {
+                let found = guess::search(&list.words, &self.places, &self.word, For::Whole, 1);
+                Some(found.first()?.score)
+            });
+            best.fold(f32::MIN, f32::max)
+        });
+        there - FROM_THERE > score
     }
 
     pub fn glided(&self, path: &[Point], learned: &Words) -> Vec<Found> {
@@ -1017,11 +1624,12 @@ impl Asked {
         let look = &look;
         // At once, since the first time takes a while with each list.
         let mut found: Vec<_> = std::thread::scope(|scope| {
-            let all = self.lists.iter().map(|l| scope.spawn(move || look(l)));
+            let all = self.open().map(|l| scope.spawn(move || look(l)));
             let all: Vec<_> = all.collect();
             let all = all.into_iter().flat_map(|a| a.join().unwrap_or_default());
             all.collect()
         });
+        found.retain(|(_, word)| !is_foreign(&self.lists, word));
         if let Some(first) = languages.first() {
             // Someone's own words are likelier than the rest.
             let own = sounds::alike(learned, *first, heard);
@@ -1044,18 +1652,42 @@ impl Asked {
             .collect()
     }
 
+    /// What likely comes next, first what someone wrote themselves. At the
+    /// beginning of a text there is nothing to go by.
+    fn next_words(&self) -> Vec<String> {
+        let own = self.after.iter().map(|(word, _)| word.clone());
+        let mut usual: Vec<(f32, String)> = Vec::new();
+        for list in self.open() {
+            if list.context.as_ref().is_none_or(|c| c.last == ".") {
+                continue;
+            }
+            let after = list.near().map_or(Vec::new(), |n| n.likeliest(12));
+            usual.extend(after.into_iter().map(|(word, v)| (v - list.less, word)));
+        }
+        usual.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let usual = usual.into_iter().map(|(_, word)| word);
+        let usual = usual
+            .filter(|w| !self.never.contains(&w.to_lowercase()) && !is_foreign(&self.lists, w));
+        own.chain(usual).collect()
+    }
+
     /// What goes above the keys, and what space will do.
-    pub fn guess(&self, learned: &Words, taught: &[String]) -> Guessed {
+    pub fn guess(&self, learned: &Words, taught: &[String]) -> Guess {
         let word = |text: String| Suggestion {
             text,
             kind: Kind::Word,
         };
+        let only = |words: Vec<Suggestion>| Guess {
+            number: self.number,
+            words,
+            ..Guess::default()
+        };
         if !self.suggest {
-            return (self.number, Vec::new(), None);
+            return only(Vec::new());
         }
         if !self.glided.is_empty() {
             let words = self.glided.iter().cloned().map(word).collect();
-            return (self.number, words, None);
+            return only(words);
         }
         let typed = self.word.text();
         if let Some(heard) = &self.heard {
@@ -1070,25 +1702,33 @@ impl Asked {
                         words.push(word(text));
                     }
                 }
-                return (self.number, words, None);
+                return only(words);
             }
             if typed.is_empty() {
-                return (self.number, Vec::new(), None);
+                return only(Vec::new());
             }
         }
         if typed.is_empty() {
-            let next = self.after.iter().take(3).map(|(next, _)| {
-                word(if self.capital {
-                    with_capital(next)
+            let mut words: Vec<Suggestion> = Vec::new();
+            for next in self.next_words() {
+                let next = if self.capital {
+                    with_capital(&next)
                 } else {
-                    next.clone()
-                })
-            });
-            return (self.number, next.collect(), None);
+                    next
+                };
+                if words.len() < 3 && !words.iter().any(|w| w.text == next) {
+                    words.push(word(next));
+                }
+            }
+            return only(words);
         }
         let whole = self.search(learned, For::Whole, 3);
-        let correction = self.shortcut.clone();
-        let correction = correction.or_else(|| self.correct_with(learned, &whole));
+        let (correction, earlier) = match &self.shortcut {
+            Some(shortcut) => (Some(shortcut.clone()), None),
+            None => self
+                .look_back(learned)
+                .unwrap_or_else(|| (self.correct_with(learned, &whole), None)),
+        };
         let mut all = self.search(learned, For::Beginning, 4);
         all.extend(whole);
         all.sort_by(|a, b| b.score.total_cmp(&a.score));
@@ -1097,7 +1737,10 @@ impl Asked {
             text: typed.clone(),
             kind: Kind::Typed,
         }];
-        if let Some(text) = &correction {
+        // Both words are shown if the one before changes, too.
+        let both = earlier.as_ref();
+        let both = both.map(|e| format!("{e} {}", correction.as_ref().unwrap_or(&typed)));
+        if let Some(text) = both.as_ref().or(correction.as_ref()) {
             let kind = if self.shortcut.is_some() {
                 Kind::Shortcut
             } else {
@@ -1112,6 +1755,11 @@ impl Asked {
                 words.push(word(text));
             }
         }
-        (self.number, words, correction)
+        Guess {
+            number: self.number,
+            words,
+            correction,
+            earlier,
+        }
     }
 }

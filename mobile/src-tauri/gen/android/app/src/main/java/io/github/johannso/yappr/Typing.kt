@@ -134,7 +134,9 @@ object Typing {
     )
   }
 
-  fun begin(input: Int, options: Int, before: String) = now(nativeBegin(input, options, before))
+  /** The language of the last text in this [app] is the likeliest. */
+  fun begin(input: Int, options: Int, app: String, before: String) =
+    now(nativeBegin(input, options, app, before))
 
   /** [x] and [y] are in columns and rows of the letters, or below 0. */
   fun press(press: Press, text: String, x: Float, y: Float, before: String?) =
@@ -242,7 +244,9 @@ object Typing {
   @JvmStatic private external fun nativeOneHanded(on: Boolean, left: Boolean)
   @JvmStatic private external fun nativeField(input: Int, options: Int): String?
   @JvmStatic private external fun nativeKeys(input: Int, options: Int, page: Int): String?
-  @JvmStatic private external fun nativeBegin(input: Int, options: Int, before: String): String?
+  @JvmStatic private external fun nativeBegin(
+    input: Int, options: Int, app: String, before: String,
+  ): String?
   @JvmStatic private external fun nativeNeeds(emoji: Boolean): String?
   @JvmStatic private external fun nativeRead(file: String, list: ByteArray)
   @JvmStatic private external fun nativeSearchEmoji(query: String): String?

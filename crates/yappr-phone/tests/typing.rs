@@ -208,6 +208,77 @@ fn delete_brings_back_what_was_typed_and_it_stays() {
 }
 
 #[test]
+fn the_next_word_shows_that_another_one_was_meant() {
+    for slow in [false, true] {
+        for (language, typed, meant) in [
+            ("en", "a lit of people ", "A lot of people "),
+            ("en", "ill call you ", "I'll call you "),
+            ("en", "we were ill yesterday ", "We were ill yesterday "),
+            ("de", "ich rufe doch an ", "Ich rufe dich an "),
+            ("de", "das ist doch gut ", "Das ist doch gut "),
+        ] {
+            let mut screen = Screen::new(language, CHAT);
+            screen.slow = slow;
+            screen.write(typed);
+            assert_eq!(screen.text, meant);
+        }
+    }
+}
+
+#[test]
+fn both_words_are_offered_and_both_come_back() {
+    let mut screen = Screen::new("en", CHAT);
+    screen.write("its raining");
+    let both = ("It's raining".to_owned(), Kind::Correction);
+    assert_eq!(screen.bar()[1], both);
+    screen.pick("It's raining");
+    assert_eq!(screen.text, "It's raining ");
+
+    let mut screen = Screen::new("en", CHAT);
+    screen.write("its raining ");
+    assert_eq!(screen.text, "It's raining ");
+    screen.write("<");
+    assert_eq!(screen.text, "Its raining");
+    screen.write(" now ");
+    assert_eq!(screen.text, "Its raining now ");
+}
+
+#[test]
+fn a_word_that_someone_chose_isnt_changed_later() {
+    let mut screen = Screen::new("en", CHAT);
+    screen.write("its");
+    screen.pick("Its");
+    screen.write("raining ");
+    assert_eq!(screen.text, "Its raining ");
+}
+
+#[test]
+fn a_finished_word_stays_where_the_field_doesnt_answer() {
+    let mut screen = Screen::new("en", CHAT);
+    for key in "its raining".chars() {
+        let press = match key {
+            ' ' => Press::Space,
+            key => Press::Type(key.to_string(), None),
+        };
+        let now = screen.typing.press(press, None, 0);
+        screen.take(now);
+    }
+    let now = screen.typing.press(Press::Space, None, 0);
+    screen.take(now);
+    assert_eq!(screen.text, "Its raining ");
+}
+
+#[test]
+fn slips_in_words_put_together_are_corrected() {
+    let mut screen = Screen::new("de", CHAT);
+    screen.write("ein geburtstagsgeschenl und die lieblingsfatbe ");
+    assert_eq!(
+        screen.text,
+        "Ein Geburtstagsgeschenk und die Lieblingsfarbe "
+    );
+}
+
+#[test]
 fn the_word_as_typed_can_be_kept() {
     let mut screen = Screen::new("en", CHAT);
     screen.write("hi wprld");
@@ -364,17 +435,17 @@ fn the_next_word_is_known_after_a_while() {
     let dir = folder();
     let mut screen = Screen::at(&dir, "en", CHAT, 0);
     screen.write("good morning. good morning. good evening. good ");
-    assert_eq!(screen.offered(), ["morning", "evening"]);
+    assert_eq!(screen.offered()[..2], ["morning", "evening"]);
     screen.pick("morning");
     assert!(screen.text.ends_with("Good morning "));
     screen.typing.save();
 
     let mut again = Screen::at(&dir, "en", CHAT, 0);
     again.write("good ");
-    assert_eq!(again.offered(), ["morning", "evening"]);
+    assert_eq!(again.offered()[..2], ["morning", "evening"]);
     assert!(again.typing.has_learned());
     again.typing.forget().unwrap();
-    assert!(again.offered().is_empty());
+    assert!(!again.offered().contains(&"evening".to_owned()));
     again.typing.save();
     assert!(!dir.join("learned.json").exists());
 }
@@ -552,6 +623,231 @@ fn two_languages_can_be_mixed() {
         "{}",
         screen.text
     );
+}
+
+/// What is offered for a word after this text, without the word itself.
+fn offered_after(text: &str, word: &str) -> Vec<String> {
+    let mut screen = Screen::new("de en", CHAT);
+    screen.write(text).write(word);
+    let bar = screen.bar().into_iter();
+    bar.filter(|(_, kind)| *kind != Kind::Typed)
+        .map(|(text, _)| text)
+        .collect()
+}
+
+#[test]
+fn after_the_first_words_only_their_language_is_offered() {
+    let has = |all: &[String], word: &str| all.iter().any(|w| w == word);
+    // One word could still be the beginning of anything.
+    let offered = offered_after("in ", "throu");
+    assert!(has(&offered, "through"), "{offered:?}");
+    for text in ["ich habe ", "das ist eine ", "wir sind in "] {
+        let offered = offered_after(text, "thr");
+        assert!(!has(&offered, "through"), "{text}: {offered:?}");
+        assert!(!has(&offered, "three"), "{text}: {offered:?}");
+    }
+    for text in ["i have ", "this is a ", "we are in "] {
+        let offered = offered_after(text, "zwis");
+        assert!(!has(&offered, "zwischen"), "{text}: {offered:?}");
+    }
+    assert!(has(&offered_after("wir sind in ", "zwis"), "zwischen"));
+    assert!(has(&offered_after("we are in ", "throu"), "through"));
+}
+
+#[test]
+fn english_words_in_the_german_list_arent_offered_in_german() {
+    for (text, word, english) in [
+        ("ich habe ", "wh", "who"),
+        ("das ist ", "thi", "this"),
+        ("wir haben ", "ma", "made"),
+    ] {
+        let offered = offered_after(text, word);
+        assert!(!offered.contains(&english.to_owned()), "{offered:?}");
+    }
+    // These are German as well.
+    for (text, word, german) in [
+        ("das ist meine ", "hand", "Hand"),
+        ("das ist ein ", "syst", "System"),
+        ("das ist eine ", "informatio", "Information"),
+    ] {
+        let offered = offered_after(text, word);
+        assert!(offered.contains(&german.to_owned()), "{offered:?}");
+    }
+    let mut screen = Screen::new("de en", CHAT);
+    screen.write("das ist ein gutes system. this is a good system. ");
+    assert_eq!(
+        screen.text,
+        "Das ist ein gutes System. This is a good system. "
+    );
+}
+
+#[test]
+fn a_word_of_the_other_language_in_a_sentence_changes_nothing() {
+    let mut screen = Screen::new("de en", CHAT);
+    screen.write("ich habe heute the weather gesehen ");
+    assert_eq!(screen.text, "Ich habe heute the weather gesehen ");
+    let offered = offered_after("ich habe das nice ", "thr");
+    assert!(!offered.contains(&"through".to_owned()), "{offered:?}");
+}
+
+#[test]
+fn the_next_sentence_can_be_in_the_other_language() {
+    let german = "das haus ist nicht für dich. ";
+    for (text, word, wanted) in [
+        (german.to_owned(), "throu", "Through"),
+        (format!("{german}this is "), "throu", "through"),
+        ("this is not for you. ".to_owned(), "zwisch", "Zwischen"),
+        (
+            "this is not for you. ich bin ".to_owned(),
+            "zwisch",
+            "zwischen",
+        ),
+    ] {
+        let offered = offered_after(&text, word);
+        assert!(offered.contains(&wanted.to_owned()), "{text}: {offered:?}");
+    }
+    // Nor does a sentence stay in the language of its first words forever.
+    let offered = offered_after("the voice of germany war gestern nicht so ", "zwisch");
+    assert!(offered.contains(&"zwischen".to_owned()), "{offered:?}");
+}
+
+#[test]
+fn the_usual_next_word_is_in_the_language_of_the_sentence() {
+    let mut screen = Screen::new("de en", CHAT);
+    for _ in 0..3 {
+        screen.write("we are in there. wir sind in meiner. ");
+    }
+    screen.begin();
+    screen.write("wir sind in ");
+    assert_eq!(screen.offered()[0], "meiner");
+    assert!(!screen.offered().contains(&"there".to_owned()));
+    screen.begin();
+    screen.write("we are in ");
+    assert_eq!(screen.offered()[0], "there");
+    assert!(!screen.offered().contains(&"meiner".to_owned()));
+}
+
+/// Sends what was written, as a chat does: the field is empty again.
+fn send(screen: &mut Screen) {
+    screen.press(Press::Enter);
+    screen.text.clear();
+    let now = screen.typing.moved("", "", "", true);
+    screen.take(now);
+}
+
+/// The language of the first word for a single d, with nothing before it.
+fn leans(screen: &mut Screen) -> &'static str {
+    screen.write("d");
+    let bar = screen.bar();
+    screen.write("<");
+    let first = bar.iter().find(|(_, kind)| *kind != Kind::Typed).unwrap();
+    match first.0.to_lowercase().as_str() {
+        "das" | "die" | "du" | "der" => "de",
+        "do" | "did" | "don't" | "does" => "en",
+        other => panic!("{other} is from neither"),
+    }
+}
+
+#[test]
+fn the_next_message_is_likely_in_the_same_language() {
+    let mut screen = Screen::new("de en", CHAT);
+    for (message, language) in [
+        ("this is what we have", "en"),
+        ("das ist was wir haben", "de"),
+    ] {
+        screen.write(message);
+        send(&mut screen);
+        assert_eq!(leans(&mut screen), language, "after {message}");
+    }
+}
+
+#[test]
+fn each_app_has_the_language_of_its_last_text() {
+    let dir = folder();
+    let go = |screen: &mut Screen, app: &str| {
+        screen.typing.goes_into(app);
+        screen.begin();
+        screen.read();
+    };
+    let mut screen = Screen::at(&dir, "de en", CHAT, 0);
+    go(&mut screen, "work");
+    screen.write("this is what we have. ");
+    go(&mut screen, "family");
+    screen.write("das ist was wir haben. ");
+    go(&mut screen, "work");
+    assert_eq!(leans(&mut screen), "en");
+    go(&mut screen, "family");
+    assert_eq!(leans(&mut screen), "de");
+    go(&mut screen, "work");
+    assert_eq!(leans(&mut screen), "en", "nothing was written there since");
+    screen.typing.save();
+    // It's still known the next time.
+    let mut again = Screen::at(&dir, "de en", CHAT, 0);
+    go(&mut again, "work");
+    assert_eq!(leans(&mut again), "en");
+    go(&mut again, "family");
+    assert_eq!(leans(&mut again), "de");
+}
+
+#[test]
+fn the_language_of_a_private_tab_is_not_remembered() {
+    const PRIVATE: u32 = 0x100_0000;
+    let dir = folder();
+    let mut screen = Screen::at(&dir, "de en", CHAT, PRIVATE);
+    screen.typing.goes_into("browser");
+    screen.begin();
+    screen.write("this is what we have. ");
+    screen.typing.goes_into("other");
+    screen.begin();
+    screen.typing.save();
+    assert!(!screen.typing.has_learned());
+    assert!(!dir.join("learned.json").exists());
+}
+
+#[test]
+fn the_word_before_decides_what_was_meant() {
+    let mut screen = Screen::new("de en", CHAT);
+    screen.write("das essen ist gut. wir essen heute. ");
+    assert_eq!(screen.text, "Das Essen ist gut. Wir essen heute. ");
+    assert!(offered_after("i am going ", "t").contains(&"to".to_owned()));
+    assert!(offered_after("ich ", "ha").contains(&"habe".to_owned()));
+}
+
+#[test]
+fn the_next_word_is_offered_before_anything_was_learned() {
+    assert!(offered_after("ich ", "").contains(&"habe".to_owned()));
+    assert!(offered_after("i am going ", "").contains(&"to".to_owned()));
+    // An empty field has room for the button to paste.
+    assert!(offered_after("", "").is_empty());
+}
+
+#[test]
+fn words_that_begin_with_an_umlaut_are_known() {
+    let mut screen = Screen::new("de", CHAT);
+    let text = "Das überrascht mich überhaupt nicht. Er änderte alles und öffnete die Tür. ";
+    screen.write(text);
+    assert_eq!(screen.text, text);
+}
+
+#[test]
+fn names_and_slang_stay_as_they_are() {
+    let mut screen = Screen::new("de en", CHAT);
+    let text = "Ich war mit Mireya und Tjark im Kino. We use Hyprland with Ghostty at home. ";
+    screen.write(text);
+    assert_eq!(screen.text, text);
+}
+
+#[test]
+fn where_the_finger_was_decides_between_letters() {
+    // Between h and j in the middle row: it depends on which was closer to n.
+    let places = Places::new(Language::English);
+    let mut screen = Screen::new("en", CHAT);
+    screen.write("see you i");
+    let (m, n) = (places.of('m').unwrap(), places.of('n').unwrap());
+    let nearly = (n.0 + 0.55 * (m.0 - n.0), n.1);
+    screen.press(Press::Type("m".into(), Some(nearly)));
+    screen.write(" ");
+    assert_eq!(screen.text, "See you in ");
 }
 
 #[test]
@@ -910,5 +1206,5 @@ fn words_that_are_read_late_still_count_for_what_was_typed() {
         assert!(found.words.len() > 1);
         lists += 1;
     }
-    assert_eq!(lists, 4);
+    assert_eq!(lists, 6);
 }

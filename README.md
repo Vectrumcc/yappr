@@ -354,6 +354,9 @@ them on:
 
 **The keyboard** knows English and German, also mixed. It suggests words and emoji,
 corrects slips when you press space, and writes words you glide over the letters.
+The next word can still correct the one before: "ill" becomes "I'll" once you write
+"call". With both languages, the first few words tell it which one to suggest, and it
+remembers the last one for each app.
 
 - Delete straight after a correction brings back what you typed. Slide from
   delete to the left to remove whole words.
@@ -372,7 +375,8 @@ Under Settings, Keyboard there are also shortcuts, such as "mfg" for a whole
 greeting, the height of the keys and how they vibrate. If you turn on "Keep what I
 copy", the keyboard keeps it for an hour, or until you delete it if you pin it.
 
-It learns your own words, and which one you use next. That stays on the phone. It
+It learns your own words, which one you use next, and which language you write in
+each app. That stays on the phone. It
 never learns from passwords, addresses, private tabs or dictations. You can turn
 that off, or let it forget everything.
 

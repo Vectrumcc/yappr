@@ -271,7 +271,7 @@ export const Keyboard = ({
         />
         <Row
           title="Learn from what I type"
-          below="Your own words, and which one you use next. Only on this phone, and never from passwords or private tabs"
+          below="Your own words, which one you use next, and the language of each app. Only on this phone, and never from passwords or private tabs"
           right={
             <Toggle
               on={keyboard.learn}

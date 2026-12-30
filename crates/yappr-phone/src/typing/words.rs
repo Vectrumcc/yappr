@@ -1,6 +1,6 @@
 //! A list of words that can be searched letter by letter.
 
-use super::{layout::Language, sounds::Sounds};
+use super::{layout::Language, sounds::Sounds, tongue::Letters};
 use std::{cmp::Ordering, sync::OnceLock};
 
 /// Belongs to no word.
@@ -45,12 +45,19 @@ pub struct Step {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Id(u32);
 
+impl Id {
+    pub fn number(self) -> usize {
+        self.0 as usize
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Words {
     nodes: Vec<Node>,
     text: String,
     places: Vec<Place>,
     sounds: OnceLock<Sounds>,
+    letters: OnceLock<Letters>,
 }
 
 fn lower(letter: char) -> char {
@@ -87,6 +94,7 @@ impl Words {
             text: String::with_capacity(words.iter().map(|w| w.0.len()).sum()),
             places: Vec::with_capacity(words.len()),
             sounds: OnceLock::new(),
+            letters: OnceLock::new(),
         };
         all.nodes.push(Node {
             sibling: 0,
@@ -173,6 +181,15 @@ impl Words {
         &self.text[place.start as usize..][..place.length as usize]
     }
 
+    /// All of them, in the order of their numbers.
+    pub fn ids(&self) -> impl Iterator<Item = Id> {
+        (0..self.places.len() as u32).map(Id)
+    }
+
+    pub fn texts(&self) -> impl Iterator<Item = &str> {
+        self.ids().map(|id| self.text(id))
+    }
+
     pub fn common(&self, id: Id) -> u8 {
         self.places[id.0 as usize].common
     }
@@ -190,7 +207,15 @@ impl Words {
         })
     }
 
-    /// The word with this number in [`Sounds`].
+    /// Which letters follow which in them. The first time it takes a while.
+    pub fn letters(&self) -> &Letters {
+        self.letters.get_or_init(|| {
+            let all = 0..self.places.len() as u32;
+            Letters::new(all.map(|id| (self.text(Id(id)), self.places[id as usize].common)))
+        })
+    }
+
+    /// The word with this number.
     pub fn numbered(&self, number: u32) -> Option<Id> {
         ((number as usize) < self.places.len()).then_some(Id(number))
     }

@@ -22,6 +22,10 @@ all = { level = "warn", priority = -1 }
 [profile.dev.package."*"]
 opt-level = 1
 
+# Its tests read whole word lists and look through them at every key.
+[profile.dev.package.yappr-phone]
+opt-level = 1
+
 [profile.release]
 strip = "debuginfo"
 lto = "thin"

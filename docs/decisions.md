@@ -208,12 +208,25 @@ They are in the git history before 1.0. `data/` is untouched.
   stays as it was typed.
 - **What a key does is decided in Rust,** in `yappr-phone/src/typing`, so that whole
   sentences can be typed in a test. Kotlin gets a list of edits.
-- **The words are those of Android's own keyboard,** as text that can be read and
-  compared. Their German list knows one spelling for the same letters, so Essen and
-  the polite Sie were missing. `scripts/words.py` adds everyday ones by hand. The
-  lists have no pairs of words, so the next word is only known from what was typed.
-- **A word that exists is never corrected,** unless it's rare and only lacks an
-  apostrophe or the like. Two German words in one count as a word.
+- **The words are those of Android's own keyboard, corrected with sentences.** They
+  are text that can be read and compared. Their German list lacks nearly all words
+  that begin with an umlaut, second spellings such as Essen, and how people write to
+  each other: "ich" was rarer than "Band". `scripts/words.py` counts 5 million
+  sentences of Tatoeba and Common Voice, which may be used freely, and also which
+  word follows which. Word lists with a share-alike licence were left out.
+- **A word that exists is only corrected if another one is far likelier** after the
+  words before, and the finger nearly hit it. Two German words in one may be a word,
+  the likelier the more common both are.
+- **The next word can still change the one before.** "Ill" may be right until "call"
+  follows. Then both are looked at together, the bar shows both, and Delete brings
+  both back. Only the last word is, never one that someone picked or put back, and
+  only where the field says what is in it.
+- **Pairs and threes of words, and no neural network.** The lists add about 6 MB to
+  the download. Twice as many made hardly a difference, and all threes together
+  brought 0.2 points, so a network wouldn't have changed much either.
+- **An unknown word is only corrected if the other one is likelier than a new word
+  with these letters.** So names and slang stay, and more so with a capital.
+- **What the finger nearly hit counts,** not only which key it was.
 - **A new word has to be typed three times** until it's suggested, because the first
   times it could be a slip. Undoing a correction counts at once.
 - **Nothing is learned from dictations,** nor from passwords, addresses and private
@@ -225,8 +238,20 @@ They are in the git history before 1.0. `data/` is untouched.
 - **Only words added on purpose are shared with computers,** never what was learned
   from typing. Both sides say what they have, so a deleted word doesn't come back
   from a computer that was off. Whoever pairs a phone lets it change these words.
-- **With two languages, the last words decide which one is likelier,** so that a
-  German sentence isn't corrected into English.
+- **With two languages, the first few words decide which one it is.** Each word is
+  more or less likely in each of them, unknown ones by their letters. A language
+  that is hardly possible any more is ruled out: nothing of it is suggested or
+  corrected into. Its words still aren't mistakes, so a Meeting stays one. A single
+  borrowed word changes nothing, but several do, and a new sentence may be in the
+  other language.
+- **A new text likely goes on in the language of the last one in the same app.** Only
+  the app and the language are written down, never a word of it, and nothing in
+  private tabs. Which chat it is, Android doesn't say.
+- **The German list has English words such as "who".** What is far more common in the
+  language that was ruled out is left out too.
+- **Changes to this are measured,** not guessed: `examples/how_well.rs` types
+  sentences that the lists were not made from, with shaky fingers, and counts what
+  comes out wrong.
 - **The globe's choice also counts for speaking into the keyboard,** and only there.
   One language is told to the computer as it is, since someone just chose it. With
   both, the languages from the settings count too. The keys stay with both, so
