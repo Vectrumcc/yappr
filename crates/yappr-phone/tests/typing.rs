@@ -714,3 +714,15 @@ fn only_pinned_texts_are_written_down() {
     screen.begin();
     assert_eq!(screen.typing.clips(0).len(), 1, "the secret is forgotten");
 }
+
+#[test]
+fn an_added_word_is_offered_though_it_was_unwanted_before() {
+    let mut screen = Screen::new("en", CHAT);
+    screen.typing.never_suggest("Hyprland");
+    screen.typing.set_taught(vec!["Hyprland".into()]);
+    screen.write("hyprl");
+    assert!(!screen.offered().contains(&"Hyprland".to_owned()));
+    screen.typing.allow("Hyprland");
+    screen.write("a");
+    assert!(screen.offered().contains(&"Hyprland".to_owned()));
+}

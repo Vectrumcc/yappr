@@ -557,6 +557,18 @@ pub extern "system" fn Java_io_github_johannso_yappr_Typing_nativeNeverSuggest<'
     json(&env, typing().zip(word).map(|(t, w)| t.never_suggest(&w)))
 }
 
+/// Adds a word, here and on the computers. It waits for the disk.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_johannso_yappr_Typing_nativeTeach<'l>(
+    mut env: JNIEnv<'l>,
+    _: JClass<'l>,
+    word: JString<'l>,
+) {
+    if let (Some(phone), Some(word)) = (phone(), text(&mut env, &word)) {
+        crate::add_word(phone, &word);
+    }
+}
+
 /// Whether what was copied is kept at all.
 fn keeps_clips() -> Option<&'static Typing> {
     let on = phone()?.snapshot().settings.keyboard.clipboard;

@@ -43,6 +43,16 @@ pub fn apply(cfg: &Vocabulary, text: &str) -> Applied {
     }
 }
 
+/// Only the terms, for a text that goes to a phone. If the phone sends it on to
+/// a computer, everything is corrected there. A replacement could then happen
+/// twice, but a term that is right already stays as it is.
+pub fn apply_only_terms(cfg: &Vocabulary, text: String) -> String {
+    if !cfg.enabled {
+        return text;
+    }
+    apply_terms(cfg, &text, &mut Vec::new())
+}
+
 fn apply_replacements(
     cfg: &Vocabulary,
     text: &str,
@@ -131,6 +141,7 @@ fn apply_terms(cfg: &Vocabulary, text: &str, substitutions: &mut Vec<Substitutio
 /// already correct, is too far from everything, or matches nothing.
 fn best_term<'a>(cfg: &'a Vocabulary, core: &str) -> Option<&'a String> {
     let core_lower = core.to_lowercase();
+    let core_len = core_lower.chars().count();
     let mut best: Option<(usize, &String)> = None;
 
     for term in &cfg.terms {
@@ -139,7 +150,8 @@ fn best_term<'a>(cfg: &'a Vocabulary, core: &str) -> Option<&'a String> {
             continue;
         }
         let budget = (len as f64 * cfg.max_error_ratio).floor() as usize;
-        if budget == 0 {
+        // Comparing takes long with many terms, and this one can't fit.
+        if budget == 0 || core_len.abs_diff(len) > budget {
             continue;
         }
         let distance = strsim::levenshtein(&core_lower, &term.to_lowercase());
@@ -209,6 +221,17 @@ mod tests {
                 .collect(),
             ..Vocabulary::default()
         }
+    }
+
+    #[test]
+    fn a_phone_gets_the_terms_but_no_replacements() {
+        let mut cfg = vocab(&["Hyprland"], &[("foo", "foo bar")]);
+        let once = apply_only_terms(&cfg, "foo on hyperland.".into());
+        assert_eq!(once, "foo on Hyprland.");
+        // It may come back to be typed here.
+        assert_eq!(apply(&cfg, &once).text, "foo bar on Hyprland.");
+        cfg.enabled = false;
+        assert_eq!(apply_only_terms(&cfg, "hyperland".into()), "hyperland");
     }
 
     #[test]

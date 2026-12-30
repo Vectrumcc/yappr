@@ -121,7 +121,13 @@ impl Main {
             (None, Manage::StopDownload { model }) => Do::StopDownload { model },
             (None, Manage::Use { model }) => Do::Use { model },
             (None, Manage::Delete { model }) => Do::Delete { model },
-            (None, Manage::Update { .. } | Manage::Unknown) => return,
+            (
+                None,
+                Manage::Teach { .. }
+                | Manage::Unteach { .. }
+                | Manage::Update { .. }
+                | Manage::Unknown,
+            ) => return,
         };
         self.core.act(act);
     }

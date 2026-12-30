@@ -138,6 +138,11 @@ object Typing {
 
   fun neverSuggest(word: String) = now(nativeNeverSuggest(word))
 
+  /** Adds a word, here and on the computers. */
+  fun teach(word: String) {
+    worker.post { nativeTeach(word) }
+  }
+
   /** Looks for words on another thread. The first time it reads the list, too. */
   fun suggest(context: Context, done: (Suggestions) -> Unit) {
     val app = context.applicationContext
@@ -231,6 +236,7 @@ object Typing {
   @JvmStatic private external fun nativeSuggestions(): String?
   @JvmStatic private external fun nativeWordsBack(before: String): String?
   @JvmStatic private external fun nativeNeverSuggest(word: String): String?
+  @JvmStatic private external fun nativeTeach(word: String)
   @JvmStatic private external fun nativeCopied(copied: String, now: Long): Boolean
   @JvmStatic private external fun nativeClips(now: Long): String?
   @JvmStatic private external fun nativePinClip(clip: String, on: Boolean, now: Long)

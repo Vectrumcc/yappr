@@ -44,8 +44,13 @@ pub struct Learned {
     /// Those of the words that count, to search in.
     words: Arc<Words>,
     never: Arc<HashSet<String>>,
+    /// Those someone added on purpose, see `taught.rs`. They're saved there.
+    taught: Arc<Vec<String>>,
     changed: bool,
 }
+
+/// They count more than what was only typed a few times.
+const TAUGHT: u8 = 160;
 
 /// As common as a word of the list would be. The own ones are likely.
 fn common(seen: Seen) -> u8 {
@@ -82,6 +87,7 @@ impl Learned {
             saved,
             words: Default::default(),
             never: Default::default(),
+            taught: Arc::default(),
             changed: false,
         };
         learned.rebuild();
@@ -90,14 +96,33 @@ impl Learned {
 
     fn rebuild(&mut self) {
         let words = self.saved.words.iter().filter(|(_, s)| s.times >= ENOUGH);
-        self.words = Arc::new(Words::new(
-            words.map(|(word, seen)| (word.as_str(), common(*seen), false)),
-        ));
+        let words = words.map(|(word, seen)| (word.as_str(), common(*seen), false));
+        let taught = self.taught.iter().map(|w| (w.as_str(), TAUGHT, false));
+        self.words = Arc::new(Words::new(taught.chain(words)));
         self.never = Arc::new(self.saved.never.clone());
     }
 
     pub fn words(&self) -> &Arc<Words> {
         &self.words
+    }
+
+    /// Those with a space in them can't be typed as one word.
+    pub fn set_taught(&mut self, mut words: Vec<String>) {
+        words.retain(|w| !w.contains(' '));
+        self.taught = Arc::new(words);
+        self.rebuild();
+    }
+
+    pub fn taught(&self) -> &Arc<Vec<String>> {
+        &self.taught
+    }
+
+    /// Someone wants to see this word after all.
+    pub fn allow(&mut self, word: &str) {
+        if self.saved.never.remove(&word.to_lowercase()) {
+            self.changed = true;
+            self.rebuild();
+        }
     }
 
     /// In small letters.

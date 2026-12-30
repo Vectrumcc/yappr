@@ -26,8 +26,8 @@ class BarView(context: Context, private val look: Theme, private val on: Listene
   interface Listener {
     fun onPick(word: String)
     fun onPickEmoji(sign: String)
-    /** Held, because someone doesn't want to see it again. */
-    fun onHold(word: String)
+    /** Held: to never see it again, or to add what was [typed] to the own words. */
+    fun onHold(word: String, typed: Boolean)
     fun onPaste()
     fun onCancel()
     /** Touches on the microphone. */
@@ -178,9 +178,9 @@ class BarView(context: Context, private val look: Theme, private val on: Listene
       if (suggestion.kind == Typing.Kind.EMOJI) on.onPickEmoji(suggestion.text)
       else on.onPick(suggestion.text)
     }
-    if (suggestion.kind == Typing.Kind.WORD || suggestion.kind == Typing.Kind.CORRECTION) {
+    if (suggestion.kind != Typing.Kind.EMOJI && suggestion.kind != Typing.Kind.SHORTCUT) {
       setOnLongClickListener {
-        on.onHold(suggestion.text)
+        on.onHold(suggestion.text, typed = suggestion.kind == Typing.Kind.TYPED)
         true
       }
     }

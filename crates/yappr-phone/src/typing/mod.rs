@@ -438,6 +438,18 @@ impl Typing {
         found
     }
 
+    /// The words someone added on purpose.
+    pub fn set_taught(&self, words: Vec<String>) {
+        let inner = &mut *self.lock();
+        inner.learned.set_taught(words);
+        inner.typist.look_again();
+    }
+
+    /// Someone added this word, so they do want to see it.
+    pub fn allow(&self, word: &str) {
+        self.lock().learned.allow(word);
+    }
+
     /// Someone doesn't want to see this word above the keys again.
     pub fn never_suggest(&self, word: &str) -> Now {
         let inner = &mut *self.lock();

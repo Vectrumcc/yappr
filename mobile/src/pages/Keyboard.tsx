@@ -9,6 +9,9 @@ import {
   type Keyboard as Options,
   type Shortcut,
   type Snapshot,
+  teach,
+  unteach,
+  useWords,
 } from "../phone";
 
 /** Those with keys and a list of words, see typing/layout.rs. */
@@ -73,6 +76,78 @@ const EditShortcut = ({
         )}
       </div>
     </Dialog>
+  );
+};
+
+/** Names and the like, which the computers get too. */
+const YourWords = ({ now }: { now: Snapshot }) => {
+  const words = useWords();
+  const [word, setWord] = useState("");
+  const [odd, setOdd] = useState(false);
+  const add = async () => {
+    const added = await teach(word);
+    setOdd(!added);
+    if (added) setWord("");
+  };
+  const names = (ids: string[]) =>
+    now.computers
+      .filter((c) => ids.includes(c.id))
+      .map((c) => c.name)
+      .join(", ");
+  return (
+    <>
+      <Section>Your words</Section>
+      <p className="soft">
+        Names and other words that Yappr should know. Your computers get the ones
+        you add here, and this phone gets theirs. What the keyboard learned by
+        itself stays on this phone.
+      </p>
+      <form
+        className="paste"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (word.trim()) void add();
+        }}
+      >
+        <input
+          className="input"
+          aria-label="New word"
+          placeholder="New word"
+          autoCorrect="off"
+          maxLength={60}
+          value={word}
+          onChange={(e) => {
+            setWord(e.target.value);
+            setOdd(false);
+          }}
+        />
+        <Button type="submit" busy={!word.trim()}>
+          Add
+        </Button>
+      </form>
+      {odd && <p className="soft">That one can’t be added.</p>}
+      {!!words?.length && (
+        <div className="rows">
+          {words.map(({ text, computers }) => (
+            <Row
+              key={text}
+              title={text}
+              below={names(computers) && `Also on ${names(computers)}`}
+              right={
+                <Button
+                  look="plain"
+                  size="small"
+                  aria-label={`Delete ${text}`}
+                  onClick={() => void unteach(text)}
+                >
+                  Delete
+                </Button>
+              }
+            />
+          ))}
+        </div>
+      )}
+    </>
   );
 };
 
@@ -279,6 +354,8 @@ export const Keyboard = ({
           right={<Icon name="forward" />}
         />
       </div>
+
+      <YourWords now={now} />
 
       {editing !== null && (
         <EditShortcut

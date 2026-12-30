@@ -63,6 +63,8 @@
     <string name="keyboard_unpin">Unpin</string>
     <string name="keyboard_never">Never suggest “%1$s”?</string>
     <string name="keyboard_never_yes">Never</string>
+    <string name="keyboard_add">Add “%1$s” to your words?</string>
+    <string name="keyboard_add_yes">Add</string>
     <string name="keyboard_no">No</string>
 
     <!-- The bubble (YapprBubbleService.kt). -->

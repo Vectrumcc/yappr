@@ -14,7 +14,7 @@ use yappr_link::{
     languages::{self, Language},
     protocol::Refusal,
 };
-use yappr_phone::{Phone, Settings, Snapshot, history::Entry, typing::Typing};
+use yappr_phone::{Event, Phone, Settings, Snapshot, history::Entry, taught::Word, typing::Typing};
 
 #[cfg(target_os = "android")]
 mod android;
@@ -27,12 +27,33 @@ fn open(dir: &Path, name: &str) -> Option<&'static Phone> {
         match Phone::open(dir, name) {
             Ok(phone) => {
                 let _ = TYPING.set(Typing::open(dir));
+                know_words(&phone);
+                let same = phone.clone();
+                phone.watch(move |event| {
+                    if *event == Event::Words {
+                        know_words(&same);
+                    }
+                });
                 let _ = PHONE.set(phone);
             }
             Err(e) => log::error!("Yappr can't start: {e:#}"),
         }
     }
     PHONE.get()
+}
+
+/// The keyboard suggests the words someone added and never corrects them.
+fn know_words(phone: &Phone) {
+    if let Some(typing) = TYPING.get() {
+        typing.set_taught(phone.words().into_iter().map(|w| w.text).collect());
+    }
+}
+
+fn add_word(phone: &Phone, word: &str) -> bool {
+    if let Some(typing) = TYPING.get() {
+        typing.allow(word.trim());
+    }
+    phone.teach(word)
 }
 
 static PHONE: OnceLock<Phone> = OnceLock::new();
@@ -139,6 +160,24 @@ fn forget_words() -> Result<()> {
     })
 }
 
+/// Those someone added on purpose, here or on a computer.
+#[tauri::command]
+fn words() -> Result<Vec<Word>> {
+    Ok(phone()?.words())
+}
+
+/// False if it can't be a word.
+#[tauri::command]
+fn teach(word: String) -> Result<bool> {
+    Ok(add_word(phone()?, &word))
+}
+
+#[tauri::command]
+fn unteach(word: String) -> Result<()> {
+    phone()?.unteach(&word);
+    Ok(())
+}
+
 #[derive(Serialize)]
 struct Loudness {
     count: u64,
@@ -198,6 +237,9 @@ pub fn run() {
             delete,
             clear_history,
             forget_words,
+            words,
+            teach,
+            unteach,
             levels,
             languages,
         ])

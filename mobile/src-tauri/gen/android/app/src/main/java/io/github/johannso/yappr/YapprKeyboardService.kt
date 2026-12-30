@@ -536,8 +536,14 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
     onPick(sign)
   }
 
-  override fun onHold(word: String) {
+  override fun onHold(word: String, typed: Boolean) {
     val bar = bar ?: return
+    if (typed) {
+      bar.ask(getString(R.string.keyboard_add, word), getString(R.string.keyboard_add_yes)) {
+        Typing.teach(word)
+      }
+      return
+    }
     val yes = getString(R.string.keyboard_never_yes)
     bar.ask(getString(R.string.keyboard_never, word), yes) {
       decide(asks = false) { _, _ -> Typing.neverSuggest(word) }

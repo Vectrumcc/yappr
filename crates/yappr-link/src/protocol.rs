@@ -109,6 +109,13 @@ pub enum Manage {
     Delete {
         model: String,
     },
+    /// Add a word to those that are always written right, see [`Status::words`].
+    Teach {
+        word: String,
+    },
+    Unteach {
+        word: String,
+    },
     /// Update to exactly this version, which the server gets by itself.
     Update {
         version: String,
@@ -270,6 +277,20 @@ pub struct Status {
     pub update: Update,
     /// Different for each client.
     pub typing: Typing,
+    /// The words that are always written right, such as names. Only phones get
+    /// them, for their keyboard. `None` if the server is older than this.
+    pub words: Option<Vec<String>>,
+}
+
+/// So many fit into one message in any case.
+pub const WORDS_AT_MOST: usize = 500;
+const LONGEST_WORD: usize = 60;
+
+/// A word that someone may add, or `None` if it's none.
+pub fn clean_word(word: &str) -> Option<String> {
+    let word = word.split_whitespace().collect::<Vec<_>>().join(" ");
+    let fine = !word.is_empty() && word.chars().count() <= LONGEST_WORD;
+    (fine && !word.contains(char::is_control)).then_some(word)
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -429,6 +450,30 @@ mod tests {
             let text = serde_json::to_string(&message).unwrap();
             assert_eq!(serde_json::from_str::<ToServer>(&text).unwrap(), message);
         }
+    }
+
+    #[test]
+    fn older_neighbours_say_nothing_about_words() {
+        let status: Status = serde_json::from_str(r#"{"version":"1.2.0"}"#).unwrap();
+        assert_eq!(status.words, None);
+        let words = vec!["\u{1f600}".repeat(LONGEST_WORD); WORDS_AT_MOST];
+        let status = Status {
+            words: Some(words),
+            ..Status::default()
+        };
+        let text = serde_json::to_string(&ToClient::Status(Box::new(status))).unwrap();
+        assert!(text.len() < LARGEST_MESSAGE, "{}", text.len());
+    }
+
+    #[test]
+    fn a_word_is_one_line_and_not_too_long() {
+        assert_eq!(
+            clean_word(" Sanity \n Ventures "),
+            Some("Sanity Ventures".into())
+        );
+        assert_eq!(clean_word(" "), None);
+        assert_eq!(clean_word("a\u{7}b"), None);
+        assert_eq!(clean_word(&"a".repeat(LONGEST_WORD + 1)), None);
     }
 
     #[test]

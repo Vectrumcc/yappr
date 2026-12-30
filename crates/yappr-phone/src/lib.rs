@@ -5,6 +5,7 @@
 //! No text is ever logged.
 
 pub mod history;
+pub mod taught;
 pub mod typing;
 
 use anyhow::{Context, Result};
@@ -17,6 +18,7 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
+use taught::{Taught, Word};
 use typing::KeyboardSettings;
 use yappr_link::{
     client::{self, Link, PairError, Put, Remote, View},
@@ -229,6 +231,8 @@ pub enum Event {
     },
     /// Read it again.
     History,
+    /// The words someone added, see [`Phone::words`].
+    Words,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -281,6 +285,10 @@ struct Shared {
     servers: Arc<Servers>,
     runtime: tokio::runtime::Runtime,
     inner: Mutex<Inner>,
+    /// Locked after `inner`, if both are.
+    taught: Mutex<Taught>,
+    /// Held while their file is written.
+    words_file: Mutex<()>,
     watchers: Mutex<Vec<Arc<Watcher>>>,
     levels: Levels,
 }
@@ -331,6 +339,8 @@ impl Phone {
                 jobs: HashMap::new(),
                 recording: None,
             }),
+            taught: Mutex::new(Taught::load(dir)),
+            words_file: Mutex::default(),
             watchers: Mutex::default(),
             levels: Levels::default(),
         })))
@@ -471,7 +481,63 @@ impl Phone {
     }
 
     fn tell_link(&self) {
+        self.share_words();
         self.tell(Event::Link(Box::new(self.snapshot())));
+    }
+
+    // --- Words ---
+
+    /// Those that were added on purpose, here or on a computer.
+    pub fn words(&self) -> Vec<Word> {
+        lock(&self.0.taught).all()
+    }
+
+    /// False if it can't be one.
+    pub fn teach(&self, word: &str) -> bool {
+        let added = lock(&self.0.taught).add(word);
+        if added {
+            self.words_changed();
+            self.share_words();
+        }
+        added
+    }
+
+    /// On all computers too, as soon as they're there.
+    pub fn unteach(&self, word: &str) {
+        let computers = self.0.servers.list().into_iter().map(|s| s.id);
+        lock(&self.0.taught).delete(word, computers);
+        self.words_changed();
+        self.share_words();
+    }
+
+    fn words_changed(&self) {
+        {
+            let _file = lock(&self.0.words_file);
+            let (file, bytes) = lock(&self.0.taught).to_save();
+            saved(write_private(&file, &bytes));
+        }
+        self.tell(Event::Words);
+    }
+
+    /// Hears what the computers have, and tells them what they lack.
+    fn share_words(&self) {
+        let remotes = lock(&self.0.inner).remotes.clone();
+        let mut new = false;
+        for (id, remote) in remotes {
+            let view = remote.view();
+            let mut taught = lock(&self.0.taught);
+            if view.link != Link::Connected {
+                taught.lost(&id);
+                continue;
+            }
+            let (tell, changed) = taught.heard(&id, &view.status);
+            drop(taught);
+            new |= changed;
+            tell.into_iter().for_each(|what| remote.manage(what));
+        }
+        if new {
+            self.words_changed();
+        }
     }
 
     /// Pairs with the computer a code came from, next to those there are, and
@@ -498,6 +564,10 @@ impl Phone {
         // history.
         let old = lock(&self.0.inner).remotes.remove(id);
         drop(old);
+        let forgot = lock(&self.0.taught).forget(id);
+        if forgot {
+            self.words_changed();
+        }
         let others = !self.0.servers.list().is_empty();
         self.change_settings(|s| {
             if was_chosen {
