@@ -12,7 +12,6 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import androidx.core.view.ViewCompat
@@ -41,11 +40,17 @@ class KeysView(context: Context, private val look: Theme, private val on: Listen
     fun onGlide(path: FloatArray, first: String)
     /** A finger on space moves the cursor, by one or minus one. */
     fun onCursor(by: Int)
+    /** A finger slid from delete to the left, over so many words. */
+    fun onSelectWords(count: Int)
+    /** It let go there. */
+    fun onDeleteSelected()
   }
 
   /** What enter offers when it's held, the likeliest first. */
   enum class Tool(val icon: Int, val label: Int) {
     EMOJI(R.drawable.ic_keyboard_emoji, R.string.keyboard_emoji),
+    CLIPS(R.drawable.ic_keyboard_paste, R.string.keyboard_clips),
+    ONE_HAND(R.drawable.ic_keyboard_hand, R.string.keyboard_one_hand),
     SWITCH(R.drawable.ic_keyboard_keyboard, R.string.keyboard_switch),
     SETTINGS(R.drawable.ic_keyboard_settings, R.string.keyboard_settings),
   }
@@ -61,6 +66,8 @@ class KeysView(context: Context, private val look: Theme, private val on: Listen
     var gliding = false
     /** On space, where the cursor last moved. */
     var slid: Float? = null
+    /** On delete, over how many words it slid. */
+    var words: Int? = null
     val path = ArrayList<Float>()
   }
 
@@ -82,6 +89,8 @@ class KeysView(context: Context, private val look: Theme, private val on: Listen
   var enter = R.drawable.ic_keyboard_enter
     set(value) { field = value; invalidate() }
   var glides = false
+  /** Those of [Tool] that make sense now. */
+  var tools = Tool.entries.toList()
 
   private val main = Handler(Looper.getMainLooper())
   private val density = resources.displayMetrics.density
@@ -108,7 +117,7 @@ class KeysView(context: Context, private val look: Theme, private val on: Listen
 
   /** One row, by how much room the screen has. */
   private fun rowHeight() =
-    dp(if (resources.configuration.screenHeightDp < 480) 40 else 53)
+    if (resources.configuration.screenHeightDp < 480) dp(40) else dp(53) * Feel.height
 
   override fun onMeasure(width: Int, height: Int) {
     val rows = keys?.rows?.size ?: 4
@@ -124,6 +133,16 @@ class KeysView(context: Context, private val look: Theme, private val on: Listen
   private fun place(key: Typing.Key, row: Int, into: RectF) {
     val column = columnWidth()
     into.set(key.x * column, row * row(), (key.x + key.width) * column, (row + 1) * row())
+  }
+
+  /** Where the globe is in this view, if there is one. */
+  fun globe(): Rect? {
+    keys?.rows?.forEachIndexed { number, row ->
+      val globe = row.find { it.does == Typing.Does.GLOBE } ?: return@forEachIndexed
+      place(globe, number, box)
+      return Rect().also(box::round)
+    }
+    return null
   }
 
   // Drawing
@@ -180,6 +199,9 @@ class KeysView(context: Context, private val look: Theme, private val on: Listen
       Typing.Does.SPACE -> {
         text.textSize = dp(14)
         text.color = look.ink3
+        // Two languages may be too long for it.
+        val room = (box.width() - dp(12)) / text.measureText(label(key))
+        if (room < 1) text.textSize *= room
         write(canvas, label(key), box.centerX(), box.centerY())
       }
       Typing.Does.TYPE -> {
@@ -328,7 +350,7 @@ class KeysView(context: Context, private val look: Theme, private val on: Listen
     val finger = Finger(key, row, x, y)
     finger.path += listOf(x, y)
     fingers[id] = finger
-    performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+    Feel.tap(this)
     when (key.does) {
       Typing.Does.DELETE -> {
         on.onKey(key.does)
@@ -345,17 +367,17 @@ class KeysView(context: Context, private val look: Theme, private val on: Listen
 
   private fun hold(id: Int, finger: Finger) {
     if (finger.key.does == Typing.Does.GLOBE) {
-      performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+      Feel.hold(this)
       fingers.remove(id)
       on.onHoldGlobe()
       invalidate()
       return
     }
     val all =
-      if (finger.key.does == Typing.Does.ENTER) Tool.entries.map { Choice("", it) }
+      if (finger.key.does == Typing.Does.ENTER) tools.map { Choice("", it) }
       else finger.key.hold(shift).map { Choice(it) }
     if (all.isEmpty()) return
-    performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+    Feel.hold(this)
     place(finger.key, finger.row, box)
     val cell = holdCell(all.size)
     // The first one is above the finger, unless the edge is in the way.
@@ -393,6 +415,16 @@ class KeysView(context: Context, private val look: Theme, private val on: Listen
       val steps = ((x - from) / step).toInt()
       finger.slid = from + steps * step
       repeat(abs(steps)) { on.onCursor(if (steps > 0) 1 else -1) }
+      return
+    }
+    if (key.does == Typing.Does.DELETE) {
+      if (finger.words == null && finger.x - x < dp(20)) return
+      main.removeCallbacks(repeat)
+      val words = ((finger.x - x) / dp(26)).toInt().coerceAtLeast(0)
+      if (words == finger.words) return
+      finger.words = words
+      Feel.step(this)
+      on.onSelectWords(words)
       return
     }
     if (key.does != Typing.Does.TYPE) return
@@ -446,7 +478,10 @@ class KeysView(context: Context, private val look: Theme, private val on: Listen
         } else {
           on.onType(key.types(), -1f, -1f)
         }
-      key.does == Typing.Does.DELETE -> main.removeCallbacks(repeat)
+      key.does == Typing.Does.DELETE -> {
+        main.removeCallbacks(repeat)
+        if (finger.words != null) on.onDeleteSelected()
+      }
       key.does == Typing.Does.SHIFT || finger.slid != null -> {}
       else -> on.onKey(key.does)
     }
@@ -462,6 +497,7 @@ class KeysView(context: Context, private val look: Theme, private val on: Listen
   /** Forgets the fingers without typing anything. */
   private fun release() {
     main.removeCallbacks(repeat)
+    if (fingers.values.any { (it.words ?: 0) > 0 }) on.onSelectWords(0)
     fingers.values.forEach { main.removeCallbacksAndMessages(it) }
     fingers.clear()
   }
@@ -524,7 +560,7 @@ class KeysView(context: Context, private val look: Theme, private val on: Listen
       node.addAction(AccessibilityNodeInfoCompat.ACTION_CLICK)
       if (found?.second?.does == Typing.Does.ENTER) {
         // Nobody can slide to them without seeing them.
-        Tool.entries.forEach {
+        tools.forEach {
           node.addAction(AccessibilityActionCompat(it.label, context.getString(it.label)))
         }
       }

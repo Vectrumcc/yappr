@@ -7,6 +7,8 @@
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <!-- The phone is the microphone, in the app and in the keyboard. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- The keys of the keyboard, as light or strong as someone likes it. -->
+    <uses-permission android:name="android.permission.VIBRATE" />
     <uses-feature android:name="android.hardware.microphone" android:required="true" />
     <!-- Only used to scan the pairing code, which can also be typed in. -->
     <uses-feature android:name="android.hardware.camera" android:required="false" />

@@ -268,3 +268,20 @@ fn forgetting_a_computer_leaves_the_others_but_not_their_cursors() {
     assert!(home.phone.snapshot().settings.to_computer);
     assert_eq!(home.chosen(), "desktop");
 }
+
+#[test]
+fn the_globe_chooses_what_is_spoken_into_the_keyboard() {
+    let home = Home::new();
+    home.phone.change_settings(|s| {
+        s.languages = vec!["en".into(), "de".into()];
+        s.keyboard.languages = vec!["en".into(), "de".into()];
+        s.keyboard.choose("de");
+    });
+    for place in [Place::Keyboard, Place::App] {
+        let id = home.phone.start(place, To::Phone, false).unwrap();
+        home.phone.audio(id, &[9; 32_000]);
+        home.phone.stop(id);
+        end(&home.events, id);
+    }
+    assert_eq!(home.tv.languages(), [vec!["de"], vec!["en", "de"]]);
+}

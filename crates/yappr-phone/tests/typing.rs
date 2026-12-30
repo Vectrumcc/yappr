@@ -2,9 +2,11 @@
 
 use std::path::PathBuf;
 use yappr_phone::typing::{
-    Edit, KeyboardSettings, Kind, Now, Press, Shift, Typing,
+    Choice, Edit, Hand, KeyboardSettings, Kind, List, Now, Press, Shift, Shortcut, Size, Typing,
     field::Field,
-    layout::{Language, Places},
+    keys,
+    layout::{Does, Language, Page, Places},
+    words_back,
 };
 
 const CHAT: u32 = 0x4041;
@@ -13,7 +15,9 @@ struct Screen {
     typing: Typing,
     settings: KeyboardSettings,
     field: Field,
+    /// That before the cursor.
     text: String,
+    after: String,
     /// Where the word that is being written begins.
     word: Option<usize>,
     shift: Shift,
@@ -41,28 +45,34 @@ impl Screen {
         let mut screen = Self {
             typing: Typing::open(dir),
             settings: KeyboardSettings {
-                languages: vec![language.to_owned()],
+                languages: language.split(' ').map(str::to_owned).collect(),
                 ..Default::default()
             },
             field: Field::from_android(input, options),
             text: String::new(),
+            after: String::new(),
             word: None,
             shift: Shift::Off,
             time: 0,
             slow: false,
         };
         screen.begin();
-        if let Some(language) = screen.typing.needs_words() {
-            let file = format!("words/{}.txt", language.code());
-            let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(file);
-            let list = std::fs::read_to_string(file).unwrap();
-            screen.typing.read_words(language, &list);
-        }
+        screen.read();
         screen
+    }
+
+    fn read(&mut self) {
+        while let Some(list) = self.typing.needs() {
+            let file = format!("{}/words/{}", env!("CARGO_MANIFEST_DIR"), list.file());
+            assert_eq!(List::from_file(&list.file()), Some(list));
+            let text = std::fs::read_to_string(file).unwrap();
+            self.typing.read(list, &text);
+        }
     }
 
     fn begin(&mut self) {
         self.text.clear();
+        self.after.clear();
         self.word = None;
         let now = self.typing.begin(self.field, &self.settings, "");
         self.take(now);
@@ -82,8 +92,9 @@ impl Screen {
                     self.word = None;
                 }
                 Edit::Finish => self.word = None,
-                Edit::Delete { count } => {
+                Edit::Delete { count, after } => {
                     assert_eq!(self.word, None, "a word is being written");
+                    self.after.drain(..after);
                     for _ in 0..count {
                         self.text.pop();
                     }
@@ -312,7 +323,7 @@ fn a_field_that_never_answers_can_still_be_typed_into() {
 fn the_cursor_can_go_back_into_a_word() {
     let mut screen = Screen::new("en", CHAT);
     screen.text = "Say wprld".into();
-    let now = screen.typing.moved(&screen.text, " again", true);
+    let now = screen.typing.moved(&screen.text, "", " again", true);
     screen.take(now);
     assert_eq!(screen.offered()[0], "wprld");
     // It was there before, so nobody asked for a correction.
@@ -320,12 +331,12 @@ fn the_cursor_can_go_back_into_a_word() {
     assert_eq!(screen.text, "Say wprld ");
 
     screen.text = "Say wprld".into();
-    let now = screen.typing.moved(&screen.text, "", true);
+    let now = screen.typing.moved(&screen.text, "", "", true);
     screen.take(now);
     screen.pick("world");
     assert_eq!(screen.text, "Say world ");
 
-    let now = screen.typing.moved("Say wo", "rld", true);
+    let now = screen.typing.moved("Say wo", "", "rld", true);
     assert!(now.edits.is_empty(), "it's in the middle of a word");
 }
 
@@ -423,7 +434,7 @@ fn without_a_list_the_keys_still_type() {
     let mut screen = Screen::new("en", CHAT);
     screen.settings.languages = vec!["de".into()];
     screen.begin();
-    assert_eq!(screen.typing.needs_words(), Some(Language::German));
+    assert_eq!(screen.typing.needs(), Some(List::Words(Language::German)));
     screen.write("teh Wprld. ");
     assert_eq!(screen.text, "Teh Wprld. ");
 }
@@ -445,10 +456,6 @@ fn the_phones_languages_are_the_first_ones() {
     settings.speak(&strings(&["en-US"]));
     assert_eq!(settings.languages, ["de", "en"], "nobody asks again");
     assert_eq!(settings.current(), Language::German);
-    settings.next();
-    assert_eq!(settings.current(), Language::English);
-    settings.next();
-    assert_eq!(settings.current(), Language::German);
 
     let mut settings = KeyboardSettings::default();
     settings.speak(&strings(&["ja-JP"]));
@@ -456,10 +463,66 @@ fn the_phones_languages_are_the_first_ones() {
 }
 
 #[test]
+fn the_globe_offers_each_language_and_both() {
+    let shown = |s: &KeyboardSettings| {
+        let choices = s.choices().into_iter();
+        let line = |c: Choice| format!("{}{} {}", if c.chosen { "*" } else { "" }, c.name, c.keys);
+        choices.map(line).collect::<Vec<_>>()
+    };
+    let mut settings = KeyboardSettings {
+        languages: vec!["en".into(), "de".into()],
+        ..Default::default()
+    };
+    assert_eq!(
+        shown(&settings),
+        [
+            "English QWERTY",
+            "Deutsch QWERTZ",
+            "*English · Deutsch QWERTY"
+        ]
+    );
+    settings.choose("de");
+    assert_eq!(settings.read(), [Language::German]);
+    assert_eq!(
+        shown(&settings),
+        [
+            "English QWERTY",
+            "*Deutsch QWERTZ",
+            "Deutsch · English QWERTZ"
+        ]
+    );
+    settings.choose("");
+    assert_eq!(
+        settings.read(),
+        [Language::German, Language::English],
+        "the keys stay"
+    );
+}
+
+#[test]
+fn the_globe_also_says_what_is_spoken() {
+    let strings = |codes: &[&str]| codes.iter().map(|&c| c.to_owned()).collect::<Vec<_>>();
+    let mut settings = KeyboardSettings {
+        languages: strings(&["en", "de"]),
+        ..Default::default()
+    };
+    assert_eq!(settings.spoken(&strings(&["de", "fr"])), ["de", "fr", "en"]);
+    settings.choose("de");
+    assert_eq!(settings.spoken(&strings(&["de", "fr"])), ["de"]);
+    settings.languages = strings(&["en"]);
+    let any: [String; 0] = [];
+    assert_eq!(
+        settings.spoken(&strings(&["es"])),
+        any,
+        "nobody chose English for speaking"
+    );
+}
+
+#[test]
 fn hearing_about_what_was_just_typed_changes_nothing() {
     let mut screen = Screen::new("en", CHAT);
     screen.write("say wprld ");
-    let now = screen.typing.moved(&screen.text, "", true);
+    let now = screen.typing.moved(&screen.text, "", "", true);
     assert!(now.edits.is_empty());
     screen.write("<");
     assert_eq!(screen.text, "Say wprld", "it can still be undone");
@@ -470,7 +533,382 @@ fn deleting_a_space_goes_back_into_the_word() {
     let mut screen = Screen::new("en", CHAT);
     screen.write("say hello <");
     assert_eq!((screen.text.as_str(), screen.word), ("Say hello", None));
-    let now = screen.typing.moved(&screen.text, "", true);
+    let now = screen.typing.moved(&screen.text, "", "", true);
     screen.take(now);
     assert_eq!(screen.word, Some(4));
+}
+
+#[test]
+fn two_languages_can_be_mixed() {
+    let mut screen = Screen::new("de en", CHAT);
+    screen.write("das haus ist nciht fuer dich. sorry, i dont know what teh problem is. ");
+    assert_eq!(
+        screen.text,
+        "Das Haus ist nicht für dich. Sorry, I don't know what the problem is. "
+    );
+    screen.write("ich habe das restaurant vergessn. ");
+    assert!(
+        screen.text.ends_with("Ich habe das Restaurant vergessen. "),
+        "{}",
+        screen.text
+    );
+}
+
+#[test]
+fn the_language_on_the_keys_is_the_only_one_if_wanted() {
+    let mut screen = Screen::new("de en", CHAT);
+    screen.settings.together = false;
+    screen.begin();
+    screen.write("das haus ist wihtout ");
+    assert!(!screen.text.ends_with("without "), "{}", screen.text);
+    screen.settings.together = true;
+    screen.begin();
+    screen.read();
+    screen.write("what is this wihtout ");
+    assert!(screen.text.ends_with("without "), "{}", screen.text);
+}
+
+#[test]
+fn the_space_bar_names_the_languages() {
+    let name = |together| {
+        let settings = KeyboardSettings {
+            languages: vec!["de".into(), "en".into()],
+            language: Some("en".into()),
+            together,
+            ..Default::default()
+        };
+        let keys = keys(Field::from_android(CHAT, 0), Page::Letters, &settings);
+        let mut all = keys.rows.into_iter().flatten();
+        all.find(|k| k.does == Does::Space).unwrap().text
+    };
+    assert_eq!(name(true), "English · Deutsch");
+    assert_eq!(name(false), "English");
+}
+
+#[test]
+fn own_shortcuts_become_what_they_stand_for() {
+    let mut screen = Screen::new("de", CHAT);
+    let long = format!(
+        "mit freundlichen Grüßen\nJoni {}",
+        "und so weiter ".repeat(9)
+    );
+    screen.settings.shortcuts = vec![
+        Shortcut {
+            from: "mfg".into(),
+            to: long.clone(),
+        },
+        Shortcut::default(),
+    ];
+    screen.begin();
+    screen.write("mfg");
+    let capital = long.replacen('m', "M", 1);
+    assert_eq!(screen.bar()[1], (capital.clone(), Kind::Shortcut));
+    screen.write(" ");
+    assert_eq!(screen.text, format!("{capital} "));
+    screen.write("<");
+    assert_eq!(screen.text, "Mfg", "delete brings it back");
+    screen.write(" also mfg.");
+    assert_eq!(screen.text, format!("Mfg also {long}."));
+    screen.write(" ");
+    assert!(!screen.typing.has_learned() || screen.typing.suggestions().words.is_empty());
+}
+
+#[test]
+fn a_long_shortcut_can_be_undone_though_the_field_tells_only_its_end() {
+    let mut screen = Screen::new("en", CHAT);
+    let to = "All the best from me and everyone else who lives in this house, really";
+    screen.settings.shortcuts = vec![Shortcut {
+        from: "atb".into(),
+        to: to.into(),
+    }];
+    screen.begin();
+    screen.write("hello. atb ");
+    let end: String = screen.text.chars().skip(screen.text.len() - 64).collect();
+    let now = screen.typing.press(Press::Delete, Some(&end), 1);
+    screen.take(now);
+    assert_eq!(screen.text, "Hello. Atb");
+}
+
+#[test]
+fn an_unwanted_word_is_never_offered_again() {
+    let mut screen = Screen::new("en", CHAT);
+    screen.write("see you tomorr");
+    assert!(screen.offered().contains(&"tomorrow".to_owned()));
+    screen.typing.never_suggest("tomorrow");
+    assert!(!screen.offered().contains(&"tomorrow".to_owned()));
+    screen.write(" ");
+    assert!(!screen.text.contains("tomorrow"), "{}", screen.text);
+}
+
+#[test]
+fn a_word_picked_in_the_middle_brings_no_second_space() {
+    for (after, wanted) in [
+        (" again", "Say world"),
+        (", ok", "Say world"),
+        ("", "Say world "),
+    ] {
+        let mut screen = Screen::new("en", CHAT);
+        screen.text = "Say wprld".into();
+        let now = screen.typing.moved(&screen.text, "", after, true);
+        screen.take(now);
+        screen.pick("world");
+        assert_eq!(screen.text, wanted, "before {after:?}");
+    }
+}
+
+#[test]
+fn whole_words_are_counted_backwards() {
+    let after = |text: &str| {
+        let text16: Vec<u16> = text.encode_utf16().collect();
+        let left = |n: usize| String::from_utf16(&text16[..text16.len() - n]).unwrap();
+        words_back(text).into_iter().map(left).collect::<Vec<_>>()
+    };
+    assert_eq!(after("I don't know"), ["I don't ", "I ", ""]);
+    assert_eq!(after("so, ok?! "), ["so, ok", "so, ", "so", ""]);
+    assert_eq!(after("great 👍🏽"), ["great ", ""]);
+    assert!(after("").is_empty());
+}
+
+/// `cargo test --release -p yappr-phone --test typing -- --ignored --nocapture`
+#[test]
+#[ignore = "measures"]
+fn how_long_two_languages_take() {
+    let mut screen = Screen::new("de en", CHAT);
+    for word in [
+        "t",
+        "sch",
+        "becuase",
+        "unverstaendlihc",
+        "internationalisatoin",
+    ] {
+        let mut slowest = std::time::Duration::ZERO;
+        for letter in word.chars() {
+            screen.write(&letter.to_string());
+            let start = std::time::Instant::now();
+            screen.typing.suggestions();
+            slowest = slowest.max(start.elapsed());
+        }
+        let start = std::time::Instant::now();
+        screen.write(" ");
+        println!("{word}: {slowest:?}, space {:?}", start.elapsed());
+        let start = std::time::Instant::now();
+        screen.glide("unterstützung");
+        println!("  gliding {:?}", start.elapsed());
+    }
+}
+
+#[test]
+fn an_emoji_is_offered_for_a_word_and_takes_its_place() {
+    let pizza = ("🍕".to_owned(), Kind::Emoji);
+    let mut screen = Screen::new("de en", CHAT);
+    screen.write("heute pizza");
+    assert_eq!(screen.bar().last(), Some(&pizza));
+    screen.pick("🍕");
+    assert_eq!(screen.text, "Heute 🍕 ");
+    screen.write("pizza ");
+    assert_eq!(
+        screen.bar().last(),
+        Some(&pizza),
+        "it can come after it, too"
+    );
+    screen.pick("🍕");
+    assert!(screen.text.ends_with("izza 🍕 "), "{}", screen.text);
+    assert_ne!(screen.bar().last(), Some(&pizza), "once is enough");
+    screen.write("pizza. ");
+    assert_ne!(screen.bar().last(), Some(&pizza), "that sentence is over");
+
+    screen.settings.emoji = false;
+    screen.begin();
+    screen.write("pizza");
+    assert_ne!(screen.bar().last(), Some(&pizza));
+}
+
+#[test]
+fn the_screens_dont_undo_what_was_changed_on_the_keyboard() {
+    let on_the_keyboard = KeyboardSettings {
+        languages: vec!["de".into(), "en".into()],
+        language: Some("en".into()),
+        together: false,
+        one_handed: true,
+        hand: Hand::Left,
+        ..Default::default()
+    };
+    let mut from_the_screen = KeyboardSettings {
+        languages: vec!["de".into(), "en".into()],
+        size: Size::Large,
+        ..Default::default()
+    };
+    from_the_screen.keep_from(&on_the_keyboard);
+    assert_eq!(from_the_screen.current(), Language::English);
+    assert!(!from_the_screen.together);
+    assert!(from_the_screen.one_handed && from_the_screen.hand == Hand::Left);
+    assert_eq!(from_the_screen.size, Size::Large);
+}
+
+#[test]
+fn settings_from_before_are_still_read() {
+    let old =
+        r#"{"languages":["de"],"language":null,"correct":false,"learn":true,"number_row":true}"#;
+    let settings: KeyboardSettings = serde_json::from_str(old).unwrap();
+    assert!(!settings.correct && settings.number_row);
+    assert!(settings.together && settings.emoji && !settings.one_handed);
+}
+
+#[test]
+fn only_pinned_texts_are_written_down() {
+    let dir = folder();
+    let mut screen = Screen::at(&dir, "en", CHAT, 0);
+    screen.settings.clipboard = true;
+    screen.begin();
+    assert!(screen.typing.copied("a secret", 0));
+    screen.typing.save();
+    assert!(!dir.join("pinned.json").exists());
+    screen.typing.pin_clip("my address", true, 0);
+    let file = std::fs::read_to_string(dir.join("pinned.json")).unwrap();
+    assert_eq!(file, r#"["my address"]"#);
+
+    let again = Typing::open(&dir);
+    assert_eq!(again.clips(0).len(), 1);
+    screen.settings.clipboard = false;
+    screen.begin();
+    assert_eq!(screen.typing.clips(0).len(), 1, "the secret is forgotten");
+}
+
+/// Someone speaks, and then taps into the text.
+fn spoken(language: &str, text: &str, tapped: &str) -> Screen {
+    let mut screen = Screen::new(language, CHAT);
+    let now = screen.typing.insert(text);
+    screen.take(now);
+    let (before, after) = tapped.split_once('|').unwrap();
+    assert_eq!(format!("{before}{after}"), screen.text);
+    screen.text = before.into();
+    screen.after = after.into();
+    let now = screen.typing.moved(before, "", after, true);
+    screen.take(now);
+    screen
+}
+
+#[test]
+fn a_word_that_was_heard_wrong_can_be_swapped_for_one_that_sounds_alike() {
+    for (language, tapped, word, wanted) in [
+        (
+            "en",
+            "I left it over th|eir.",
+            "there",
+            "I left it over there.",
+        ),
+        ("en", "Is that you're| car?", "your", "Is that your car?"),
+        (
+            "de",
+            "Ich glaube, da|s er kommt.",
+            "dass",
+            "Ich glaube, dass er kommt.",
+        ),
+        (
+            "de en",
+            "Er ist s|eid gestern da.",
+            "seit",
+            "Er ist seit gestern da.",
+        ),
+        ("de", "Das ess|en ist gut.", "Essen", "Das Essen ist gut."),
+    ] {
+        let mut screen = spoken(language, &tapped.replace('|', ""), tapped);
+        let bar = screen.bar();
+        assert_eq!(bar[0].1, Kind::Typed);
+        screen.pick(word);
+        assert_eq!(screen.text.clone() + &screen.after, wanted);
+        assert!(screen.text.ends_with(word), "the cursor is behind it");
+    }
+}
+
+#[test]
+fn a_selected_word_can_be_swapped_too() {
+    let mut screen = Screen::new("en", CHAT);
+    let now = screen.typing.insert("I left it over their.");
+    screen.take(now);
+    let now = screen.typing.moved("I left it over ", "their", ".", false);
+    assert!(now.edits.is_empty());
+    assert!(screen.offered().contains(&"there".to_owned()));
+    let now = screen.typing.pick("there", Some("I left it over "));
+    let there = Edit::Commit {
+        text: "there".into(),
+    };
+    assert_eq!(now.edits, [there], "it takes the place of what is selected");
+}
+
+#[test]
+fn added_words_come_first_among_those_that_sound_alike() {
+    let mut screen = Screen::new("en", CHAT);
+    screen
+        .typing
+        .set_taught(vec!["Yappr".into(), "Sanity Ventures".into()]);
+    let now = screen.typing.insert("I use yapper every day");
+    screen.take(now);
+    screen.typing.moved("I use yap", "", "per every day", true);
+    assert_eq!(screen.offered()[1], "Yappr");
+    // They're right when typed, too.
+    screen.begin();
+    assert_eq!(screen.write("i like Yappr ").text, "I like Yappr ");
+}
+
+#[test]
+fn only_spoken_words_are_taken_for_heard_wrong() {
+    let screen = Screen::new("en", CHAT);
+    screen.typing.insert("Something else.");
+    let now = screen.typing.moved("I left it over th", "", "eir.", true);
+    assert!(now.edits.is_empty());
+    assert!(screen.offered().is_empty());
+    // Nor in a password.
+    let screen = Screen::new("en", 0x81);
+    screen.typing.insert("their");
+    screen.typing.moved("th", "", "eir", true);
+    assert!(screen.offered().is_empty());
+}
+
+#[test]
+fn typing_on_forgets_the_word_around_the_cursor() {
+    let mut screen = spoken("en", "over their", "over th|eir");
+    screen.write("x");
+    assert_eq!(screen.text.clone() + &screen.after, "over thxeir");
+    assert!(!screen.offered().contains(&"there".to_owned()));
+    let mut screen = spoken("en", "over their", "over th|eir");
+    // The field says that the cursor is elsewhere by now.
+    screen.text = "over the ".into();
+    let now = screen.typing.pick("there", Some(&screen.text));
+    assert!(now.edits.is_empty());
+}
+
+#[test]
+fn an_added_word_is_offered_though_it_was_unwanted_before() {
+    let mut screen = Screen::new("en", CHAT);
+    screen.typing.never_suggest("Hyprland");
+    screen.typing.set_taught(vec!["Hyprland".into()]);
+    screen.write("hyprl");
+    assert!(!screen.offered().contains(&"Hyprland".to_owned()));
+    screen.typing.allow("Hyprland");
+    screen.write("a");
+    assert!(screen.offered().contains(&"Hyprland".to_owned()));
+}
+
+#[test]
+fn words_that_are_read_late_still_count_for_what_was_typed() {
+    let dir = folder();
+    let typing = Typing::open(&dir);
+    let settings = KeyboardSettings {
+        languages: vec!["de".into(), "en".into()],
+        ..Default::default()
+    };
+    typing.begin(Field::from_android(CHAT, 0), &settings, "");
+    let now = typing.press(Press::Type("h".into(), None), Some(""), 0);
+    let mut lists = 0;
+    while let Some(list) = typing.needs() {
+        let file = format!("{}/words/{}", env!("CARGO_MANIFEST_DIR"), list.file());
+        typing.read(list, &std::fs::read_to_string(file).unwrap());
+        typing.set_taught(vec!["Hyprland".into()]);
+        let found = typing.suggestions();
+        assert_eq!(found.number, now.number, "after {}", list.file());
+        assert!(found.words.len() > 1);
+        lists += 1;
+    }
+    assert_eq!(lists, 4);
 }

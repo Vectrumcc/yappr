@@ -3,22 +3,31 @@ package io.github.johannso.yappr
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Intent
+import android.content.res.ColorStateList
+import android.content.res.Configuration
+import android.graphics.drawable.RippleDrawable
 import android.inputmethodservice.InputMethodService
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
 import android.os.SystemClock
-import android.view.HapticFeedbackConstants
+import android.view.Gravity
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.ExtractedTextRequest
+import android.view.inputmethod.InlineSuggestionsRequest
+import android.view.inputmethod.InlineSuggestionsResponse
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
+import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.Toast
+import androidx.annotation.RequiresApi
 import androidx.core.view.WindowCompat
 import kotlin.math.roundToInt
 
@@ -43,10 +52,17 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
   private var notice: String? = null
   private val clearNotice = Runnable { notice = null; render() }
 
+  /** Everything, with room beside the [root] when one hand types. */
+  private var frame: LinearLayout? = null
   private var root: LinearLayout? = null
   private var bar: BarView? = null
   private var keys: KeysView? = null
   private var emoji: EmojiView? = null
+  private var languages: LanguagePopup? = null
+  private val emojis by lazy { Emojis(this) }
+  /** While it's there, the keys write into it. */
+  private var search: EmojiSearch? = null
+  private var clips: ClipsView? = null
   private var look = Theme.dark
 
   /** The text field, as its app describes it. */
@@ -67,6 +83,8 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
     super.onCreate()
     dictation = Dictation(this, Phone.Place.KEYBOARD, ::render, ::say, ::type)
     Phone.open(this)
+    // Also while other apps are in front, for those who want to find it again.
+    getSystemService(ClipboardManager::class.java).addPrimaryClipChangedListener(copied)
   }
 
   // Views
@@ -82,8 +100,13 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
       clipChildren = false
       clipToPadding = false
     }
+    val frame = LinearLayout(this).apply {
+      setBackgroundColor(look.panel)
+      clipChildren = false
+      clipToPadding = false
+    }
     // Room for the gesture bar where the keyboard is drawn behind it.
-    root.setOnApplyWindowInsetsListener { view, insets ->
+    frame.setOnApplyWindowInsetsListener { view, insets ->
       val bottom = if (Build.VERSION.SDK_INT >= 30) {
         insets.getInsets(android.view.WindowInsets.Type.systemBars()).bottom
       } else {
@@ -95,25 +118,81 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
     bar = BarView(this, look, this).also { root.addView(it, LinearLayout.LayoutParams(-1, dp(48))) }
     keys = KeysView(this, look, this).also { root.addView(it, LinearLayout.LayoutParams(-1, -2)) }
     emoji = null
+    search = null
+    clips = null
     this.root = root
+    this.frame = frame
     window.window?.let {
       // Android's own buttons are drawn on the panel, too.
       WindowCompat.getInsetsController(it, it.decorView).isAppearanceLightNavigationBars =
         look === Theme.light
     }
+    bar?.fill(autofill)
     showKeys()
     render()
-    return root
+    return frame
+  }
+
+  private fun isLandscape() =
+    resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+
+  /** Puts the keys where a thumb reaches them, or lets them fill the screen. */
+  private fun arrange() {
+    val frame = frame ?: return
+    val root = root ?: return
+    val narrow = Feel.oneHanded && !isLandscape()
+    val wanted = if (!narrow) "whole" else if (Feel.left) "left" else "right"
+    if (frame.tag == wanted) return
+    frame.tag = wanted
+    frame.removeAllViews()
+    frame.addView(root, LinearLayout.LayoutParams(0, -2, if (narrow) 0.82f else 1f))
+    if (narrow) {
+      val side = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        gravity = Gravity.CENTER
+      }
+      val other = if (Feel.left) R.drawable.ic_keyboard_right else R.drawable.ic_keyboard_left
+      side.addView(sideButton(other, R.string.keyboard_other_hand) {
+        Typing.oneHanded(true, left = !Feel.left)
+      })
+      side.addView(sideButton(R.drawable.ic_keyboard_whole, R.string.keyboard_whole) {
+        Typing.oneHanded(false, Feel.left)
+      })
+      frame.addView(
+        side, if (Feel.left) 1 else 0, LinearLayout.LayoutParams(0, -1, 0.18f),
+      )
+    }
+  }
+
+  private fun sideButton(icon: Int, label: Int, onTap: () -> Unit) = ImageButton(this).apply {
+    setImageResource(icon)
+    imageTintList = ColorStateList.valueOf(look.ink2)
+    background = RippleDrawable(ColorStateList.valueOf(look.selected), null, null)
+    contentDescription = getString(label)
+    layoutParams = LinearLayout.LayoutParams(-1, dp(64))
+    setOnClickListener {
+      Feel.tap(it)
+      onTap()
+    }
   }
 
   /** The keys for this field, page and language. */
   private fun showKeys() {
     settings = Phone.keyboard
+    Feel.read(settings)
+    arrange()
     keys?.apply {
+      tools = KeysView.Tool.entries.filter {
+        when (it) {
+          KeysView.Tool.ONE_HAND -> !isLandscape()
+          KeysView.Tool.CLIPS -> Feel.clipboard
+          else -> true
+        }
+      }
       keys = Typing.keys(input, options, page)
-      glides = field.suggest
+      glides = field.suggest && search == null
       previews = !isPassword()
-      enter = enterIcon()
+      enter = if (search == null) enterIcon() else R.drawable.ic_keyboard_check
     }
   }
 
@@ -139,7 +218,7 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
     bar.show(
       phase, notice,
       canTalk = phase != Dictation.Phase.WRITING && !isPassword() && !dictation.needsApp(),
-      canPaste = clip() != null,
+      canPaste = clip() != null || Feel.clipboard,
     )
   }
 
@@ -178,8 +257,8 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
     super.onWindowShown()
     // Views that were made while it was hidden don't know about the gesture bar.
     // They would jump up with the first key.
-    root?.requestApplyInsets()
-    getSystemService(ClipboardManager::class.java).addPrimaryClipChangedListener(copied)
+    frame?.requestApplyInsets()
+    keep()
     setOnScreen(true)
     dictation.open()
     render()
@@ -204,6 +283,7 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
   }
 
   override fun onFinishInputView(finishing: Boolean) {
+    languages?.dismiss()
     asker.removeCallbacks(lookAgain)
     // Android's own way would finish the word here and now, before the last keys
     // have reached the field, and they would write it once more.
@@ -211,9 +291,36 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
     Typing.save()
   }
 
+  // Password managers
+
+  private var autofill: List<View> = emptyList()
+  /** Those for an earlier field may still be on their way. */
+  private var fills = 0
+
+  @RequiresApi(Build.VERSION_CODES.R)
+  override fun onCreateInlineSuggestionsRequest(more: Bundle): InlineSuggestionsRequest =
+    Autofill.request(this, Theme.of(this))
+
+  @RequiresApi(Build.VERSION_CODES.R)
+  override fun onInlineSuggestionsResponse(response: InlineSuggestionsResponse): Boolean {
+    val turn = ++fills
+    Autofill.show(this, response) { if (turn == fills) fill(it) }
+    return true
+  }
+
+  private fun fill(views: List<View>) {
+    autofill = views
+    bar?.fill(views)
+  }
+
+  override fun onFinishInput() {
+    super.onFinishInput()
+    fills += 1
+    fill(emptyList())
+  }
+
   override fun onWindowHidden() {
     super.onWindowHidden()
-    getSystemService(ClipboardManager::class.java).removePrimaryClipChangedListener(copied)
     setOnScreen(false)
     notice = null
     dictation.close()
@@ -248,7 +355,7 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
   override fun onTalk(view: View, event: MotionEvent): Boolean {
     when (event.actionMasked) {
       MotionEvent.ACTION_DOWN -> {
-        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+        Feel.tap(view)
         pressedAt = SystemClock.elapsedRealtime()
         began = dictation.phase != Dictation.Phase.RECORDING &&
           !dictation.justStopped(event.eventTime) && begin()
@@ -340,7 +447,7 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
           "compose" -> connection.setComposingText(edit.text, 1)
           "commit" -> connection.commitText(edit.text, 1)
           "finish" -> connection.finishComposingText()
-          "delete" -> connection.deleteSurroundingText(edit.count, 0)
+          "delete" -> connection.deleteSurroundingText(edit.count, edit.after)
           "backspace" -> deleteBackward(connection)
           "resume" -> connection.setComposingRegion(cursor - edit.count, cursor)
           else -> true
@@ -361,32 +468,45 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
     return done
   }
 
-  private fun suggested(words: List<Typing.Suggestion>) {
+  private fun suggested(found: List<Typing.Suggestion>) {
     val bar = bar ?: return
+    val words = found.mapNotNull {
+      if (it.kind != Typing.Kind.EMOJI) return@mapNotNull it
+      if (!Emojis.canDraw(it.text)) null else Typing.Suggestion(emojis.toned(it.text), it.kind)
+    }
     if (words.isEmpty() && bar.suggestions.isEmpty()) return
+    bar.answer()
     bar.suggestions = words
     render()
   }
 
-  override fun onType(text: String, x: Float, y: Float) =
+  override fun onType(text: String, x: Float, y: Float) {
+    search?.let { return it.type(text) }
     decide { _, before -> Typing.press(Typing.Press.TYPE, text, x, y, before) }
+  }
+
+  private fun typeEmoji(sign: String) {
+    // Nothing is remembered from a private tab.
+    if (!isPrivate()) emojis.used(sign)
+    decide { _, before -> Typing.press(Typing.Press.TYPE, sign, -1f, -1f, before) }
+  }
 
   override fun onKey(does: Typing.Does) {
+    val search = search
     when (does) {
       Typing.Does.SPACE -> {
-        press(Typing.Press.SPACE)
+        if (search != null) search.type(" ") else press(Typing.Press.SPACE)
         turnTo(0)
       }
-      Typing.Does.ENTER -> enterAction().let { action ->
+      Typing.Does.ENTER -> if (search != null) search.first() else enterAction().let { action ->
         press(Typing.Press.ENTER) { pressEnter(it, action) }
       }
-      Typing.Does.DELETE -> press(Typing.Press.DELETE)
+      Typing.Does.DELETE -> if (search != null) search.delete() else press(Typing.Press.DELETE)
       Typing.Does.SHIFT -> press(Typing.Press.SHIFT)
       Typing.Does.LETTERS -> turnTo(0)
       Typing.Does.SYMBOLS -> turnTo(1)
       Typing.Does.MORE_SYMBOLS -> turnTo(2)
-      // The answer comes with the settings, see [render].
-      Typing.Does.GLOBE -> Typing.nextLanguage()
+      Typing.Does.GLOBE -> chooseLanguage()
       Typing.Does.TYPE -> {}
     }
   }
@@ -394,10 +514,19 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
   private fun press(press: Typing.Press, then: ((InputConnection) -> Unit)? = null) =
     decide(then = then) { _, before -> Typing.press(press, "", -1f, -1f, before) }
 
+  private fun chooseLanguage() {
+    val keys = keys ?: return
+    languages?.dismiss()
+    // The answer comes with the settings, see [render].
+    languages = LanguagePopup(this, look, Typing.choices(), Typing::choose).apply { showOver(keys) }
+  }
+
   override fun onHoldGlobe() = showPicker()
 
   override fun onTool(tool: KeysView.Tool) = when (tool) {
     KeysView.Tool.EMOJI -> showEmoji(true)
+    KeysView.Tool.CLIPS -> showClips(true)
+    KeysView.Tool.ONE_HAND -> Typing.oneHanded(!Feel.oneHanded, Feel.left)
     KeysView.Tool.SWITCH -> switchKeyboard()
     KeysView.Tool.SETTINGS -> openApp(MainActivity.EXTRA_KEYBOARD)
   }
@@ -410,8 +539,69 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
 
   override fun onPick(word: String) = decide { _, before -> Typing.pick(word, before) }
 
-  override fun onCursor(by: Int) = decide(asks = false, then = { move(it, by) }) { _, _ ->
-    Typing.finish().takeIf { writing }
+  override fun onPickEmoji(sign: String) {
+    if (!isPrivate()) emojis.used(sign)
+    onPick(sign)
+  }
+
+  override fun onHold(word: String, typed: Boolean) {
+    val bar = bar ?: return
+    if (typed) {
+      bar.ask(getString(R.string.keyboard_add, word), getString(R.string.keyboard_add_yes)) {
+        Typing.teach(word)
+      }
+      return
+    }
+    val yes = getString(R.string.keyboard_never_yes)
+    bar.ask(getString(R.string.keyboard_never, word), yes) {
+      decide(asks = false) { _, _ -> Typing.neverSuggest(word) }
+      // The file has it at once, even if the keyboard is never closed properly.
+      Typing.save()
+    }
+  }
+
+  /** Where the text ended when a finger slid from delete, and [Typing.wordsBack]. */
+  private class Back(val end: Int, val words: List<Int>) {
+    var chosen = 0
+  }
+
+  /** Belongs to [asker]. */
+  private var back: Back? = null
+
+  /** Shows what goes away, so that nobody deletes too much. */
+  override fun onSelectWords(count: Int) {
+    if (search == null) selectWords(count)
+  }
+
+  private fun selectWords(count: Int) = decide(asks = false, then = { connection ->
+    val back = back ?: lookBack(connection).also { back = it }
+    back.chosen = if (count == 0) 0 else back.words.getOrNull(count - 1) ?: back.words.lastOrNull() ?: 0
+    if (back.end >= 0) connection.setSelection(back.end - back.chosen, back.end)
+  }) { _, _ -> Typing.finish() }
+
+  private fun lookBack(connection: InputConnection): Back {
+    // Android's news about the letter that was just deleted may still be on the way.
+    val now = connection.getExtractedText(ExtractedTextRequest(), 0)
+    val before = connection.getTextBeforeCursor(MOST_DELETED, 0)?.toString() ?: ""
+    return Back(now?.let { it.startOffset + it.selectionEnd } ?: cursor, Typing.wordsBack(before))
+  }
+
+  override fun onDeleteSelected() {
+    search?.let { return it.clear() }
+    deleteSelected()
+  }
+
+  private fun deleteSelected() = decide(asks = false, then = { connection ->
+    back?.takeIf { it.chosen > 0 }?.let {
+      if (it.end >= 0) connection.commitText("", 1)
+      else connection.deleteSurroundingText(it.chosen, 0)
+    }
+    back = null
+  }) { _, _ -> null }
+
+  override fun onCursor(by: Int) {
+    if (search != null) return
+    decide(asks = false, then = { move(it, by) }) { _, _ -> Typing.finish().takeIf { writing } }
   }
 
   private fun move(connection: InputConnection, by: Int) {
@@ -445,10 +635,12 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
   private val lookAgain = Runnable {
     val connection = currentInputConnection ?: return@Runnable
     val before = connection.getTextBeforeCursor(AROUND, 0)?.toString() ?: return@Runnable
-    val after = connection.getTextAfterCursor(1, 0)?.toString() ?: ""
+    val after = connection.getTextAfterCursor(AROUND, 0)?.toString() ?: ""
+    // Only a word is of interest, not a whole text.
+    val marked = if (selected) connection.getSelectedText(0)?.take(AROUND)?.toString() else null
     synchronized(one) {
       if (writing) connection.finishComposingText()
-      perform(connection, Typing.moved(before, after, resume = !selected && cursor >= 0))
+      perform(connection, Typing.moved(before, marked ?: "", after, resume = !selected && cursor >= 0))
     }
   }
 
@@ -491,24 +683,98 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
 
   // Tools
 
+  /** Instead of the bar, since both would take too much of the screen. */
+  private fun showSearch(show: Boolean) {
+    val root = root ?: return
+    if (!show && search == null) return
+    if (show) showEmoji(false)
+    search?.let(root::removeView)
+    search = if (!show) null else EmojiSearch(
+      this, look, emojis,
+      onFind = { query, found -> Typing.searchEmoji(this, query, found) },
+      onType = ::typeEmoji,
+      onClose = { showSearch(false) },
+    ).also { root.addView(it, 0, LinearLayout.LayoutParams(-1, -2)) }
+    bar?.visibility = if (show) View.GONE else View.VISIBLE
+    page = 0
+    showKeys()
+  }
+
   private fun showEmoji(show: Boolean) {
     val root = root ?: return
     val keys = keys ?: return
+    showSearch(false)
+    showClips(false)
     emoji?.let(root::removeView)
     emoji = null
     keys.visibility = if (show) View.GONE else View.VISIBLE
     if (!show) return
-    val height = keys.height.takeIf { it > 0 } ?: dp(212)
     emoji = EmojiView(
-      this, look, remember = !isPrivate(),
-      onType = { onType(it, -1f, -1f) },
+      this, look, emojis,
+      onType = ::typeEmoji,
       onDelete = { onKey(Typing.Does.DELETE) },
+      onSearch = { showSearch(true) },
       onBack = { showEmoji(false) },
-    ).also { root.addView(it, LinearLayout.LayoutParams(-1, height)) }
+    ).also { root.addView(it, LinearLayout.LayoutParams(-1, keysHeight(keys))) }
   }
 
   /** Someone copied something, so there may be a button to paste it now. */
-  private val copied = ClipboardManager.OnPrimaryClipChangedListener { render() }
+  private val copied = ClipboardManager.OnPrimaryClipChangedListener {
+    keep()
+    render()
+  }
+
+  /** The time of the last clip that was looked at. */
+  private var kept = 0L
+  /** It wasn't one to keep. */
+  private var hidden = false
+
+  /** Keeps what was copied, if someone wants that. Otherwise nobody reads it. */
+  private fun keep() {
+    Feel.read(Phone.keyboard)
+    val about = clip() ?: return
+    if (!Feel.clipboard || about.timestamp == kept) return
+    kept = about.timestamp
+    val sensitive = about.extras?.getBoolean(
+      if (Build.VERSION.SDK_INT >= 33) ClipDescription.EXTRA_IS_SENSITIVE
+      else "android.content.extra.IS_SENSITIVE",
+    ) == true
+    // Nor what is copied in a private tab.
+    hidden = sensitive || onScreen && isPrivate() ||
+      !(copiedText()?.let { Typing.copied(it, about.timestamp) } ?: false)
+  }
+
+  private fun copiedText() = getSystemService(ClipboardManager::class.java)
+    .primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()
+
+  private fun showClips(show: Boolean) {
+    val root = root ?: return
+    val keys = keys ?: return
+    if (!show && clips == null) return
+    if (show) showEmoji(false)
+    clips?.let(root::removeView)
+    clips = null
+    keys.visibility = if (show) View.GONE else View.VISIBLE
+    if (!show) return
+    keep()
+    clips = ClipsView(
+      this, look,
+      hidden = { hidden && clip() != null },
+      onPaste = ::paste,
+      onPasteHidden = { copiedText()?.let(::paste) },
+      onDelete = ::forgetCopied,
+      onBack = { showClips(false) },
+    ).also { root.addView(it, LinearLayout.LayoutParams(-1, keysHeight(keys))) }
+  }
+
+  /** Whoever deletes it here doesn't want to find it on the clipboard. */
+  private fun forgetCopied(clip: Typing.Clip) {
+    if (Build.VERSION.SDK_INT >= 28 && copiedText() == clip.text) {
+      getSystemService(ClipboardManager::class.java).clearPrimaryClip()
+    }
+  }
+
+  private fun keysHeight(keys: View) = keys.height.takeIf { it > 0 } ?: dp(212)
 
   /** Whether there is a text to paste, without looking at it. */
   private fun clip(): ClipDescription? {
@@ -520,9 +786,11 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
   }
 
   override fun onPaste() {
-    val clip = getSystemService(ClipboardManager::class.java).primaryClip ?: return
-    val text = clip.getItemAt(0)?.coerceToText(this)?.toString()
-    if (text.isNullOrEmpty()) return
+    if (Feel.clipboard) showClips(true) else copiedText()?.let(::paste)
+  }
+
+  private fun paste(text: String) {
+    if (text.isEmpty()) return
     decide(asks = false, then = { it.commitText(text, 1) }) { _, _ -> Typing.finish() }
   }
 
@@ -551,8 +819,10 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
   companion object {
     /** Shorter than this is a tap. */
     private const val TAP = 350L
-    /** How much text before the cursor Rust gets to see. */
+    /** How much text on each side of the cursor Rust gets to see. */
     private const val AROUND = 64
+    /** So much can go away in one slide. */
+    private const val MOST_DELETED = 1000
     /** After that, it's not offered any more. */
     private const val CLIP_IS_NEW = 5 * 60 * 1000L
 

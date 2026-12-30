@@ -19,10 +19,11 @@ use yappr_dots::{Colours, Scene, Small};
 use yappr_phone::{
     Phone, Place, To,
     typing::{
-        Press, Typing,
+        Hand, List, Press, Typing,
         field::Field,
         keys,
-        layout::{Language, Page, Point},
+        layout::{Page, Point},
+        words_back,
     },
 };
 
@@ -278,7 +279,7 @@ fn points(env: &JNIEnv, flat: &JFloatArray) -> Option<Vec<Point>> {
     let length = env.get_array_length(flat).ok()?;
     let mut values = vec![0.; usize::try_from(length).ok()?];
     env.get_float_array_region(flat, 0, &mut values).ok()?;
-    Some(values.chunks_exact(2).map(|p| (p[0], p[1])).collect())
+    Some(values.as_chunks().0.iter().map(|&[x, y]| (x, y)).collect())
 }
 
 /// What the phone speaks, such as `de-DE,en-US`. Only counts until someone
@@ -302,12 +303,39 @@ pub extern "system" fn Java_io_github_johannso_yappr_Typing_nativeSpeak<'l>(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_io_github_johannso_yappr_Typing_nativeNextLanguage<'l>(
+pub extern "system" fn Java_io_github_johannso_yappr_Typing_nativeChoices<'l>(
+    env: JNIEnv<'l>,
+    _: JClass<'l>,
+) -> jstring {
+    let choices = phone().map(|p| p.snapshot().settings.keyboard.choices());
+    json(&env, choices)
+}
+
+/// `code` is that of a choice.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_johannso_yappr_Typing_nativeChoose<'l>(
+    mut env: JNIEnv<'l>,
+    _: JClass<'l>,
+    code: JString<'l>,
+) {
+    if let (Some(phone), Some(code)) = (phone(), text(&mut env, &code)) {
+        phone.change_settings(|s| s.keyboard.choose(&code));
+    }
+}
+
+/// The keys get narrow for one thumb, or wide again.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_johannso_yappr_Typing_nativeOneHanded<'l>(
     _: JNIEnv<'l>,
     _: JClass<'l>,
+    on: jboolean,
+    left: jboolean,
 ) {
     if let Some(phone) = phone() {
-        phone.change_settings(|s| s.keyboard.next());
+        phone.change_settings(|s| {
+            s.keyboard.one_handed = on != 0;
+            s.keyboard.hand = if left == 0 { Hand::Right } else { Hand::Left };
+        });
     }
 }
 
@@ -357,29 +385,47 @@ pub extern "system" fn Java_io_github_johannso_yappr_Typing_nativeBegin<'l>(
     json(&env, now)
 }
 
-/// The language whose list of words is missing, or null.
+/// The file with a list that is missing to suggest words, or to look for emoji.
+/// Null if there is none.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_io_github_johannso_yappr_Typing_nativeNeedsWords<'l>(
+pub extern "system" fn Java_io_github_johannso_yappr_Typing_nativeNeeds<'l>(
     env: JNIEnv<'l>,
     _: JClass<'l>,
+    emoji: jboolean,
 ) -> jstring {
-    let language = typing().and_then(Typing::needs_words);
-    string(&env, language.map(|l| l.code().to_owned()))
+    let list = typing().and_then(|t| {
+        if emoji == 0 {
+            t.needs()
+        } else {
+            t.needs_emoji()
+        }
+    });
+    string(&env, list.map(List::file))
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_io_github_johannso_yappr_Typing_nativeWords<'l>(
+pub extern "system" fn Java_io_github_johannso_yappr_Typing_nativeRead<'l>(
     mut env: JNIEnv<'l>,
     _: JClass<'l>,
-    language: JString<'l>,
+    file: JString<'l>,
     list: JByteArray<'l>,
 ) {
-    let language = text(&mut env, &language).and_then(|l| Language::from_code(&l));
-    let list = env.convert_byte_array(&list).ok();
-    let list = list.and_then(|l| String::from_utf8(l).ok());
-    if let (Some(typing), Some(language), Some(list)) = (typing(), language, list) {
-        typing.read_words(language, &list);
+    let file = text(&mut env, &file).and_then(|f| List::from_file(&f));
+    // If that fails it's an empty one, or the keyboard would ask forever.
+    let list = env.convert_byte_array(&list).unwrap_or_default();
+    if let (Some(typing), Some(file)) = (typing(), file) {
+        typing.read(file, &String::from_utf8_lossy(&list));
     }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_johannso_yappr_Typing_nativeSearchEmoji<'l>(
+    mut env: JNIEnv<'l>,
+    _: JClass<'l>,
+    query: JString<'l>,
+) -> jstring {
+    let query = text(&mut env, &query);
+    json(&env, typing().zip(query).map(|(t, q)| t.search_emoji(&q)))
 }
 
 /// `what` is the same number as in `Typing.kt`. A place below 0 is none. The
@@ -463,14 +509,16 @@ pub extern "system" fn Java_io_github_johannso_yappr_Typing_nativeMoved<'l>(
     mut env: JNIEnv<'l>,
     _: JClass<'l>,
     before: JString<'l>,
+    selected: JString<'l>,
     after: JString<'l>,
     resume: jboolean,
 ) -> jstring {
     let before = text(&mut env, &before).unwrap_or_default();
+    let selected = text(&mut env, &selected).unwrap_or_default();
     let after = text(&mut env, &after).unwrap_or_default();
     json(
         &env,
-        typing().map(|t| t.moved(&before, &after, resume != 0)),
+        typing().map(|t| t.moved(&before, &selected, &after, resume != 0)),
     )
 }
 
@@ -497,5 +545,93 @@ pub extern "system" fn Java_io_github_johannso_yappr_Typing_nativeSave<'l>(
 ) {
     if let Some(typing) = typing() {
         typing.save();
+    }
+}
+
+/// For the words before the cursor, how many characters to delete for one, for
+/// two and so on.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_johannso_yappr_Typing_nativeWordsBack<'l>(
+    mut env: JNIEnv<'l>,
+    _: JClass<'l>,
+    before: JString<'l>,
+) -> jstring {
+    let before = text(&mut env, &before);
+    json(&env, before.map(|b| words_back(&b)))
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_johannso_yappr_Typing_nativeNeverSuggest<'l>(
+    mut env: JNIEnv<'l>,
+    _: JClass<'l>,
+    word: JString<'l>,
+) -> jstring {
+    let word = text(&mut env, &word);
+    json(&env, typing().zip(word).map(|(t, w)| t.never_suggest(&w)))
+}
+
+/// Adds a word, here and on the computers. It waits for the disk.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_johannso_yappr_Typing_nativeTeach<'l>(
+    mut env: JNIEnv<'l>,
+    _: JClass<'l>,
+    word: JString<'l>,
+) {
+    if let (Some(phone), Some(word)) = (phone(), text(&mut env, &word)) {
+        crate::add_word(phone, &word);
+    }
+}
+
+/// Whether what was copied is kept at all.
+fn keeps_clips() -> Option<&'static Typing> {
+    let on = phone()?.snapshot().settings.keyboard.clipboard;
+    typing().filter(|_| on)
+}
+
+/// `now` is the time in milliseconds. False if it isn't kept.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_johannso_yappr_Typing_nativeCopied<'l>(
+    mut env: JNIEnv<'l>,
+    _: JClass<'l>,
+    copied: JString<'l>,
+    now: jlong,
+) -> jboolean {
+    let copied = text(&mut env, &copied);
+    let kept = keeps_clips()
+        .zip(copied)
+        .is_some_and(|(t, c)| t.copied(&c, now.unsigned_abs()));
+    kept.into()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_johannso_yappr_Typing_nativeClips<'l>(
+    env: JNIEnv<'l>,
+    _: JClass<'l>,
+    now: jlong,
+) -> jstring {
+    json(&env, keeps_clips().map(|t| t.clips(now.unsigned_abs())))
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_johannso_yappr_Typing_nativePinClip<'l>(
+    mut env: JNIEnv<'l>,
+    _: JClass<'l>,
+    clip: JString<'l>,
+    on: jboolean,
+    now: jlong,
+) {
+    if let Some((typing, clip)) = typing().zip(text(&mut env, &clip)) {
+        typing.pin_clip(&clip, on != 0, now.unsigned_abs());
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_johannso_yappr_Typing_nativeDeleteClip<'l>(
+    mut env: JNIEnv<'l>,
+    _: JClass<'l>,
+    clip: JString<'l>,
+) {
+    if let Some((typing, clip)) = typing().zip(text(&mut env, &clip)) {
+        typing.delete_clip(&clip);
     }
 }

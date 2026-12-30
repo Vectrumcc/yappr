@@ -45,6 +45,11 @@ pub trait Host: Send + Sync + 'static {
     /// Audio is coming in, so load the model.
     fn prepare(&self);
     fn manage(&self, what: Manage);
+    /// Spells a text for a phone the way this computer's words are. Another
+    /// computer does that itself, with its own.
+    fn spell(&self, text: String) -> String {
+        text
+    }
     /// Puts text at the cursor, for a client that may do that.
     fn insert(&self, text: String, answer: InsertAnswer);
     /// Someone paired, connected or left.
@@ -522,7 +527,13 @@ impl Session {
                     // Cancelled ones are already gone from the list.
                     if self.jobs.remove(&id).is_some() {
                         let reply = match answer {
-                            Ok(text) => ToClient::Text { id, text },
+                            Ok(text) => {
+                                let phone = self.shared.clients.is_phone(&self.client);
+                                let text = text.map(|text| {
+                                    if phone { self.shared.host.spell(text) } else { text }
+                                });
+                                ToClient::Text { id, text }
+                            }
                             Err(problem) => ToClient::Failed { id, problem },
                         };
                         send(&mut socket, &reply).await?;
@@ -545,6 +556,10 @@ impl Session {
         let mut status = status.clone();
         if status.typing == Typing::Allowed && !self.shared.clients.may_type(&self.client) {
             status.typing = Typing::NotAllowed;
+        }
+        // Names say something about people. Only a keyboard needs them.
+        if !self.shared.clients.is_phone(&self.client) {
+            status.words = None;
         }
         ToClient::Status(Box::new(status))
     }

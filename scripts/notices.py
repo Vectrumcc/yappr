@@ -139,7 +139,7 @@ parts += [
     """The words and how common they are come from Android's keyboard, LatinIME,
 Copyright (c) 2008, The Android Open Source Project. They are under the Apache licence 2.0, which is
 further down. Includes dictionaries © Lexiteria LLC, used by permission. `scripts/words.py` changes them: it leaves some out and adds a few.""",
-    "The emoji and their order are from Unicode.",
+    "The emoji, their order and their names are from Unicode.",
     clean((words / "LICENSE-emoji.txt").read_text()),
     "## Test recording",
     """`assets/speech/jfk.wav` is from John F. Kennedy's inaugural address of 1961.

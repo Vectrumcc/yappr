@@ -40,7 +40,7 @@ use semver::Version;
 use std::{
     collections::{HashMap, HashSet},
     sync::{
-        Arc, Mutex, MutexGuard, PoisonError, RwLock,
+        Arc, Mutex, MutexGuard, PoisonError, RwLock, Weak,
         mpsc::{Receiver, RecvTimeoutError, Sender, channel},
     },
     time::{Duration, Instant},
@@ -546,6 +546,8 @@ struct Current {
 struct Door {
     worker: Worker,
     events: Mutex<Sender<Event>>,
+    /// It holds the server, which holds this.
+    outside: Weak<Outside>,
 }
 
 impl Host for Door {
@@ -557,6 +559,14 @@ impl Host for Door {
     }
     fn manage(&self, what: Manage) {
         let _ = lock(&self.events).send(Event::Managed(what));
+    }
+    fn spell(&self, text: String) -> String {
+        let Some(outside) = self.outside.upgrade() else {
+            return text;
+        };
+        let view = outside.view.read();
+        let view = view.unwrap_or_else(PoisonError::into_inner).clone();
+        vocab::apply_only_terms(&view.settings.vocabulary, text)
     }
     fn insert(&self, text: String, answer: InsertAnswer) {
         let _ = lock(&self.events).send(Event::InsertHere(text, answer));
@@ -723,6 +733,8 @@ impl Hub {
             update: self.updating.tell(),
             // Each client is told whether that includes it.
             typing: Typing::Allowed,
+            // Only phones get them.
+            words: Some(v.settings.vocabulary.shared()),
         };
         self.status.send_if_modified(|s| {
             let changed = *s != status;
@@ -1541,6 +1553,7 @@ impl Hub {
             let door = Arc::new(Door {
                 worker: self.worker.clone(),
                 events: Mutex::new(self.events.clone()),
+                outside: Arc::downgrade(&self.outside),
             });
             let started = self.runtime.block_on(Server::start(
                 self.identity.clone(),
@@ -1622,6 +1635,12 @@ impl Hub {
                 if let Err(e) = self.delete(&model) {
                     log::warn!("{e:#}");
                 }
+            }
+            Manage::Teach { word } => {
+                self.change(Box::new(move |s| s.vocabulary.teach(&word)));
+            }
+            Manage::Unteach { word } => {
+                self.change(Box::new(move |s| s.vocabulary.unteach(&word)));
             }
             Manage::Update { version } => self.update_to(&version),
             Manage::Unknown => {}

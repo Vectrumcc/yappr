@@ -352,16 +352,33 @@ them on:
 - The keyboard has letters like any other, and a microphone above them. Tap it to
   speak and again when you're done, or hold it. You can go on typing meanwhile.
 
-**The keyboard** knows English and German. It suggests words, corrects slips when
-you press space, and writes words you glide over the letters. Delete straight
-after a correction brings back what you typed. Hold a key for accents and digits,
-and slide on the space bar to move the cursor. Hold enter for emoji, your other
-keyboard and the settings. After copying something, a button to paste it is above
-the keys while there is nothing to suggest.
+**The keyboard** knows English and German, also mixed. It suggests words and emoji,
+corrects slips when you press space, and writes words you glide over the letters.
+
+- Delete straight after a correction brings back what you typed. Slide from
+  delete to the left to remove whole words.
+- Tap the globe to choose English, German or both, for typing and for speaking.
+  Hold it for your other keyboards.
+- Hold a key for accents and digits, and slide on the space bar to move the cursor.
+- Hold enter for emoji, your other keyboard, typing with one hand and the settings.
+- Hold a suggestion to never see it again.
+- Was something heard wrong? Tap into the word, and those that sound like it are
+  above the keys.
+- Your password manager's suggestions are above the keys too, from Android 11 on.
+- After copying something, a button to paste it is above the keys while there is
+  nothing to suggest.
+
+Under Settings, Keyboard there are also shortcuts, such as "mfg" for a whole
+greeting, the height of the keys and how they vibrate. If you turn on "Keep what I
+copy", the keyboard keeps it for an hour, or until you delete it if you pin it.
 
 It learns your own words, and which one you use next. That stays on the phone. It
-never learns from passwords, addresses, private tabs or dictations. Under Settings,
-Keyboard you can turn that off, or let it forget everything.
+never learns from passwords, addresses, private tabs or dictations. You can turn
+that off, or let it forget everything.
+
+**Your words** are names and others that you add yourself: under Settings, Keyboard,
+or by holding a word you just typed. Only these are shared. Your computers spell
+them right when you speak, and the phone knows those of your computers.
 
 If no computer is on, the recording stays in the phone's History with "Try
 again". Away from home it works through a VPN. The app doesn't update itself:
@@ -393,7 +410,7 @@ The old settings file stays as it is, with a copy beside it that ends in
 for `yappr --toggle` and `yappr --cancel` keep working.
 
 The vocabulary still applies to everything you dictate, but it has no page yet.
-Edit it in the [settings file](#settings-file).
+Edit it in the [settings file](#settings-file), or add words on a paired phone.
 
 Your old model files stay in `~/.local/share/yappr/models`. The new Yappr can't
 use them, so you can delete those folders to save space.

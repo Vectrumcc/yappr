@@ -3,13 +3,11 @@ package io.github.johannso.yappr
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.res.ColorStateList
-import android.graphics.Paint
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
-import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -17,23 +15,22 @@ import android.widget.BaseAdapter
 import android.widget.GridView
 import android.widget.ImageButton
 import android.widget.LinearLayout
+import android.widget.PopupWindow
 import android.widget.TextView
 import kotlin.math.roundToInt
 
-/** Emoji where the keys were. They come from `crates/yappr-phone/words`. */
+/** Emoji where the keys were. */
 @SuppressLint("ViewConstructor")
 class EmojiView(
   context: Context,
   private val look: Theme,
-  /** Nothing is remembered from a private tab. */
-  private val remember: Boolean,
+  private val emojis: Emojis,
   private val onType: (String) -> Unit,
   private val onDelete: () -> Unit,
+  private val onSearch: () -> Unit,
   private val onBack: () -> Unit,
 ) : LinearLayout(context) {
   private val main = Handler(Looper.getMainLooper())
-  private val saved = context.getSharedPreferences("emoji", Context.MODE_PRIVATE)
-  private val groups = all(context)
   private var shown: List<String> = emptyList()
   private val tabs = mutableListOf<View>()
 
@@ -56,13 +53,19 @@ class EmojiView(
         height = dp(44)
         background = pressed()
         setOnClickListener {
-          it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-          val sign = (it as TextView).text.toString()
-          used(sign)
-          onType(sign)
+          Feel.tap(it)
+          onType((it as TextView).text.toString())
         }
       }
-      view.text = shown[at]
+      val sign = shown[at]
+      view.text = emojis.toned(sign)
+      val colours = emojis.colours(sign)
+      if (colours.isEmpty()) {
+        view.setOnLongClickListener(null)
+        view.isLongClickable = false
+      } else {
+        view.setOnLongClickListener { showColours(it, colours); true }
+      }
       return view
     }
   }
@@ -75,12 +78,42 @@ class EmojiView(
     GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(look.ink) },
   )
 
-  private fun recent() = saved.getString("recent", "").orEmpty().split(' ').filter { it.isNotEmpty() }
+  private var popup: PopupWindow? = null
 
-  private fun used(sign: String) {
-    if (!remember) return
-    val recent = (listOf(sign) + recent().filter { it != sign }).take(MOST_RECENT)
-    saved.edit().putString("recent", recent.joinToString(" ")).apply()
+  /** The colours of skin above an emoji. */
+  private fun showColours(over: View, colours: List<String>) {
+    val cell = minOf(dp(48), (width - dp(16)) / colours.size)
+    val row = LinearLayout(context).apply {
+      setPadding(dp(4), dp(4), dp(4), dp(4))
+      background = GradientDrawable().apply {
+        cornerRadius = dp(14).toFloat()
+        setColor(look.float)
+      }
+    }
+    val popup = PopupWindow(row, cell * colours.size + dp(8), dp(56), true)
+    colours.forEachIndexed { at, sign ->
+      val view = TextView(context).apply {
+        text = sign
+        textSize = 25f
+        gravity = Gravity.CENTER
+        background = pressed()
+        setOnClickListener {
+          Feel.tap(it)
+          emojis.choose(at)
+          popup.dismiss()
+          signs.notifyDataSetChanged()
+          onType(sign)
+        }
+      }
+      row.addView(view, LayoutParams(cell, dp(48)))
+    }
+    this.popup = popup
+    val place = IntArray(2).also(over::getLocationInWindow)
+    val left = place[0] + over.width / 2 - popup.width / 2
+    popup.showAtLocation(
+      this, Gravity.NO_GRAVITY,
+      left.coerceIn(dp(4), maxOf(dp(4), width - popup.width - dp(4))), place[1] - dp(56),
+    )
   }
 
   init {
@@ -101,13 +134,12 @@ class EmojiView(
       },
       LayoutParams(dp(52), dp(44)),
     )
-    val recent = ImageButton(context).apply {
-      setImageResource(R.drawable.ic_keyboard_recent)
-      imageTintList = ColorStateList.valueOf(look.ink2)
-      contentDescription = context.getString(R.string.keyboard_recent)
-    }
-    tab(row, recent) { recent() }
-    groups.forEach { (name, signs) ->
+    val search = icon(R.drawable.ic_keyboard_search, R.string.keyboard_find_emoji)
+    search.background = pressed()
+    search.setOnClickListener { onSearch() }
+    row.addView(search, LayoutParams(0, dp(44), 1f))
+    tab(row, icon(R.drawable.ic_keyboard_recent, R.string.keyboard_recent)) { emojis.recent() }
+    emojis.groups.forEach { (name, signs) ->
       val first = TextView(context).apply {
         text = signs.first()
         textSize = 17f
@@ -119,7 +151,13 @@ class EmojiView(
     }
     row.addView(delete(), LayoutParams(dp(48), dp(44)))
     addView(row, LayoutParams(-1, dp(46)))
-    tabs[if (recent().isEmpty()) 1 else 0].performClick()
+    tabs[if (emojis.recent().isEmpty()) 1 else 0].performClick()
+  }
+
+  private fun icon(icon: Int, label: Int) = ImageButton(context).apply {
+    setImageResource(icon)
+    imageTintList = ColorStateList.valueOf(look.ink2)
+    contentDescription = context.getString(label)
   }
 
   private fun tab(row: LinearLayout, tab: View, signs: () -> List<String>) {
@@ -151,7 +189,7 @@ class EmojiView(
     setOnTouchListener { view, event ->
       when (event.actionMasked) {
         MotionEvent.ACTION_DOWN -> {
-          view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+          Feel.tap(view)
           onDelete()
           main.postDelayed(repeat, 400)
         }
@@ -170,25 +208,7 @@ class EmojiView(
 
   override fun onDetachedFromWindow() {
     main.removeCallbacks(repeat)
+    popup?.dismiss()
     super.onDetachedFromWindow()
-  }
-
-  private companion object {
-    const val MOST_RECENT = 40
-    private var known: List<Pair<String, List<String>>>? = null
-
-    /** Those this phone can draw, by group. */
-    fun all(context: Context): List<Pair<String, List<String>>> = known ?: run {
-      val paint = Paint()
-      val groups = mutableListOf<Pair<String, MutableList<String>>>()
-      context.assets.open("emoji.txt").bufferedReader().forEachLine { line ->
-        if (line.startsWith("# ")) {
-          groups += line.substring(2) to mutableListOf()
-        } else if (paint.hasGlyph(line)) {
-          groups.lastOrNull()?.second?.add(line)
-        }
-      }
-      groups.filter { it.second.isNotEmpty() }.also { known = it }
-    }
   }
 }

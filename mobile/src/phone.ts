@@ -15,13 +15,27 @@ export type Link =
   | "wrong-computer";
 
 export interface Keyboard {
-  /** With both there is a globe to change between them. */
+  /** With both there is a globe to choose one or both. */
   languages: string[];
   /** The one on the keys. Only the keyboard changes it. */
   language: string | null;
+  /** Both count, whichever is on the keys. Only the keyboard changes it. */
+  together: boolean;
   correct: boolean;
   learn: boolean;
   number_row: boolean;
+  /** Suggest one that fits the word. */
+  emoji: boolean;
+  size: "small" | "normal" | "large";
+  vibration: "off" | "phone" | "light" | "strong";
+  /** Keep what was copied, for a while. */
+  clipboard: boolean;
+  shortcuts: Shortcut[];
+}
+
+export interface Shortcut {
+  from: string;
+  to: string;
 }
 
 export interface Settings {
@@ -66,6 +80,13 @@ export interface Entry {
   busy: boolean;
 }
 
+/** One that someone added on purpose. */
+export interface Word {
+  text: string;
+  /** The ids of those that know it. */
+  computers: string[];
+}
+
 export type PairProblem =
   | "not-a-code"
   | "unreachable"
@@ -86,6 +107,9 @@ export const remove = (id: number) => invoke<void>("delete", { id });
 export const clearHistory = () => invoke<void>("clear_history");
 /** What the keyboard learned from typing. */
 export const forgetWords = () => invoke<void>("forget_words");
+/** Shows it to the computers, too. False if it can't be a word. */
+export const teach = (word: string) => invoke<boolean>("teach", { word });
+export const unteach = (word: string) => invoke<void>("unteach", { word });
 export const levels = () =>
   invoke<{ count: number; levels: number[] }>("levels");
 
@@ -108,15 +132,19 @@ export const useSnapshot = (): Snapshot | null => {
   return snapshot;
 };
 
-export const useHistory = (): Entry[] | null => {
-  const [entries, setEntries] = useState<Entry[] | null>(null);
+/** What `command` answers, again after each event of this type. */
+const useList = <T,>(command: string, type: string): T[] | null => {
+  const [all, setAll] = useState<T[] | null>(null);
   useEffect(() => {
-    const read = () => void invoke<Entry[]>("history").then(setEntries);
+    const read = () => void invoke<T[]>(command).then(setAll);
     const stop = listen<Event>("phone", ({ payload }) => {
-      if (payload.type === "history") read();
+      if (payload.type === type) read();
     });
     void stop.then(read);
     return () => void stop.then((f) => f());
-  }, []);
-  return entries;
+  }, [command, type]);
+  return all;
 };
+
+export const useHistory = () => useList<Entry>("history", "history");
+export const useWords = () => useList<Word>("words", "words");

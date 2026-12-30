@@ -257,3 +257,40 @@ fn one_of_two_computers_types_and_the_other_helps_out() {
         assert!(!computer.log().contains("Words from"));
     }
 }
+
+#[test]
+fn a_word_added_on_either_side_is_known_on_both() {
+    let mut desktop = Computer::new("desktop").with_model();
+    desktop.change_settings(&format!(
+        "[computers]\nshare = true\nport = {}\n\n[vocabulary]\nterms = [\"Hyprland\"]",
+        free_port()
+    ));
+    desktop.start();
+    let pocket = Pocket::new(&desktop);
+    let phone = &pocket.phone;
+    // Nobody is there yet, so it waits.
+    assert!(phone.teach("Dessktop"));
+    pocket.pair(&desktop);
+    let words = || -> Vec<_> { phone.words().into_iter().map(|w| w.text).collect() };
+    until("both words on both", 10., || {
+        let all = phone.words();
+        (all.len() == 2 && all.iter().all(|w| w.computers.len() == 1)).then_some(())
+    });
+    assert_eq!(words(), ["Dessktop", "Hyprland"]);
+
+    let id = pocket.dictate(To::Phone);
+    let text = pocket.event("the text", |e| match e {
+        Event::Text { id: i, text, .. } if *i == id => Some(text.clone()),
+        _ => None,
+    });
+    assert_eq!(text, "Words from Dessktop.");
+    phone.typed(id);
+
+    phone.unteach("Hyprland");
+    assert_eq!(words(), ["Dessktop"]);
+    let settings = || fs::read_to_string(desktop.paths().settings()).unwrap();
+    until("the computer to forget it", 10., || {
+        (!settings().contains("Hyprland")).then_some(())
+    });
+    assert!(settings().contains("Dessktop"));
+}

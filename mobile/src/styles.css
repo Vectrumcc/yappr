@@ -212,6 +212,11 @@ nav i {
   padding: 0 10px;
   margin-top: 8px;
 }
+.soft + .rows,
+.soft + .paste,
+.paste + .rows {
+  margin-top: 12px;
+}
 .row {
   display: flex;
   align-items: center;
@@ -402,6 +407,9 @@ textarea.input {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.where.few button {
+  flex-basis: 0;
 }
 .where small {
   font-size: 13px;
@@ -641,6 +649,11 @@ textarea.input {
 }
 .dialog .choices {
   justify-content: flex-end;
+}
+.dialog .fields {
+  display: grid;
+  gap: 10px;
+  margin: 18px 0 22px;
 }
 .toast {
   position: fixed;

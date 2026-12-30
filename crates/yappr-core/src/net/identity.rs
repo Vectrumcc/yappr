@@ -118,6 +118,12 @@ impl Clients {
         }
     }
 
+    pub fn is_phone(&self, id: &str) -> bool {
+        self.list()
+            .iter()
+            .any(|c| c.id == id && c.kind == Kind::Phone)
+    }
+
     pub fn may_type(&self, id: &str) -> bool {
         self.0.lock().iter().any(|c| c.id == id && c.may_type)
     }

@@ -1,6 +1,9 @@
 //! Everything the user can choose, in one TOML file.
 
-use crate::paths::{Paths, write_private};
+use crate::{
+    net::protocol::{WORDS_AT_MOST, clean_word},
+    paths::{Paths, write_private},
+};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::{fs, path::Path};
@@ -159,6 +162,33 @@ impl Default for Vocabulary {
             max_error_ratio: 0.25,
             min_term_chars: 5,
         }
+    }
+}
+
+impl Vocabulary {
+    /// What paired phones get to see.
+    pub fn shared(&self) -> Vec<String> {
+        let fine = |t: &&String| clean_word(t).is_some_and(|c| c == **t);
+        let terms = self.terms.iter().filter(fine);
+        terms.take(WORDS_AT_MOST).cloned().collect()
+    }
+
+    /// A phone added a word. In another spelling it takes the place of the old one.
+    pub fn teach(&mut self, word: &str) {
+        let Some(word) = clean_word(word) else {
+            return;
+        };
+        let small = word.to_lowercase();
+        let full = self.terms.len() >= WORDS_AT_MOST;
+        match self.terms.iter_mut().find(|t| t.to_lowercase() == small) {
+            Some(term) => *term = word,
+            None if !full => self.terms.push(word),
+            None => log::warn!("there are too many words for another one"),
+        }
+    }
+
+    pub fn unteach(&mut self, word: &str) {
+        self.terms.retain(|t| t != word);
     }
 }
 

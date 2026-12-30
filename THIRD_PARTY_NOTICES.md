@@ -528,7 +528,7 @@ Copyright (c) 2008, The Android Open Source Project. They are under the Apache l
 further down. Includes dictionaries © Lexiteria LLC, used by permission. `scripts/words.py` changes
 them: it leaves some out and adds a few.
 
-The emoji and their order are from Unicode.
+The emoji, their order and their names are from Unicode.
 
 UNICODE LICENSE V3
 
