@@ -1,13 +1,22 @@
-# Checks the phone app with every change to it. For a tag such as v1.1.0 it
-# also builds and signs the APK and puts it into the release, which stays a
-# draft until someone publishes it. docs/releasing.md explains the key.
+# Checks the phone app with every pull request that changes it, and again on
+# main. For a tag such as v1.1.0 it also builds and signs the APK and puts it
+# into the release, which stays a draft until someone publishes it.
+# docs/releasing.md explains the key.
 
 name: android
 
 on:
   push:
-    branches: ["**"]
+    branches: [main]
     tags: ["v*"]
+    paths:
+      - "mobile/**"
+      - "crates/yappr-dots/**"
+      - "crates/yappr-link/**"
+      - "crates/yappr-phone/**"
+      - "assets/**"
+      - ".github/workflows/android.yml"
+  pull_request:
     paths:
       - "mobile/**"
       - "crates/yappr-dots/**"
