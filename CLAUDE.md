@@ -27,6 +27,7 @@ scripts/package.sh                        # dist/yappr-<version>-x86_64-linux.ta
 scripts/packages.sh                       # .deb, .rpm, Arch and AppImage from that, needs nfpm
 scripts/notices.py                        # after changing a dependency
 scripts/words.py                          # word lists and emoji of the phone's keyboard
+cargo run --release -p yappr-phone --example how_well -- /tmp/sentences  # how well it types, see mobile/README.md
 ```
 
 The first build compiles the engine (18 minutes). Install `ccache` and set
@@ -70,7 +71,8 @@ recordings, languages. `crates/yappr-dots` has the dot displays.
 
 `crates/yappr-phone` decides everything for the phone app and knows no Android.
 Its `typing/` is the keyboard: `typist.rs` is what a key does (start there),
-`guess.rs` and `glide.rs` find words, `sounds.rs` those that sound alike,
+`guess.rs` and `glide.rs` find words, `tongue.rs` tells the language, `pairs.rs`
+knows which word follows which, `sounds.rs` finds those that sound alike,
 `learned.rs` remembers them. `taught.rs` shares added words with the computers.
 `mobile/` is the app around it: Tauri with screens in React, a keyboard and a
 bubble in Kotlin. A project of its own, see `mobile/README.md`. Its colours come

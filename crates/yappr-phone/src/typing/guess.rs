@@ -52,9 +52,27 @@ pub struct Found {
 }
 
 /// What one mistake costs, in steps of how common a word is.
-const MISTAKE: f32 = 26.;
+pub const MISTAKE: f32 = 46.;
+/// What it costs that a finger was closer to another letter, and how much for the
+/// square of the distance.
+const NOT_HIT: f32 = 0.1;
+const FURTHER: f32 = 0.9;
+/// What it costs that a word goes on, and each letter that is still to come.
+const LONGER: f32 = 2.;
+const EACH_LETTER: f32 = 1.;
+/// What it costs that a letter has no dots, if there is no key with them and if
+/// there is one.
+const NO_KEY: f32 = 0.18;
+const OWN_KEY: f32 = 0.7;
+/// Two letters the other way round, one that was left out, and one too many.
+const SWAPPED: f32 = 0.8;
+const LEFT_OUT: f32 = 0.7;
+const TWICE: f32 = 0.7;
+const TOO_MANY: f32 = 1.7;
+/// A mistake in the first letter is rare.
+const FIRST: f32 = 0.08;
 /// The search gives up after this many steps, so that it always ends in time.
-const MOST_STEPS: usize = 30_000;
+const MOST_STEPS: usize = 6_000;
 
 struct State {
     bound: f32,
@@ -90,11 +108,11 @@ impl Ord for State {
 
 fn most_mistakes(letters: usize) -> f32 {
     match letters {
-        0 | 1 => 0.4,
+        0 | 1 => 0.8,
         2 => 1.05,
-        3 | 4 => 1.4,
-        5..=7 => 2.2,
-        _ => 3.,
+        3 | 4 => 1.7,
+        5..=7 => 2.6,
+        _ => 3.6,
     }
 }
 
@@ -102,7 +120,7 @@ fn longer(extra: u8) -> f32 {
     if extra == 0 {
         0.
     } else {
-        8. + 2.5 * f32::from(extra)
+        LONGER + EACH_LETTER * f32::from(extra)
     }
 }
 
@@ -112,11 +130,16 @@ fn miss(typed: char, touch: Option<Point>, wanted: char, places: &Places) -> f32
         return 0.;
     }
     if plain(typed) == plain(wanted) {
-        return 0.3;
+        let own = places.iter().any(|(c, _)| c == wanted);
+        return if own { OWN_KEY } else { NO_KEY };
     }
-    let there = touch.or_else(|| places.of(typed));
-    match (there, places.of(wanted)) {
-        (Some(a), Some(b)) => (0.3 + 0.7 * distance(a, b)).min(2.),
+    match (touch, places.of(typed), places.of(wanted)) {
+        // How much further away it was from this letter than from the other one.
+        (Some(touch), Some(typed), Some(wanted)) => {
+            let further = distance(touch, wanted).powi(2) - distance(touch, typed).powi(2);
+            (NOT_HIT + FURTHER * further).clamp(0.1, 2.)
+        }
+        (_, Some(typed), Some(wanted)) => (0.3 + 0.7 * distance(typed, wanted)).min(2.),
         _ => 2.,
     }
 }
@@ -126,7 +149,7 @@ fn left_out(wanted: char, last: char) -> f32 {
         '\'' => 0.25,
         '-' => 0.5,
         _ if wanted == last => 0.6,
-        _ => 1.,
+        _ => LEFT_OUT,
     }
 }
 
@@ -204,8 +227,7 @@ pub fn search(words: &Words, places: &Places, typed: &Typed, what: For, most: us
             }
         };
         let State { at, used, cost, .. } = state;
-        // A mistake in the first letter is rare.
-        let first = if used == 0 { 0.4 } else { 0. };
+        let first = if used == 0 { FIRST } else { 0. };
         let Some(&typed_here) = letters.get(used) else {
             for step in words.after(at) {
                 match what {
@@ -223,7 +245,12 @@ pub fn search(words: &Words, places: &Places, typed: &Typed, what: For, most: us
             go(
                 step,
                 used + 1,
-                cost + missed + if missed > 0.35 { first } else { 0. },
+                cost + missed
+                    + if plain(wanted) != plain(typed_here) {
+                        first
+                    } else {
+                        0.
+                    },
                 0,
             );
             // Left out.
@@ -232,7 +259,7 @@ pub fn search(words: &Words, places: &Places, typed: &Typed, what: For, most: us
                 // The other way round.
                 if then == wanted && then != typed_here {
                     for after in words.after(step.at).filter(|s| s.letter == typed_here) {
-                        go(after, used + 2, cost + 0.8 + first, 0);
+                        go(after, used + 2, cost + SWAPPED + first, 0);
                     }
                 }
                 let written = matches!(
@@ -246,7 +273,12 @@ pub fn search(words: &Words, places: &Places, typed: &Typed, what: For, most: us
         }
         // One too many. The place in the list stays the same.
         if used > 0 {
-            let cost = cost + if typed_here == state.last { 0.7 } else { 1.1 };
+            let cost = cost
+                + if typed_here == state.last {
+                    TWICE
+                } else {
+                    TOO_MANY
+                };
             // Without a letter behind it there would be no word to end with.
             if cost <= limit {
                 let bound = state.bound - (cost - state.cost) * MISTAKE;

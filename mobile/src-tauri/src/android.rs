@@ -375,13 +375,16 @@ pub extern "system" fn Java_io_github_johannso_yappr_Typing_nativeBegin<'l>(
     _: JClass<'l>,
     input: jint,
     options: jint,
+    app: JString<'l>,
     before: JString<'l>,
 ) -> jstring {
+    let app = text(&mut env, &app).unwrap_or_default();
     let before = text(&mut env, &before).unwrap_or_default();
     let field = Field::from_android(input as u32, options as u32);
-    let now = typing()
-        .zip(phone())
-        .map(|(typing, phone)| typing.begin(field, &phone.snapshot().settings.keyboard, &before));
+    let now = typing().zip(phone()).map(|(typing, phone)| {
+        typing.goes_into(&app);
+        typing.begin(field, &phone.snapshot().settings.keyboard, &before)
+    });
     json(&env, now)
 }
 

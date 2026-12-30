@@ -232,7 +232,7 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
   private fun begin(input: Int, options: Int) = decide { connection, before ->
     // A word from before isn't ours any more.
     connection.finishComposingText()
-    Typing.begin(input, options, before ?: "")
+    Typing.begin(input, options, currentInputEditorInfo?.packageName ?: "", before ?: "")
   }
 
   private fun say(message: String) {
@@ -468,9 +468,17 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
     return done
   }
 
+  /** The time of the clip that someone pasted, or typed on instead. */
+  private var passed = 0L
+
   private fun suggested(found: List<Typing.Suggestion>) {
     val bar = bar ?: return
-    val words = found.mapNotNull {
+    // What was just copied is wanted more than a guess at the next word.
+    val guesses = !writing && found.none { it.kind == Typing.Kind.TYPED }
+    val copied = if (found.isEmpty()) null else clip()?.timestamp
+    if (!guesses && copied != null) passed = copied
+    val wanted = if (guesses && copied != null && copied != passed) emptyList() else found
+    val words = wanted.mapNotNull {
       if (it.kind != Typing.Kind.EMOJI) return@mapNotNull it
       if (!Emojis.canDraw(it.text)) null else Typing.Suggestion(emojis.toned(it.text), it.kind)
     }
@@ -786,6 +794,7 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
   }
 
   override fun onPaste() {
+    passed = clip()?.timestamp ?: passed
     if (Feel.clipboard) showClips(true) else copiedText()?.let(::paste)
   }
 
@@ -819,8 +828,8 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
   companion object {
     /** Shorter than this is a tap. */
     private const val TAP = 350L
-    /** How much text on each side of the cursor Rust gets to see. */
-    private const val AROUND = 64
+    /** How much text on each side of the cursor Rust gets to see. It tells the language. */
+    private const val AROUND = 256
     /** So much can go away in one slide. */
     private const val MOST_DELETED = 1000
     /** After that, it's not offered any more. */

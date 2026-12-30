@@ -526,7 +526,13 @@ Under the Apache licence 2.0, which is further down.
 The words and how common they are come from Android's keyboard, LatinIME,
 Copyright (c) 2008, The Android Open Source Project. They are under the Apache licence 2.0, which is
 further down. Includes dictionaries © Lexiteria LLC, used by permission. `scripts/words.py` changes
-them: it leaves some out and adds a few.
+them.
+
+How common words are and which follow each other was also counted in sentences of Tatoeba
+(https://tatoeba.org), by its contributors, under CC BY 2.0
+(https://creativecommons.org/licenses/by/2.0/),
+and in those of Mozilla's Common Voice, which are in the public domain (CC0). The sentences
+themselves aren't part of the app.
 
 The emoji, their order and their names are from Unicode.
 

@@ -15,6 +15,7 @@ use yappr_link::files::write_private;
 const FILE: &str = "learned.json";
 const MOST_WORDS: usize = 5_000;
 const MOST_PAIRS: usize = 20_000;
+const MOST_APPS: usize = 200;
 /// As often a new word has to be typed until it counts as one. The first times
 /// it could be a slip.
 const ENOUGH: u32 = 3;
@@ -36,6 +37,15 @@ struct Saved {
     pairs: HashMap<String, HashMap<String, Seen>>,
     /// In small letters.
     never: HashSet<String>,
+    /// The language of the last text in each app.
+    apps: HashMap<String, Spoken>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Spoken {
+    language: String,
+    last: u64,
 }
 
 pub struct Learned {
@@ -146,7 +156,10 @@ impl Learned {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.saved.words.is_empty() && self.saved.pairs.is_empty() && self.saved.never.is_empty()
+        self.saved.words.is_empty()
+            && self.saved.pairs.is_empty()
+            && self.saved.never.is_empty()
+            && self.saved.apps.is_empty()
     }
 
     fn tick(&mut self) -> u64 {
@@ -195,6 +208,27 @@ impl Learned {
             }
             self.saved.pairs.retain(|_, after| !after.is_empty());
         }
+    }
+
+    /// The last text in this app was in this language.
+    pub fn speaks(&mut self, app: &str, language: &str) {
+        if app.is_empty() || self.spoken(app) == Some(language) {
+            return;
+        }
+        let last = self.tick();
+        let language = language.to_owned();
+        let apps = &mut self.saved.apps;
+        apps.insert(app.to_owned(), Spoken { language, last });
+        if apps.len() > MOST_APPS {
+            let oldest = apps.iter().min_by_key(|(_, s)| s.last);
+            if let Some(oldest) = oldest.map(|(app, _)| app.clone()) {
+                apps.remove(&oldest);
+            }
+        }
+    }
+
+    pub fn spoken(&self, app: &str) -> Option<&str> {
+        self.saved.apps.get(app).map(|s| s.language.as_str())
     }
 
     /// What usually comes after this word, the most common first.
