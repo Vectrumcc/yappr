@@ -1,6 +1,6 @@
 [package]
 name = "yappr-mobile"
-version = "1.3.0"
+version = "1.4.0"
 description = "Yappr for Android: speak on the phone, type there or on the computer"
 edition = "2024"
 license = "MIT"
