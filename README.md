@@ -352,6 +352,9 @@ them on:
 - The keyboard has letters like any other, and a microphone above them. Tap it to
   speak and again when you're done, or hold it. You can go on typing meanwhile.
 
+Each has a switch in the app's Settings to turn it off. The keyboard also turns
+back on there. For the bubble, Android asks you to allow it again.
+
 **The keyboard** knows English and German, also mixed. It suggests words and emoji,
 corrects slips when you press space, and writes words you glide over the letters.
 

@@ -12,12 +12,16 @@ export interface Status {
   bubbleEnabled: boolean;
 }
 
+/** What Yappr adds to other apps. */
+export type Part = "bubble" | "keyboard";
+
 interface SetupBridge {
   bottom(): number;
   status(): string;
   takeSetupRequest(): boolean;
   takeKeyboardRequest(): boolean;
   requestPermission(which: "microphone" | "localNetwork"): void;
+  turn(which: Part, on: boolean): boolean;
   openKeyboardSettings(): void;
   openBubbleSettings(): void;
   openAppSettings(): void;
@@ -78,6 +82,36 @@ export const useStatus = (): Status => {
     };
   }, []);
   return status;
+};
+
+/**
+ * The switch of the bubble or the keyboard. What only Android's settings can
+ * turn on is explained by `ask`.
+ */
+export const useSwitch = (which: Part, on: boolean, ask: () => void) => {
+  // Android takes a moment, the switch shouldn't.
+  const [wanted, setWanted] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (wanted === null) return;
+    if (wanted === on) {
+      setWanted(null);
+      // It is back, but Android went over to another one meanwhile.
+      if (on && which === "keyboard") setup?.showKeyboardPicker();
+      return;
+    }
+    const timer = setTimeout(() => {
+      setWanted(null);
+      if (wanted) ask();
+    }, 3000);
+    return () => clearTimeout(timer);
+  }, [wanted, on]);
+  return {
+    on: wanted ?? on,
+    change: (yes: boolean) => {
+      if (setup?.turn(which, yes)) setWanted(yes);
+      else if (yes) ask();
+    },
+  };
 };
 
 export type Phase = "idle" | "recording" | "writing";

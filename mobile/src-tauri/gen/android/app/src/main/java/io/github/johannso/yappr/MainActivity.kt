@@ -163,6 +163,22 @@ class MainActivity : TauriActivity() {
     if (denied && SystemClock.elapsedRealtime() - permissionAskedAt < 500) openAppSettings()
   }
 
+  /**
+   * Whether Android gets to see the keyboard. No app may turn off a keyboard,
+   * not even its own, but it may take it away. Android then goes back to another.
+   */
+  private var keyboardOffered: Boolean
+    get() = packageManager.getComponentEnabledSetting(keyboard) !=
+      PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+    set(on) = packageManager.setComponentEnabledSetting(
+      keyboard,
+      if (on) PackageManager.COMPONENT_ENABLED_STATE_DEFAULT
+      else PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+      PackageManager.DONT_KILL_APP,
+    )
+
+  private val keyboard get() = ComponentName(this, YapprKeyboardService::class.java)
+
   /** Whether the floating bubble is switched on in the accessibility settings. */
   private fun bubbleEnabled(): Boolean {
     val on = Settings.Secure.getString(
@@ -191,7 +207,8 @@ class MainActivity : TauriActivity() {
     @JavascriptInterface
     fun status(): String {
       val methods = getSystemService(InputMethodManager::class.java)
-      val enabled = methods.enabledInputMethodList.any { it.packageName == packageName }
+      val enabled = keyboardOffered &&
+        methods.enabledInputMethodList.any { it.packageName == packageName }
       val current = Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
       return JSONObject()
         .put("microphone", granted(Manifest.permission.RECORD_AUDIO))
@@ -230,9 +247,23 @@ class MainActivity : TauriActivity() {
       }
     }
 
+    /**
+     * Turns the "bubble" or the "keyboard" off, or back on. False if only
+     * Android's settings can do that, which is always so for turning on the
+     * bubble. The keyboard comes back in a moment if it was on before.
+     */
+    @JavascriptInterface
+    fun turn(which: String, on: Boolean): Boolean {
+      if (which == "bubble") return !on && YapprBubbleService.turnOff()
+      if (keyboardOffered == on) return false
+      keyboardOffered = on
+      return true
+    }
+
     /** Opens the system's list of keyboards, where Yappr's is turned on. */
     @JavascriptInterface
     fun openKeyboardSettings() {
+      keyboardOffered = true
       runOnUiThread { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }
     }
 

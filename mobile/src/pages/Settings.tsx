@@ -1,6 +1,6 @@
 import { getVersion } from "@tauri-apps/api/app";
 import { useEffect, useState } from "react";
-import { setup, useStatus } from "../android";
+import { setup, useStatus, useSwitch } from "../android";
 import { Dots } from "../Dots";
 import { Languages, nameOf } from "../Languages";
 import {
@@ -46,6 +46,8 @@ export const Settings = ({
   onAdd: () => void;
 }) => {
   const status = useStatus();
+  const bubble = useSwitch("bubble", status.bubbleEnabled, onTyping);
+  const keyboard = useSwitch("keyboard", status.keyboardEnabled, onTyping);
   const [forgetting, setForgetting] = useState<Computer | null>(null);
   const [picking, setPicking] = useState(false);
   const [spoken, setSpoken] = useState("");
@@ -140,23 +142,31 @@ export const Settings = ({
           left={<Round name="bubble" />}
           title="Bubble"
           below={
-            status.bubbleEnabled
+            bubble.on
               ? "Shows up next to text fields"
               : "A microphone next to text fields"
           }
-          right={<OnOff on={status.bubbleEnabled} />}
+          toggle={
+            <Toggle on={bubble.on} label="Bubble" onChange={bubble.change} />
+          }
           onClick={onTyping}
         />
         <Row
           left={<Round name="keyboard" />}
           title="Keyboard"
           below={
-            status.keyboardEnabled
+            keyboard.on
               ? "Languages, corrections and learned words"
               : "Letters, with a microphone above them"
           }
-          right={<OnOff on={status.keyboardEnabled} />}
-          onClick={status.keyboardEnabled ? onKeyboard : onTyping}
+          toggle={
+            <Toggle
+              on={keyboard.on}
+              label="Keyboard"
+              onChange={keyboard.change}
+            />
+          }
+          onClick={keyboard.on ? onKeyboard : onTyping}
         />
       </div>
 
@@ -201,9 +211,6 @@ export const Settings = ({
     </Page>
   );
 };
-
-const OnOff = ({ on }: { on: boolean }) =>
-  on ? <Tag tone="live">on</Tag> : <Icon name="forward" size={24} />;
 
 const Person = ({
   icon,

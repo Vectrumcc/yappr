@@ -81,6 +81,7 @@ class YapprBubbleService : AccessibilityService() {
     )
     dictation = Dictation(this, Phone.Place.BUBBLE, ::render, ::say, ::type)
     YapprKeyboardService.onScreenChanged = { main.post(::checkFocus) }
+    running = this
     checkFocus()
   }
 
@@ -116,6 +117,7 @@ class YapprBubbleService : AccessibilityService() {
   }
 
   private fun shutDown() {
+    if (running === this) running = null
     main.removeCallbacksAndMessages(null)
     if (listening) dictation.close()
     listening = false
@@ -612,10 +614,22 @@ class YapprBubbleService : AccessibilityService() {
     label = null
   }
 
-  private companion object {
-    const val PREFERENCES = "bubble"
-    const val LONG_PRESS_MS = 280L
+  companion object {
+    @Volatile private var running: YapprBubbleService? = null
+
+    /**
+     * As if someone had done it in Android's settings, where it has to be
+     * turned on again. False if it isn't running.
+     */
+    fun turnOff(): Boolean {
+      val service = running ?: return false
+      service.main.post { service.disableSelf() }
+      return true
+    }
+
+    private const val PREFERENCES = "bubble"
+    private const val LONG_PRESS_MS = 280L
     /** Longer, so that a slow tap on stop doesn't throw anything away. */
-    const val CANCEL_PRESS_MS = 600L
+    private const val CANCEL_PRESS_MS = 600L
   }
 }
