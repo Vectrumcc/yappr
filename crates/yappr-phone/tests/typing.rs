@@ -835,3 +835,26 @@ fn an_added_word_is_offered_though_it_was_unwanted_before() {
     screen.write("a");
     assert!(screen.offered().contains(&"Hyprland".to_owned()));
 }
+
+#[test]
+fn words_that_are_read_late_still_count_for_what_was_typed() {
+    let dir = folder();
+    let typing = Typing::open(&dir);
+    let settings = KeyboardSettings {
+        languages: vec!["de".into(), "en".into()],
+        ..Default::default()
+    };
+    typing.begin(Field::from_android(CHAT, 0), &settings, "");
+    let now = typing.press(Press::Type("h".into(), None), Some(""), 0);
+    let mut lists = 0;
+    while let Some(list) = typing.needs() {
+        let file = format!("{}/words/{}", env!("CARGO_MANIFEST_DIR"), list.file());
+        typing.read(list, &std::fs::read_to_string(file).unwrap());
+        typing.set_taught(vec!["Hyprland".into()]);
+        let found = typing.suggestions();
+        assert_eq!(found.number, now.number, "after {}", list.file());
+        assert!(found.words.len() > 1);
+        lists += 1;
+    }
+    assert_eq!(lists, 4);
+}

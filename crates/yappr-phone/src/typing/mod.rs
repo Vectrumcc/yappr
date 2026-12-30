@@ -445,7 +445,6 @@ impl Typing {
     pub fn set_taught(&self, words: Vec<String>) {
         let inner = &mut *self.lock();
         inner.learned.set_taught(words);
-        inner.typist.look_again();
     }
 
     /// Someone added this word, so they do want to see it.

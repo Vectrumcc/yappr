@@ -199,7 +199,8 @@ impl Typist {
     pub fn set_words(&mut self, language: Language, words: Arc<Words>) {
         self.words.retain(|(l, _)| *l != language);
         self.words.push((language, words));
-        self.look_again();
+        // Whoever waits for suggestions still gets them, now with these words.
+        self.guess = None;
     }
 
     /// What was found before no longer counts.

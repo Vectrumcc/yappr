@@ -151,10 +151,10 @@ object Typing {
   fun suggest(context: Context, done: (Suggestions) -> Unit) {
     val app = context.applicationContext
     worker.removeCallbacksAndMessages(LOOKING)
-    val look = Runnable {
-      // The words of the language on the keys come first, the rest with later keys.
+    fun look() {
+      // One list after the other, so that the first words don't wait for all.
       nativeNeeds(false)?.let { read(app, it) }
-      val found = JSONObject(nativeSuggestions() ?: return@Runnable)
+      val found = JSONObject(nativeSuggestions() ?: return)
       val words = found.getJSONArray("words")
       val suggestions = Suggestions(
         words.each {
@@ -164,8 +164,11 @@ object Typing {
         found.getLong("number"),
       )
       main.post { done(suggestions) }
+      if (nativeNeeds(false) != null) {
+        worker.postAtTime(::look, LOOKING, SystemClock.uptimeMillis())
+      }
     }
-    worker.postAtTime(look, LOOKING, SystemClock.uptimeMillis())
+    worker.postAtTime(::look, LOOKING, SystemClock.uptimeMillis())
   }
 
   /** Someone copied this. False if it isn't kept. */
