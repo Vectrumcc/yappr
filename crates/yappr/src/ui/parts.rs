@@ -181,6 +181,8 @@ pub fn label(words: impl Into<SharedString>) -> Text {
 /// The details are in the log and in `yappr status`.
 pub const CANT_SHARE: &str = "Another program is in the way. Restart this computer and try again";
 
+pub const NO_NETWORK: &str = "Connect this computer to your network, then a code shows up here";
+
 /// A button that can't be used right now.
 pub fn faded(button: Stateful<Div>, fade: bool) -> Stateful<Div> {
     if fade {

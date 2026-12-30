@@ -155,8 +155,10 @@ They are in the git history before 1.0. `data/` is untouched.
   time. Nothing they send is used, and open connections stay.
 - Only one pairing code is valid at a time, and only while Yappr runs. It has a
   checksum, so a typo is recognised without asking anyone.
-- The code contains `name.local` and up to four addresses. Later addresses are
-  learned while connected.
+- **The code contains up to four IP addresses and no name.** Many networks and
+  phones can't look up `name.local`, or need seconds for it. Without a network
+  there is no code. `name.local` is learned while connected, like later addresses,
+  to find a paired computer again when the router gave it another address.
 - While the name of a computer is still being looked up, addresses that failed are
   tried again. A lookup can take longer than a dictation waits.
 - A client answers a lost connection within 12 seconds. A dictation gives up on

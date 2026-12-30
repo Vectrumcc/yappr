@@ -204,24 +204,29 @@ impl Server {
     }
 
     /// The current pairing code and the time it has left. Makes a new one if
-    /// the last one was used or is too old.
-    pub fn code(&self) -> (Code, Duration) {
+    /// the last one was used or is too old. There is none without a network.
+    pub fn code(&self) -> Option<(Code, Duration)> {
+        self.code_for(&addresses())
+    }
+
+    /// The same with these addresses instead of those this computer has.
+    pub fn code_for(&self, addresses: &[IpAddr]) -> Option<(Code, Duration)> {
         let mut open = lock(&self.shared.code);
         let now = Instant::now();
-        if open.as_ref().is_none_or(|c| c.expires <= now) {
-            *open = Some(OpenCode {
-                code: Code::new(
-                    &format!("{}.local", self.shared.about.name),
-                    &addresses(),
-                    self.shared.port,
-                    &self.shared.identity.fingerprint(),
-                    random::<SECRET>(),
-                ),
-                expires: now + CODE_LIFETIME,
-            });
-        }
-        let open = open.as_ref().expect("just made");
-        (open.code.clone(), open.expires - now)
+        let still = open.as_ref().filter(|c| c.expires > now);
+        let (secret, expires) = still.map_or_else(
+            || (random::<SECRET>(), now + CODE_LIFETIME),
+            |c| (c.code.secret, c.expires),
+        );
+        // Made again each time: this computer may be in another network by now,
+        // and the old addresses would lead nowhere.
+        let fingerprint = self.shared.identity.fingerprint();
+        let code = Code::new(addresses, self.shared.port, &fingerprint, secret)?;
+        *open = Some(OpenCode {
+            code: code.clone(),
+            expires,
+        });
+        Some((code, expires - now))
     }
 
     pub fn connected(&self) -> Vec<String> {
@@ -413,6 +418,8 @@ async fn sign_in(socket: &mut Socket, ip: IpAddr, shared: &Shared) -> Result<Str
         }
         _ => return refuse(socket, Refusal::NotPaired).await,
     };
+    // Pairing only needs addresses. Afterwards the name helps to find this
+    // computer again when the router gave it another one.
     let hosts = [format!("{}.local", shared.about.name)]
         .into_iter()
         .chain(addresses().into_iter().map(|a| a.to_string()));

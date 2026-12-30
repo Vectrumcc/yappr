@@ -68,7 +68,7 @@ mod tests {
 
     #[test]
     fn the_picture_has_every_dark_square_once() {
-        let words = "yappr://desktop.local:7411/d3on-2nJY-fqwQ-m5aH-U4r7-dQfY-3Fk9-abcd-efgh-ijkm-nopq-rstu-vwxy";
+        let words = "yappr://192.168.178.120:7411/d3on-2nJY-fqwQ-m5aH-U4r7-dQfY-3Fk9-abcd-efgh-ijkm-nopq-rstu-vwxy";
         let (runs, side) = runs(words).unwrap();
         let code = QrCode::with_error_correction_level(words, EcLevel::L).unwrap();
         let dark = code

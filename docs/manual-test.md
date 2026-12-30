@@ -65,6 +65,8 @@ automatic tests.
 **With a phone**
 
 - [ ] Scan the code from the screen, in light and dark mode.
+- [ ] Turn the computer's network off with the code on the screen. A hint takes its
+      place, and the code is back with the network. Pair with it.
 - [ ] On Android 17, say no to nearby devices. The app says what is missing.
 - [ ] Speak on the phone and let the text appear on the computer: in a browser, a
       terminal and an editor, on Hyprland and on GNOME.

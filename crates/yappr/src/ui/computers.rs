@@ -425,7 +425,23 @@ impl Main {
 
     /// The code to paste on the other computer, with the time it has left.
     fn share_card(&self, t: &Theme, cx: &mut Context<Self>) -> Option<Div> {
-        let (code, left) = self.core.code()?;
+        // The switch says it already.
+        if self.view.sharing_problem.is_some() {
+            return None;
+        }
+        let card = || {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(24.))
+                .mt(px(8.))
+                .p(px(28.))
+                .rounded(px(32.))
+                .bg(t.raised)
+        };
+        let Some((code, left)) = self.core.code() else {
+            return Some(card().child(text(parts::NO_NETWORK, 15.).text_color(t.ink_2)));
+        };
         let words = div()
             .flex()
             .flex_col()
@@ -448,18 +464,7 @@ impl Main {
                 .text_color(t.ink_2),
             )
             .child(self.code_line("code", &code, true, t, cx).mt(px(18.)));
-        Some(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(24.))
-                .mt(px(8.))
-                .p(px(28.))
-                .rounded(px(32.))
-                .bg(t.raised)
-                .child(words)
-                .children(qr(&code, t)),
-        )
+        Some(card().child(words).children(qr(&code, t)))
     }
 
     pub fn time_left(&self, left: std::time::Duration, t: &Theme) -> Div {
