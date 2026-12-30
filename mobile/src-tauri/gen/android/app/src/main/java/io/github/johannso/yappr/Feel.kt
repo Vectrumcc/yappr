@@ -8,7 +8,7 @@ import android.view.HapticFeedbackConstants
 import android.view.View
 import org.json.JSONObject
 
-/** How big the keys are and how they feel, from the settings that Rust keeps. */
+/** The settings Rust keeps that matter to the views, and how the keys feel. */
 object Feel {
   enum class Vibration { OFF, PHONE, LIGHT, STRONG }
 
@@ -20,6 +20,9 @@ object Feel {
   var oneHanded = false
     private set
   var left = false
+    private set
+  /** Whether what was copied is kept for a while. */
+  var clipboard = false
     private set
 
   /** [settings] is [Phone.keyboard]. */
@@ -36,6 +39,7 @@ object Feel {
     }
     oneHanded = all.optBoolean("one_handed")
     left = all.optString("hand") == "left"
+    clipboard = all.optBoolean("clipboard")
   }
 
   /** A key was touched. */

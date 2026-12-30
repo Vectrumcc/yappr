@@ -42,6 +42,7 @@ object Typing {
   class Field(val kind: String, val suggest: Boolean, val learn: Boolean)
   class Edit(val what: String, val text: String, val count: Int)
   class Now(val edits: List<Edit>, val shift: Shift, val writing: Boolean, val number: Long)
+  class Clip(val text: String, val pinned: Boolean)
   class Suggestion(val text: String, val kind: Kind)
   class Suggestions(val words: List<Suggestion>, val number: Long)
 
@@ -158,6 +159,32 @@ object Typing {
     worker.postAtTime(look, LOOKING, SystemClock.uptimeMillis())
   }
 
+  /** Someone copied this. False if it isn't kept. */
+  fun copied(text: String, time: Long) = nativeCopied(text, time)
+
+  /** What was copied lately, and what someone pinned. */
+  fun clips(): List<Clip> {
+    val all = JSONArray(nativeClips(System.currentTimeMillis()) ?: "[]")
+    return all.each {
+      val clip = all.getJSONObject(it)
+      Clip(clip.getString("text"), clip.getBoolean("pinned"))
+    }
+  }
+
+  fun pin(clip: Clip, on: Boolean, done: () -> Unit) {
+    worker.post {
+      nativePinClip(clip.text, on, System.currentTimeMillis())
+      main.post(done)
+    }
+  }
+
+  fun delete(clip: Clip, done: () -> Unit) {
+    worker.post {
+      nativeDeleteClip(clip.text)
+      main.post(done)
+    }
+  }
+
   private fun read(app: Context, file: String) =
     nativeRead(file, app.assets.open(file).use { it.readBytes() })
 
@@ -204,5 +231,9 @@ object Typing {
   @JvmStatic private external fun nativeSuggestions(): String?
   @JvmStatic private external fun nativeWordsBack(before: String): String?
   @JvmStatic private external fun nativeNeverSuggest(word: String): String?
+  @JvmStatic private external fun nativeCopied(copied: String, now: Long): Boolean
+  @JvmStatic private external fun nativeClips(now: Long): String?
+  @JvmStatic private external fun nativePinClip(clip: String, on: Boolean, now: Long)
+  @JvmStatic private external fun nativeDeleteClip(clip: String)
   @JvmStatic private external fun nativeSave()
 }

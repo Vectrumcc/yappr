@@ -196,6 +196,17 @@ export const Keyboard = ({
           }
         />
         <Row
+          title="Keep what I copy"
+          below="For an hour, or for good if you pin it. Only on this phone, and not what apps mark as private"
+          right={
+            <Toggle
+              on={keyboard.clipboard}
+              label="Keep what I copy"
+              onChange={(clipboard) => change({ clipboard })}
+            />
+          }
+        />
+        <Row
           title="Learn from what I type"
           below="Your own words, and which one you use next. Only on this phone, and never from passwords or private tabs"
           right={

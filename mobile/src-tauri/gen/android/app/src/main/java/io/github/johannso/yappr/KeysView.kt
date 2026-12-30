@@ -49,6 +49,7 @@ class KeysView(context: Context, private val look: Theme, private val on: Listen
   /** What enter offers when it's held, the likeliest first. */
   enum class Tool(val icon: Int, val label: Int) {
     EMOJI(R.drawable.ic_keyboard_emoji, R.string.keyboard_emoji),
+    CLIPS(R.drawable.ic_keyboard_paste, R.string.keyboard_clips),
     ONE_HAND(R.drawable.ic_keyboard_hand, R.string.keyboard_one_hand),
     SWITCH(R.drawable.ic_keyboard_keyboard, R.string.keyboard_switch),
     SETTINGS(R.drawable.ic_keyboard_settings, R.string.keyboard_settings),

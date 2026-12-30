@@ -556,3 +556,57 @@ pub extern "system" fn Java_io_github_johannso_yappr_Typing_nativeNeverSuggest<'
     let word = text(&mut env, &word);
     json(&env, typing().zip(word).map(|(t, w)| t.never_suggest(&w)))
 }
+
+/// Whether what was copied is kept at all.
+fn keeps_clips() -> Option<&'static Typing> {
+    let on = phone()?.snapshot().settings.keyboard.clipboard;
+    typing().filter(|_| on)
+}
+
+/// `now` is the time in milliseconds. False if it isn't kept.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_johannso_yappr_Typing_nativeCopied<'l>(
+    mut env: JNIEnv<'l>,
+    _: JClass<'l>,
+    copied: JString<'l>,
+    now: jlong,
+) -> jboolean {
+    let copied = text(&mut env, &copied);
+    let kept = keeps_clips()
+        .zip(copied)
+        .is_some_and(|(t, c)| t.copied(&c, now.unsigned_abs()));
+    kept.into()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_johannso_yappr_Typing_nativeClips<'l>(
+    env: JNIEnv<'l>,
+    _: JClass<'l>,
+    now: jlong,
+) -> jstring {
+    json(&env, keeps_clips().map(|t| t.clips(now.unsigned_abs())))
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_johannso_yappr_Typing_nativePinClip<'l>(
+    mut env: JNIEnv<'l>,
+    _: JClass<'l>,
+    clip: JString<'l>,
+    on: jboolean,
+    now: jlong,
+) {
+    if let Some((typing, clip)) = typing().zip(text(&mut env, &clip)) {
+        typing.pin_clip(&clip, on != 0, now.unsigned_abs());
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_johannso_yappr_Typing_nativeDeleteClip<'l>(
+    mut env: JNIEnv<'l>,
+    _: JClass<'l>,
+    clip: JString<'l>,
+) {
+    if let Some((typing, clip)) = typing().zip(text(&mut env, &clip)) {
+        typing.delete_clip(&clip);
+    }
+}

@@ -28,6 +28,8 @@ export interface Keyboard {
   emoji: boolean;
   size: "small" | "normal" | "large";
   vibration: "off" | "phone" | "light" | "strong";
+  /** Keep what was copied, for a while. */
+  clipboard: boolean;
   shortcuts: Shortcut[];
 }
 

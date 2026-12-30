@@ -694,3 +694,23 @@ fn settings_from_before_are_still_read() {
     assert!(!settings.correct && settings.number_row);
     assert!(settings.together && settings.emoji && !settings.one_handed);
 }
+
+#[test]
+fn only_pinned_texts_are_written_down() {
+    let dir = folder();
+    let mut screen = Screen::at(&dir, "en", CHAT, 0);
+    screen.settings.clipboard = true;
+    screen.begin();
+    assert!(screen.typing.copied("a secret", 0));
+    screen.typing.save();
+    assert!(!dir.join("pinned.json").exists());
+    screen.typing.pin_clip("my address", true, 0);
+    let file = std::fs::read_to_string(dir.join("pinned.json")).unwrap();
+    assert_eq!(file, r#"["my address"]"#);
+
+    let again = Typing::open(&dir);
+    assert_eq!(again.clips(0).len(), 1);
+    screen.settings.clipboard = false;
+    screen.begin();
+    assert_eq!(screen.typing.clips(0).len(), 1, "the secret is forgotten");
+}

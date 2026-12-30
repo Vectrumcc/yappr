@@ -55,6 +55,12 @@
     <string name="keyboard_one_hand">One-handed</string>
     <string name="keyboard_other_hand">Other hand</string>
     <string name="keyboard_whole">Full width</string>
+    <string name="keyboard_clips">Clipboard</string>
+    <string name="keyboard_clips_kept">Kept for an hour, pinned ones for good</string>
+    <string name="keyboard_no_clips">What you copy shows up here</string>
+    <string name="keyboard_clip_hidden">What you copied last. It’s private, so it isn’t shown or kept</string>
+    <string name="keyboard_pin">Pin</string>
+    <string name="keyboard_unpin">Unpin</string>
     <string name="keyboard_never">Never suggest “%1$s”?</string>
     <string name="keyboard_never_yes">Never</string>
     <string name="keyboard_no">No</string>

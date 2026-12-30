@@ -5,6 +5,7 @@
 //! It has nothing to do with the connections in [`crate::Phone`] and doesn't
 //! wait for them. Nothing typed is ever logged.
 
+pub mod clips;
 pub mod emoji;
 pub mod field;
 pub mod glide;
@@ -14,6 +15,7 @@ pub mod learned;
 mod typist;
 pub mod words;
 
+use clips::{Clip, Clips};
 use emoji::Emoji;
 use field::Field;
 use layout::{Language, Layout, Page, Point};
@@ -48,6 +50,8 @@ pub struct KeyboardSettings {
     /// The keys are narrow, for the thumb of this hand.
     pub one_handed: bool,
     pub hand: Hand,
+    /// Keep what was copied, for a while.
+    pub clipboard: bool,
     pub shortcuts: Vec<Shortcut>,
 }
 
@@ -103,6 +107,7 @@ impl Default for KeyboardSettings {
             vibration: Vibration::default(),
             one_handed: false,
             hand: Hand::default(),
+            clipboard: false,
             shortcuts: Vec::new(),
         }
     }
@@ -281,6 +286,7 @@ impl Inner {
 /// Shared by everything that types. Looking for words doesn't block it.
 pub struct Typing {
     inner: Mutex<Inner>,
+    clips: Mutex<Clips>,
     /// Held while the file is written, so that keys don't wait for the disk.
     file: Mutex<()>,
 }
@@ -299,6 +305,7 @@ impl Typing {
                 suggest_emoji: true,
                 emoji: Vec::new(),
             }),
+            clips: Mutex::new(Clips::load(dir)),
             file: Mutex::default(),
         }
     }
@@ -313,6 +320,9 @@ impl Typing {
         inner.typist.begin(field, settings, text);
         inner.languages = settings.known();
         inner.suggest_emoji = settings.emoji;
+        if !settings.clipboard {
+            lock(&self.clips).forget_recent();
+        }
         inner.typist.now(Vec::new())
     }
 
@@ -434,6 +444,32 @@ impl Typing {
         inner.learned.never(word);
         inner.typist.look_again();
         inner.typist.now(Vec::new())
+    }
+
+    /// Someone copied this, at `now` in milliseconds. False if it isn't kept.
+    pub fn copied(&self, text: &str, now: u64) -> bool {
+        lock(&self.clips).copied(text, now)
+    }
+
+    pub fn clips(&self, now: u64) -> Vec<Clip> {
+        lock(&self.clips).all(now)
+    }
+
+    /// It waits for the disk, as [`Typing::delete_clip`] does.
+    pub fn pin_clip(&self, text: &str, on: bool, now: u64) {
+        lock(&self.clips).pin(text, on, now);
+        self.save_clips();
+    }
+
+    pub fn delete_clip(&self, text: &str) {
+        lock(&self.clips).delete(text);
+        self.save_clips();
+    }
+
+    fn save_clips(&self) {
+        let _file = lock(&self.file);
+        let (file, bytes) = lock(&self.clips).to_save();
+        learned::write(&file, &bytes);
     }
 
     pub fn has_learned(&self) -> bool {

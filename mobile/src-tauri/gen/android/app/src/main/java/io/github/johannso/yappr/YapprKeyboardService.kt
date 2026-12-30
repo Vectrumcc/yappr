@@ -57,6 +57,7 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
   private val emojis by lazy { Emojis(this) }
   /** While it's there, the keys write into it. */
   private var search: EmojiSearch? = null
+  private var clips: ClipsView? = null
   private var look = Theme.dark
 
   /** The text field, as its app describes it. */
@@ -77,6 +78,8 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
     super.onCreate()
     dictation = Dictation(this, Phone.Place.KEYBOARD, ::render, ::say, ::type)
     Phone.open(this)
+    // Also while other apps are in front, for those who want to find it again.
+    getSystemService(ClipboardManager::class.java).addPrimaryClipChangedListener(copied)
   }
 
   // Views
@@ -111,6 +114,7 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
     keys = KeysView(this, look, this).also { root.addView(it, LinearLayout.LayoutParams(-1, -2)) }
     emoji = null
     search = null
+    clips = null
     this.root = root
     this.frame = frame
     window.window?.let {
@@ -173,7 +177,11 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
     arrange()
     keys?.apply {
       tools = KeysView.Tool.entries.filter {
-        it != KeysView.Tool.ONE_HAND || !isLandscape()
+        when (it) {
+          KeysView.Tool.ONE_HAND -> !isLandscape()
+          KeysView.Tool.CLIPS -> Feel.clipboard
+          else -> true
+        }
       }
       keys = Typing.keys(input, options, page)
       glides = field.suggest && search == null
@@ -204,7 +212,7 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
     bar.show(
       phase, notice,
       canTalk = phase != Dictation.Phase.WRITING && !isPassword() && !dictation.needsApp(),
-      canPaste = clip() != null,
+      canPaste = clip() != null || Feel.clipboard,
     )
   }
 
@@ -244,7 +252,7 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
     // Views that were made while it was hidden don't know about the gesture bar.
     // They would jump up with the first key.
     frame?.requestApplyInsets()
-    getSystemService(ClipboardManager::class.java).addPrimaryClipChangedListener(copied)
+    keep()
     setOnScreen(true)
     dictation.open()
     render()
@@ -278,7 +286,6 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
 
   override fun onWindowHidden() {
     super.onWindowHidden()
-    getSystemService(ClipboardManager::class.java).removePrimaryClipChangedListener(copied)
     setOnScreen(false)
     notice = null
     dictation.close()
@@ -477,6 +484,7 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
 
   override fun onTool(tool: KeysView.Tool) = when (tool) {
     KeysView.Tool.EMOJI -> showEmoji(true)
+    KeysView.Tool.CLIPS -> showClips(true)
     KeysView.Tool.ONE_HAND -> Typing.oneHanded(!Feel.oneHanded, Feel.left)
     KeysView.Tool.SWITCH -> switchKeyboard()
     KeysView.Tool.SETTINGS -> openApp(MainActivity.EXTRA_KEYBOARD)
@@ -647,22 +655,77 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
     val root = root ?: return
     val keys = keys ?: return
     showSearch(false)
+    showClips(false)
     emoji?.let(root::removeView)
     emoji = null
     keys.visibility = if (show) View.GONE else View.VISIBLE
     if (!show) return
-    val height = keys.height.takeIf { it > 0 } ?: dp(212)
     emoji = EmojiView(
       this, look, emojis,
       onType = ::typeEmoji,
       onDelete = { onKey(Typing.Does.DELETE) },
       onSearch = { showSearch(true) },
       onBack = { showEmoji(false) },
-    ).also { root.addView(it, LinearLayout.LayoutParams(-1, height)) }
+    ).also { root.addView(it, LinearLayout.LayoutParams(-1, keysHeight(keys))) }
   }
 
   /** Someone copied something, so there may be a button to paste it now. */
-  private val copied = ClipboardManager.OnPrimaryClipChangedListener { render() }
+  private val copied = ClipboardManager.OnPrimaryClipChangedListener {
+    keep()
+    render()
+  }
+
+  /** The time of the last clip that was looked at. */
+  private var kept = 0L
+  /** It wasn't one to keep. */
+  private var hidden = false
+
+  /** Keeps what was copied, if someone wants that. Otherwise nobody reads it. */
+  private fun keep() {
+    Feel.read(Phone.keyboard)
+    val about = clip() ?: return
+    if (!Feel.clipboard || about.timestamp == kept) return
+    kept = about.timestamp
+    val sensitive = about.extras?.getBoolean(
+      if (Build.VERSION.SDK_INT >= 33) ClipDescription.EXTRA_IS_SENSITIVE
+      else "android.content.extra.IS_SENSITIVE",
+    ) == true
+    // Nor what is copied in a private tab.
+    hidden = sensitive || onScreen && isPrivate() ||
+      !(copiedText()?.let { Typing.copied(it, about.timestamp) } ?: false)
+  }
+
+  private fun copiedText() = getSystemService(ClipboardManager::class.java)
+    .primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()
+
+  private fun showClips(show: Boolean) {
+    val root = root ?: return
+    val keys = keys ?: return
+    if (!show && clips == null) return
+    if (show) showEmoji(false)
+    clips?.let(root::removeView)
+    clips = null
+    keys.visibility = if (show) View.GONE else View.VISIBLE
+    if (!show) return
+    keep()
+    clips = ClipsView(
+      this, look,
+      hidden = { hidden && clip() != null },
+      onPaste = ::paste,
+      onPasteHidden = { copiedText()?.let(::paste) },
+      onDelete = ::forgetCopied,
+      onBack = { showClips(false) },
+    ).also { root.addView(it, LinearLayout.LayoutParams(-1, keysHeight(keys))) }
+  }
+
+  /** Whoever deletes it here doesn't want to find it on the clipboard. */
+  private fun forgetCopied(clip: Typing.Clip) {
+    if (Build.VERSION.SDK_INT >= 28 && copiedText() == clip.text) {
+      getSystemService(ClipboardManager::class.java).clearPrimaryClip()
+    }
+  }
+
+  private fun keysHeight(keys: View) = keys.height.takeIf { it > 0 } ?: dp(212)
 
   /** Whether there is a text to paste, without looking at it. */
   private fun clip(): ClipDescription? {
@@ -674,9 +737,11 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
   }
 
   override fun onPaste() {
-    val clip = getSystemService(ClipboardManager::class.java).primaryClip ?: return
-    val text = clip.getItemAt(0)?.coerceToText(this)?.toString()
-    if (text.isNullOrEmpty()) return
+    if (Feel.clipboard) showClips(true) else copiedText()?.let(::paste)
+  }
+
+  private fun paste(text: String) {
+    if (text.isEmpty()) return
     decide(asks = false, then = { it.commitText(text, 1) }) { _, _ -> Typing.finish() }
   }
 
