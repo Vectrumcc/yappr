@@ -1,78 +1,86 @@
 package io.github.johannso.yappr
 
-import android.annotation.SuppressLint
+import android.content.ClipDescription
+import android.content.ClipboardManager
 import android.content.Intent
-import android.content.res.ColorStateList
-import android.graphics.drawable.GradientDrawable
 import android.inputmethodservice.InputMethodService
 import android.os.Build
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
 import android.os.SystemClock
-import android.text.InputType
-import android.view.Gravity
 import android.view.HapticFeedbackConstants
+import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
-import android.widget.FrameLayout
-import android.widget.ImageButton
 import android.widget.LinearLayout
-import android.widget.TextView
 import android.widget.Toast
+import androidx.core.view.WindowCompat
 import kotlin.math.roundToInt
 
 /**
- * The Yappr keyboard: the dots and a button to talk, where the letters would
- * be. What it hears is typed into the focused text field.
+ * The Yappr keyboard: keys, words above them, and a button to talk. This
+ * connects them with the text field. What a key does is decided in Rust, see
+ * [Typing], and what becomes of a dictation too, see [Dictation].
  */
-class YapprKeyboardService : InputMethodService() {
+class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Listener {
   private val main = Handler(Looper.getMainLooper())
+  /**
+   * Whoever asks a text field for its text waits for the app it's in. That may
+   * be slow, and in Yappr itself it would wait for the thread that is waiting.
+   * So all of that happens here, one key after another.
+   */
+  private val asking = HandlerThread("yappr-typing").apply { start() }
+  private val asker = Handler(asking.looper)
+  /** Held from what Rust says until it's done. Nobody waits for an app with it. */
+  private val one = Any()
   private lateinit var dictation: Dictation
   /** A line that is shown for a moment instead of the usual one. */
   private var notice: String? = null
   private val clearNotice = Runnable { notice = null; render() }
 
-  private var status: TextView? = null
-  private var dots: DotsView? = null
-  private var talk: TextView? = null
-  private var cancel: ImageButton? = null
+  private var root: LinearLayout? = null
+  private var bar: BarView? = null
+  private var keys: KeysView? = null
+  private var emoji: EmojiView? = null
   private var look = Theme.dark
+
+  /** The text field, as its app describes it. */
+  private var input = 0
+  private var options = 0
+  private var field = Typing.Field("text", suggest = false, learn = false)
+  /** 0 for letters, then the two with symbols. */
+  private var page = 0
+  /** [Phone.keyboard] when the keys were made. */
+  private var settings = ""
+  @Volatile private var writing = false
+  @Volatile private var number = 0L
+  /** Where the cursor is, or -1. */
+  @Volatile private var cursor = -1
+  @Volatile private var selected = false
 
   override fun onCreate() {
     super.onCreate()
     dictation = Dictation(this, Phone.Place.KEYBOARD, ::render, ::say, ::type)
+    Phone.open(this)
   }
 
   // Views
 
-  private fun dp(value: Float) = (value * resources.displayMetrics.density).roundToInt()
-  private fun dp(value: Int) = dp(value.toFloat())
+  private fun dp(value: Int) = (value * resources.displayMetrics.density).roundToInt()
 
-  private fun round(color: Int, radius: Int) = GradientDrawable().apply {
-    cornerRadius = dp(radius).toFloat()
-    setColor(color)
-  }
-
-  private fun key(icon: Int, label: Int, onTap: () -> Unit) = ImageButton(this).apply {
-    setImageResource(icon)
-    imageTintList = ColorStateList.valueOf(look.ink2)
-    background = round(look.raised, 23)
-    contentDescription = getString(label)
-    setOnClickListener {
-      it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-      onTap()
-    }
-  }
-
-  @SuppressLint("ClickableViewAccessibility")
   override fun onCreateInputView(): View {
     look = Theme.of(this)
     val root = LinearLayout(this).apply {
       orientation = LinearLayout.VERTICAL
       setBackgroundColor(look.panel)
+      // The letter above a finger is drawn over the bar.
+      clipChildren = false
+      clipToPadding = false
     }
     // Room for the gesture bar where the keyboard is drawn behind it.
     root.setOnApplyWindowInsetsListener { view, insets ->
@@ -81,150 +89,71 @@ class YapprKeyboardService : InputMethodService() {
       } else {
         @Suppress("DEPRECATION") insets.systemWindowInsetBottom
       }
-      view.setPadding(dp(8), dp(8), dp(8), dp(8) + bottom)
+      view.setPadding(dp(3), 0, dp(3), dp(4) + bottom)
       insets
     }
-
-    val field = FrameLayout(this).apply { background = round(look.field, 28) }
-    dots = DotsView(this, look).also {
-      field.addView(
-        it,
-        FrameLayout.LayoutParams(-1, dp(98), Gravity.TOP).apply {
-          topMargin = dp(10)
-          marginStart = dp(12)
-          marginEnd = dp(12)
-        },
-      )
+    bar = BarView(this, look, this).also { root.addView(it, LinearLayout.LayoutParams(-1, dp(48))) }
+    keys = KeysView(this, look, this).also { root.addView(it, LinearLayout.LayoutParams(-1, -2)) }
+    emoji = null
+    this.root = root
+    window.window?.let {
+      // Android's own buttons are drawn on the panel, too.
+      WindowCompat.getInsetsController(it, it.decorView).isAppearanceLightNavigationBars =
+        look === Theme.light
     }
-    status = TextView(this).apply {
-      textSize = 14f
-      typeface = Fonts.text(context)
-      setTextColor(look.ink2)
-      gravity = Gravity.CENTER
-      maxLines = 2
-      accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-    }
-    field.addView(
-      status,
-      FrameLayout.LayoutParams(-1, dp(42), Gravity.BOTTOM).apply {
-        bottomMargin = dp(4)
-        marginStart = dp(16)
-        marginEnd = dp(16)
-      },
-    )
-    cancel = key(R.drawable.ic_keyboard_close, R.string.keyboard_cancel) { dictation.cancel() }
-    field.addView(
-      cancel,
-      FrameLayout.LayoutParams(dp(44), dp(44), Gravity.TOP or Gravity.END).apply {
-        topMargin = dp(8)
-        marginEnd = dp(8)
-      },
-    )
-    root.addView(field, LinearLayout.LayoutParams(-1, dp(156)))
-
-    talk = TextView(this).apply {
-      textSize = 18f
-      typeface = Fonts.display(context)
-      gravity = Gravity.CENTER
-      setOnTouchListener { view, event -> onTalk(view, event) }
-      // For those who don't use their fingers on the screen itself.
-      setOnClickListener {
-        if (dictation.phase == Dictation.Phase.RECORDING) dictation.stop() else begin()
-      }
-    }
-    root.addView(talk, LinearLayout.LayoutParams(-1, dp(60)).apply { topMargin = dp(8) })
-
-    val switch = key(R.drawable.ic_keyboard_keyboard, R.string.keyboard_switch) { switchKeyboard() }
-    switch.setOnLongClickListener {
-      getSystemService(InputMethodManager::class.java).showInputMethodPicker()
-      true
-    }
-    val space = TextView(this).apply {
-      text = getString(R.string.keyboard_space)
-      textSize = 14f
-      typeface = Fonts.text(context)
-      gravity = Gravity.CENTER
-      setTextColor(look.ink3)
-      background = round(look.raised, 23)
-      setOnClickListener {
-        it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-        currentInputConnection?.commitText(" ", 1)
-      }
-    }
-    val enter = key(R.drawable.ic_keyboard_enter, R.string.keyboard_enter) { pressEnter() }
-    val row = LinearLayout(this)
-    val gap = dp(6)
-    row.addView(switch, LinearLayout.LayoutParams(dp(56), dp(46)))
-    row.addView(space, LinearLayout.LayoutParams(0, dp(46), 1f).apply { marginStart = gap })
-    row.addView(backspace(), LinearLayout.LayoutParams(dp(56), dp(46)).apply { marginStart = gap })
-    row.addView(enter, LinearLayout.LayoutParams(dp(56), dp(46)).apply { marginStart = gap })
-    root.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
-
+    showKeys()
     render()
     return root
   }
 
-  /** Deletes when touched, and goes on while it's held. */
-  @SuppressLint("ClickableViewAccessibility")
-  private fun backspace(): View {
-    val key = key(R.drawable.ic_keyboard_backspace, R.string.keyboard_backspace) {}
-    val repeat = object : Runnable {
-      override fun run() {
-        deleteBackward()
-        main.postDelayed(this, 50)
-      }
+  /** The keys for this field, page and language. */
+  private fun showKeys() {
+    settings = Phone.keyboard
+    keys?.apply {
+      keys = Typing.keys(input, options, page)
+      glides = field.suggest
+      previews = !isPassword()
+      enter = enterIcon()
     }
-    key.setOnTouchListener { view, event ->
-      when (event.actionMasked) {
-        MotionEvent.ACTION_DOWN -> {
-          view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-          deleteBackward()
-          main.postDelayed(repeat, 400)
-        }
-        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> main.removeCallbacks(repeat)
-      }
-      true
-    }
-    return key
+  }
+
+  private fun turnTo(page: Int) {
+    if (this.page == page) return
+    this.page = page
+    showKeys()
+  }
+
+  private fun enterIcon() = when (enterAction()) {
+    EditorInfo.IME_ACTION_SEARCH -> R.drawable.ic_keyboard_search
+    EditorInfo.IME_ACTION_SEND -> R.drawable.ic_keyboard_send
+    EditorInfo.IME_ACTION_GO, EditorInfo.IME_ACTION_NEXT -> R.drawable.ic_keyboard_next
+    EditorInfo.IME_ACTION_DONE -> R.drawable.ic_keyboard_check
+    else -> R.drawable.ic_keyboard_enter
   }
 
   /** Draws how things are. Whatever changes them calls this. */
   private fun render() {
-    val talk = talk ?: return
+    val bar = bar ?: return
+    if (settings != Phone.keyboard) reload()
     val phase = dictation.phase
-    val name = Phone.computer ?: getString(R.string.your_computer)
-    status?.text = notice ?: when {
-      phase == Dictation.Phase.RECORDING -> getString(R.string.listening)
-      phase == Dictation.Phase.WRITING -> getString(R.string.writing)
-      isPassword() -> getString(R.string.keyboard_password)
-      Phone.link == "unpaired" -> getString(R.string.unpaired)
-      Phone.link == "not-paired" || Phone.link == "wrong-computer" ->
-        getString(R.string.pair_again, name)
-      Phone.link == "phone-too-old" -> getString(R.string.phone_too_old)
-      Phone.link == "computer-too-old" -> getString(R.string.computer_too_old, name)
-      !dictation.microphoneAllowed() -> getString(R.string.needs_microphone)
-      Phone.link == "connecting" -> getString(R.string.connecting, name)
-      Phone.link == "off" -> getString(R.string.computer_off, name)
-      else -> getString(R.string.appears_here)
-    }
-    dots?.scene = when (phase) {
-      Dictation.Phase.RECORDING -> DotsView.Scene.VOICE
-      Dictation.Phase.WRITING -> DotsView.Scene.WRITING
-      else -> DotsView.Scene.IDLE
-    }
-    val recording = phase == Dictation.Phase.RECORDING
-    talk.text = getString(
-      when {
-        recording -> R.string.done
-        dictation.needsApp() -> R.string.open_yappr
-        else -> R.string.hold_and_speak
-      },
+    bar.show(
+      phase, notice,
+      canTalk = phase != Dictation.Phase.WRITING && !isPassword() && !dictation.needsApp(),
+      canPaste = clip() != null,
     )
-    talk.background = round(if (recording) look.live else look.ink, 30)
-    talk.setTextColor(look.panel)
-    talk.alpha = if (phase == Dictation.Phase.WRITING || isPassword()) 0.4f else 1f
-    cancel?.visibility =
-      if (phase == Dictation.Phase.IDLE) View.INVISIBLE else View.VISIBLE
+  }
+
+  /** The language or another setting changed. */
+  private fun reload() {
+    showKeys()
+    begin(input, options)
+  }
+
+  /** Tells Rust about the field. */
+  private fun begin(input: Int, options: Int) = decide { connection, before ->
+    // A word from before isn't ours any more.
+    connection.finishComposingText()
+    Typing.begin(input, options, before ?: "")
   }
 
   private fun say(message: String) {
@@ -238,10 +167,19 @@ class YapprKeyboardService : InputMethodService() {
     render()
   }
 
+  override fun onNotice() {
+    main.removeCallbacks(clearNotice)
+    clearNotice.run()
+  }
+
   // Lifecycle
 
   override fun onWindowShown() {
     super.onWindowShown()
+    // Views that were made while it was hidden don't know about the gesture bar.
+    // They would jump up with the first key.
+    root?.requestApplyInsets()
+    getSystemService(ClipboardManager::class.java).addPrimaryClipChangedListener(copied)
     setOnScreen(true)
     dictation.open()
     render()
@@ -249,25 +187,50 @@ class YapprKeyboardService : InputMethodService() {
 
   override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
     super.onStartInputView(info, restarting)
+    asker.removeCallbacks(lookAgain)
+    input = info?.inputType ?: 0
+    options = info?.imeOptions ?: 0
+    field = Typing.field(input, options)
+    cursor = info?.initialSelEnd ?: -1
+    selected = info != null && info.initialSelStart != info.initialSelEnd
+    // Some apps start over while someone types.
+    if (!restarting) {
+      page = 0
+      showEmoji(false)
+    }
+    showKeys()
+    begin(input, options)
     render()
+  }
+
+  override fun onFinishInputView(finishing: Boolean) {
+    asker.removeCallbacks(lookAgain)
+    // Android's own way would finish the word here and now, before the last keys
+    // have reached the field, and they would write it once more.
+    decide(asks = false) { _, _ -> Typing.finish() }
+    Typing.save()
   }
 
   override fun onWindowHidden() {
     super.onWindowHidden()
+    getSystemService(ClipboardManager::class.java).removePrimaryClipChangedListener(copied)
     setOnScreen(false)
     notice = null
     dictation.close()
   }
 
   override fun onDestroy() {
+    getSystemService(ClipboardManager::class.java).removePrimaryClipChangedListener(copied)
+    main.removeCallbacksAndMessages(null)
+    asking.quitSafely()
     dictation.close()
     Phone.listen(Phone.Place.KEYBOARD, null)
     setOnScreen(false)
     super.onDestroy()
   }
 
-  // Android hides on-screen keyboards while a physical one is attached. This
-  // one isn't a substitute for it, so it shows anyway.
+  // Android hides on-screen keyboards while a physical one is attached. Someone
+  // may still want to speak, so this one shows anyway.
   override fun onEvaluateInputViewShown(): Boolean {
     super.onEvaluateInputViewShown()
     return true
@@ -282,7 +245,7 @@ class YapprKeyboardService : InputMethodService() {
   private var began = false
 
   /** Held, it records until it's let go. Tapped, until the next tap. */
-  private fun onTalk(view: View, event: MotionEvent): Boolean {
+  override fun onTalk(view: View, event: MotionEvent): Boolean {
     when (event.actionMasked) {
       MotionEvent.ACTION_DOWN -> {
         view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
@@ -299,77 +262,283 @@ class YapprKeyboardService : InputMethodService() {
     return true
   }
 
+  override fun onTalkClick() {
+    if (dictation.phase == Dictation.Phase.RECORDING) dictation.stop() else begin()
+  }
+
+  override fun onCancel() = dictation.cancel()
+
   private fun begin(): Boolean {
-    if (dictation.phase == Dictation.Phase.WRITING || isPassword()) return false
+    if (dictation.phase == Dictation.Phase.WRITING) return false
+    if (isPassword()) {
+      say(getString(R.string.keyboard_password))
+      return false
+    }
     if (dictation.needsApp()) {
-      openApp()
+      openApp(MainActivity.EXTRA_SETUP)
       return false
     }
     main.removeCallbacks(clearNotice)
     notice = null
-    return dictation.start(private = isPrivate())
+    if (!dictation.start(private = isPrivate())) return false
+    problem()?.let(::say)
+    return true
+  }
+
+  /** Why there may be no text soon. The recording is kept. */
+  private fun problem(): String? {
+    val name = Phone.computer ?: getString(R.string.your_computer)
+    return when (Phone.link) {
+      "phone-too-old" -> getString(R.string.phone_too_old)
+      "computer-too-old" -> getString(R.string.computer_too_old, name)
+      "off" -> getString(R.string.computer_off, name)
+      else -> null
+    }
   }
 
   /** Nothing that is said aloud should become a password. */
-  private fun isPassword(): Boolean {
-    val type = currentInputEditorInfo?.inputType ?: return false
-    val variation = type and InputType.TYPE_MASK_VARIATION
-    return when (type and InputType.TYPE_MASK_CLASS) {
-      InputType.TYPE_CLASS_TEXT -> variation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
-        variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD ||
-        variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
-      InputType.TYPE_CLASS_NUMBER -> variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD
-      else -> false
-    }
-  }
+  private fun isPassword() = field.kind == "password" || field.kind == "pin"
 
   /** The app asks for nothing to be remembered, as in a private tab. */
-  private fun isPrivate() = (currentInputEditorInfo?.imeOptions ?: 0) and
-    EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0
+  private fun isPrivate() = options and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0
+
+  /** What was said, at the cursor. */
+  private fun type(text: String): Boolean {
+    if (!onScreen || isPassword()) return false
+    val connection = currentInputConnection ?: return false
+    // A word that is being typed stays as it is, and the text comes after it.
+    return synchronized(one) { perform(connection, Typing.insert(text)) }
+  }
 
   // Typing
 
-  private fun type(text: String): Boolean {
-    if (!onScreen || isPassword()) return false
-    val input = currentInputConnection ?: return false
-    return input.commitText(Words.spaced(text, input.getTextBeforeCursor(1, 0)?.lastOrNull()), 1)
+  /** Lets Rust decide with the text before the cursor, and does what it says. */
+  private fun decide(
+    asks: Boolean = true,
+    then: ((InputConnection) -> Unit)? = null,
+    ask: (InputConnection, String?) -> Typing.Now?,
+  ) {
+    // The field that is there now, even if it's another one's turn soon.
+    val connection = currentInputConnection ?: return
+    asker.post {
+      val before = if (asks) connection.getTextBeforeCursor(AROUND, 0)?.toString() else null
+      synchronized(one) { perform(connection, ask(connection, before)) }
+      then?.invoke(connection)
+    }
   }
 
-  private fun deleteBackward() {
-    val input = currentInputConnection ?: return
-    if (!input.getSelectedText(0).isNullOrEmpty()) {
-      input.commitText("", 1)
+  /** Does what Rust says, and looks for words that fit. False if it can't. */
+  private fun perform(connection: InputConnection, now: Typing.Now?): Boolean {
+    now ?: return false
+    var done = true
+    if (now.edits.isNotEmpty()) {
+      // What Android tells about the cursor from now on is about this.
+      if (!selected) asker.removeCallbacks(lookAgain)
+      connection.beginBatchEdit()
+      for (edit in now.edits) {
+        done = when (edit.what) {
+          "compose" -> connection.setComposingText(edit.text, 1)
+          "commit" -> connection.commitText(edit.text, 1)
+          "finish" -> connection.finishComposingText()
+          "delete" -> connection.deleteSurroundingText(edit.count, 0)
+          "backspace" -> deleteBackward(connection)
+          "resume" -> connection.setComposingRegion(cursor - edit.count, cursor)
+          else -> true
+        } && done
+      }
+      connection.endBatchEdit()
+    }
+    writing = now.writing
+    number = now.number
+    main.post {
+      if (now.number != number) return@post
+      keys?.shift = now.shift
+      if (!field.suggest) suggested(emptyList())
+    }
+    if (field.suggest) {
+      Typing.suggest(this) { if (it.number == number) suggested(it.words) }
+    }
+    return done
+  }
+
+  private fun suggested(words: List<Typing.Suggestion>) {
+    val bar = bar ?: return
+    if (words.isEmpty() && bar.suggestions.isEmpty()) return
+    bar.suggestions = words
+    render()
+  }
+
+  override fun onType(text: String, x: Float, y: Float) =
+    decide { _, before -> Typing.press(Typing.Press.TYPE, text, x, y, before) }
+
+  override fun onKey(does: Typing.Does) {
+    when (does) {
+      Typing.Does.SPACE -> {
+        press(Typing.Press.SPACE)
+        turnTo(0)
+      }
+      Typing.Does.ENTER -> enterAction().let { action ->
+        press(Typing.Press.ENTER) { pressEnter(it, action) }
+      }
+      Typing.Does.DELETE -> press(Typing.Press.DELETE)
+      Typing.Does.SHIFT -> press(Typing.Press.SHIFT)
+      Typing.Does.LETTERS -> turnTo(0)
+      Typing.Does.SYMBOLS -> turnTo(1)
+      Typing.Does.MORE_SYMBOLS -> turnTo(2)
+      // The answer comes with the settings, see [render].
+      Typing.Does.GLOBE -> Typing.nextLanguage()
+      Typing.Does.TYPE -> {}
+    }
+  }
+
+  private fun press(press: Typing.Press, then: ((InputConnection) -> Unit)? = null) =
+    decide(then = then) { _, before -> Typing.press(press, "", -1f, -1f, before) }
+
+  override fun onHoldGlobe() = showPicker()
+
+  override fun onTool(tool: KeysView.Tool) = when (tool) {
+    KeysView.Tool.EMOJI -> showEmoji(true)
+    KeysView.Tool.SWITCH -> switchKeyboard()
+    KeysView.Tool.SETTINGS -> openApp(MainActivity.EXTRA_KEYBOARD)
+  }
+
+  override fun onGlide(path: FloatArray, first: String) = decide { _, before ->
+    Typing.glide(path, before)?.takeIf { it.edits.isNotEmpty() }
+      // It was only a careless tap.
+      ?: Typing.press(Typing.Press.TYPE, first, -1f, -1f, before)
+  }
+
+  override fun onPick(word: String) = decide { _, before -> Typing.pick(word, before) }
+
+  override fun onCursor(by: Int) = decide(asks = false, then = { move(it, by) }) { _, _ ->
+    Typing.finish().takeIf { writing }
+  }
+
+  private fun move(connection: InputConnection, by: Int) {
+    val next =
+      if (by < 0) connection.getTextBeforeCursor(2, 0) else connection.getTextAfterCursor(2, 0)
+    if (next.isNullOrEmpty()) return
+    if (cursor < 0) {
+      key(connection, if (by < 0) KeyEvent.KEYCODE_DPAD_LEFT else KeyEvent.KEYCODE_DPAD_RIGHT)
+      return
+    }
+    // Emoji are two of Java's characters, and nobody stops in between.
+    val pair = next.length == 2 && Character.isSurrogatePair(next[0], next[1])
+    cursor += if (pair) by * 2 else by
+    connection.setSelection(cursor, cursor)
+  }
+
+  /** The cursor went somewhere, by a finger or by what was just typed. */
+  override fun onUpdateSelection(
+    oldStart: Int, oldEnd: Int, newStart: Int, newEnd: Int, wordStart: Int, wordEnd: Int,
+  ) {
+    super.onUpdateSelection(oldStart, oldEnd, newStart, newEnd, wordStart, wordEnd)
+    cursor = newEnd
+    selected = newStart != newEnd
+    asker.removeCallbacks(lookAgain)
+    val ours = writing && newStart == newEnd && wordEnd == newEnd
+    // News about what was typed before may come late. What isn't corrected soon
+    // is true. Typing never selects anything, and the next key is for all of it.
+    if (!ours) asker.postDelayed(lookAgain, if (selected) 0 else 120)
+  }
+
+  private val lookAgain = Runnable {
+    val connection = currentInputConnection ?: return@Runnable
+    val before = connection.getTextBeforeCursor(AROUND, 0)?.toString() ?: return@Runnable
+    val after = connection.getTextAfterCursor(1, 0)?.toString() ?: ""
+    synchronized(one) {
+      if (writing) connection.finishComposingText()
+      perform(connection, Typing.moved(before, after, resume = !selected && cursor >= 0))
+    }
+  }
+
+  private fun deleteBackward(connection: InputConnection) =
+    if (selected) {
+      connection.commitText("", 1)
     } else {
       // A key press, so the app deletes what it considers one character.
-      sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
+      key(connection, KeyEvent.KEYCODE_DEL)
+    }
+
+  private fun key(connection: InputConnection, code: Int): Boolean {
+    val time = SystemClock.uptimeMillis()
+    val flags = KeyEvent.FLAG_SOFT_KEYBOARD or KeyEvent.FLAG_KEEP_TOUCH_MODE
+    return listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP).all { action ->
+      connection.sendKeyEvent(
+        KeyEvent(
+          time, SystemClock.uptimeMillis(), action, code, 0, 0,
+          KeyCharacterMap.VIRTUAL_KEYBOARD, 0, flags,
+        ),
+      )
     }
   }
 
-  private fun pressEnter() {
-    val info = currentInputEditorInfo
-    val action = (info?.imeOptions ?: 0) and EditorInfo.IME_MASK_ACTION
-    val wantsNewline = info == null ||
-      info.imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION != 0 ||
+  /** What the app wants enter to do, or nothing for a new line. */
+  private fun enterAction(): Int? {
+    val action = options and EditorInfo.IME_MASK_ACTION
+    val newline = options and EditorInfo.IME_FLAG_NO_ENTER_ACTION != 0 ||
       action == EditorInfo.IME_ACTION_NONE || action == EditorInfo.IME_ACTION_UNSPECIFIED
-    if (wantsNewline) {
-      sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
+    return action.takeUnless { newline }
+  }
+
+  private fun pressEnter(connection: InputConnection, action: Int?) {
+    if (action == null) {
+      key(connection, KeyEvent.KEYCODE_ENTER)
     } else {
-      currentInputConnection?.performEditorAction(action)
+      connection.performEditorAction(action)
     }
+  }
+
+  // Tools
+
+  private fun showEmoji(show: Boolean) {
+    val root = root ?: return
+    val keys = keys ?: return
+    emoji?.let(root::removeView)
+    emoji = null
+    keys.visibility = if (show) View.GONE else View.VISIBLE
+    if (!show) return
+    val height = keys.height.takeIf { it > 0 } ?: dp(212)
+    emoji = EmojiView(
+      this, look, remember = !isPrivate(),
+      onType = { onType(it, -1f, -1f) },
+      onDelete = { onKey(Typing.Does.DELETE) },
+      onBack = { showEmoji(false) },
+    ).also { root.addView(it, LinearLayout.LayoutParams(-1, height)) }
+  }
+
+  /** Someone copied something, so there may be a button to paste it now. */
+  private val copied = ClipboardManager.OnPrimaryClipChangedListener { render() }
+
+  /** Whether there is a text to paste, without looking at it. */
+  private fun clip(): ClipDescription? {
+    val clipboard = getSystemService(ClipboardManager::class.java)
+    return clipboard.primaryClipDescription?.takeIf {
+      it.hasMimeType("text/*") &&
+        System.currentTimeMillis() - it.timestamp < CLIP_IS_NEW
+    }
+  }
+
+  override fun onPaste() {
+    val clip = getSystemService(ClipboardManager::class.java).primaryClip ?: return
+    val text = clip.getItemAt(0)?.coerceToText(this)?.toString()
+    if (text.isNullOrEmpty()) return
+    decide(asks = false, then = { it.commitText(text, 1) }) { _, _ -> Typing.finish() }
   }
 
   private fun switchKeyboard() {
     val switched = Build.VERSION.SDK_INT >= 28 && switchToPreviousInputMethod()
-    if (!switched) {
-      getSystemService(InputMethodManager::class.java).showInputMethodPicker()
-    }
+    if (!switched) showPicker()
   }
 
-  private fun openApp() {
+  private fun showPicker() =
+    getSystemService(InputMethodManager::class.java).showInputMethodPicker()
+
+  private fun openApp(page: String) {
     startActivity(
       Intent(this, MainActivity::class.java)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        .putExtra(MainActivity.EXTRA_SETUP, true),
+        .putExtra(page, true),
     )
   }
 
@@ -382,6 +551,10 @@ class YapprKeyboardService : InputMethodService() {
   companion object {
     /** Shorter than this is a tap. */
     private const val TAP = 350L
+    /** How much text before the cursor Rust gets to see. */
+    private const val AROUND = 64
+    /** After that, it's not offered any more. */
+    private const val CLIP_IS_NEW = 5 * 60 * 1000L
 
     /** Whether this keyboard is the one up. The bubble stays away while it is. */
     @Volatile var onScreen = false

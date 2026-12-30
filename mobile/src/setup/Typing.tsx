@@ -45,7 +45,7 @@ export const Typing = () => {
         <Row
           left={<Round name="keyboard" />}
           title="Keyboard"
-          below="A big button and the dots instead of letters"
+          below="Letters, with a microphone above them. For everything you write"
           right={
             status.keyboardEnabled ? (
               <Tag tone="live">on</Tag>
@@ -105,8 +105,9 @@ export const Typing = () => {
           </>
         )}
       <p className="soft">
-        Android warns about both. Yappr only looks at whether you’re in a text
-        field, and only your voice goes out, to your own computer.
+        Android warns about both. The bubble only looks at whether you’re in a
+        text field. What you type stays on this phone, and only your voice goes
+        out, to your own computer.
       </p>
     </>
   );

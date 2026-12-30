@@ -349,8 +349,19 @@ them on:
 - The bubble sits at the side of the screen next to every text field. Tap it to
   speak and again when you're done, or hold it. Hold it while it listens or writes
   to throw the recording away. You can drag it anywhere.
-- The keyboard has a big button and the dots instead of letters. Its keyboard
-  button leads back to your usual one.
+- The keyboard has letters like any other, and a microphone above them. Tap it to
+  speak and again when you're done, or hold it. You can go on typing meanwhile.
+
+**The keyboard** knows English and German. It suggests words, corrects slips when
+you press space, and writes words you glide over the letters. Delete straight
+after a correction brings back what you typed. Hold a key for accents and digits,
+and slide on the space bar to move the cursor. Hold enter for emoji, your other
+keyboard and the settings. After copying something, a button to paste it is above
+the keys while there is nothing to suggest.
+
+It learns your own words, and which one you use next. That stays on the phone. It
+never learns from passwords, addresses, private tabs or dictations. Under Settings,
+Keyboard you can turn that off, or let it forget everything.
 
 If no computer is on, the recording stays in the phone's History with "Try
 again". Away from home it works through a VPN. The app doesn't update itself:

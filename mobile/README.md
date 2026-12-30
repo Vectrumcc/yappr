@@ -24,7 +24,10 @@ behaviour. This folder only records, types and draws.
   - `Phone.kt` is the way into Rust and hands out what happens.
   - `Dictation.kt` is one dictation, from the button to the text. The app, the
     keyboard and the bubble each have one.
-  - `YapprKeyboardService.kt` is the keyboard.
+  - `YapprKeyboardService.kt` is the keyboard. `KeysView.kt` has the keys and the
+    fingers on them, `BarView.kt` what is above them, `EmojiView.kt` the emoji.
+    `Typing.kt` is their way into Rust, which decides what a key does and which
+    words fit (`crates/yappr-phone/src/typing`).
   - `YapprBubbleService.kt` is the bubble next to a text field, an accessibility
     service. `Blob.kt` draws it and moves it.
   - `MainActivity.kt` tells the screens which permissions are there and opens
@@ -42,6 +45,17 @@ behaviour. This folder only records, types and draws.
   `proguard-rules.pro`, or only the release breaks.
 - The screens have their words in place, the keyboard and the bubble in
   `res/values/strings.xml`.
+
+## The keyboard's words
+
+`crates/yappr-phone/words` has a list for each language and the emoji. This writes
+them again:
+
+```bash
+../scripts/words.py
+```
+
+For another language, add its list there, and its keys to `typing/layout.rs`.
 
 ## Building
 

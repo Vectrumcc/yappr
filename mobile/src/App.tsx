@@ -3,6 +3,7 @@ import { setup, usePhase } from "./android";
 import { Icon, Page, type IconName } from "./parts";
 import { Dictation } from "./pages/Dictation";
 import { History } from "./pages/History";
+import { Keyboard } from "./pages/Keyboard";
 import { Settings } from "./pages/Settings";
 import { chosenOf, useHistory, useSnapshot } from "./phone";
 import { Setup } from "./setup/Setup";
@@ -22,13 +23,19 @@ export const App = () => {
   const [tab, setTab] = useState<Tab>("dictation");
   const [open, setOpen] = useState<number | null>(null);
   const [typing, setTyping] = useState(false);
+  const [keyboard, setKeyboard] = useState(false);
   const [adding, setAdding] = useState(false);
 
   // The bubble or the keyboard is missing something and sent someone here.
   useEffect(() => {
     const look = () => {
-      if (document.visibilityState === "visible" && setup?.takeSetupRequest())
-        setTyping(true);
+      if (document.visibilityState !== "visible") return;
+      if (setup?.takeSetupRequest()) setTyping(true);
+      if (setup?.takeKeyboardRequest()) {
+        setTyping(false);
+        setTab("settings");
+        setKeyboard(true);
+      }
     };
     look();
     document.addEventListener("visibilitychange", look);
@@ -56,6 +63,8 @@ export const App = () => {
         <Page title="Speak into other apps" onBack={() => setTyping(false)}>
           <Typing />
         </Page>
+      ) : keyboard ? (
+        <Keyboard now={now} onBack={() => setKeyboard(false)} />
       ) : tab === "dictation" ? (
         <Dictation
           now={now}
@@ -73,6 +82,7 @@ export const App = () => {
           now={now}
           chosen={chosen}
           onTyping={() => setTyping(true)}
+          onKeyboard={() => setKeyboard(true)}
           onAdd={() => setAdding(true)}
         />
       )}
@@ -84,6 +94,7 @@ export const App = () => {
             aria-current={tab === id && !typing ? "page" : undefined}
             onClick={() => {
               setTyping(false);
+              setKeyboard(false);
               setOpen(null);
               setTab(id);
             }}

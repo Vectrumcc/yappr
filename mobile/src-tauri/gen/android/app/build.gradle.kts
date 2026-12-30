@@ -82,6 +82,8 @@ android {
     }
     // The desktop's fonts, for the keyboard and the bubble.
     sourceSets.getByName("main").assets.srcDir("../../../../../assets/fonts")
+    // The words and emoji for the keyboard.
+    sourceSets.getByName("main").assets.srcDir("../../../../../crates/yappr-phone/words")
 }
 
 kotlin {

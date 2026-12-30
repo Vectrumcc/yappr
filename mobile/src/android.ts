@@ -16,6 +16,7 @@ interface SetupBridge {
   bottom(): number;
   status(): string;
   takeSetupRequest(): boolean;
+  takeKeyboardRequest(): boolean;
   requestPermission(which: "microphone" | "localNetwork"): void;
   openKeyboardSettings(): void;
   openBubbleSettings(): void;

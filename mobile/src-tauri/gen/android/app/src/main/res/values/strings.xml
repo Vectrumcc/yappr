@@ -3,12 +3,7 @@
     <string name="main_activity_title" translatable="false">Yappr</string>
 
     <!-- The keyboard and the bubble (Dictation.kt). -->
-    <string name="appears_here">The text appears where your cursor is</string>
-    <string name="hold_and_speak">Hold and speak</string>
     <string name="done">Done</string>
-    <string name="open_yappr">Open Yappr</string>
-    <string name="listening">Listening</string>
-    <string name="writing">Your text is on its way</string>
     <string name="cancelled">Thrown away</string>
     <string name="copied">Copied. Paste it where you want it</string>
     <string name="nothing_heard">Nobody spoke</string>
@@ -27,23 +22,33 @@
     <string name="there_failed">Copied here. It couldn’t be typed on %1$s</string>
 
     <!-- The connection. -->
-    <string name="unpaired">Yappr needs your computer first</string>
-    <string name="pair_again">Pair %1$s again in Yappr</string>
     <string name="phone_too_old">This phone needs a newer Yappr</string>
     <string name="computer_too_old">%1$s needs a newer Yappr</string>
-    <string name="needs_microphone">Yappr may not hear you yet</string>
-    <string name="connecting">Connecting to %1$s</string>
     <string name="computer_off">%1$s is off. Recordings wait in Yappr</string>
 
     <!-- The keyboard (YapprKeyboardService.kt). -->
     <string name="keyboard_name" translatable="false">Yappr</string>
-    <string name="keyboard_subtype">Dictation</string>
+    <string name="keyboard_subtype">Keyboard</string>
+    <string name="keyboard_subtype_voice">Dictation</string>
     <string name="keyboard_password">Passwords are better typed</string>
+    <string name="keyboard_speak">Speak</string>
+    <string name="keyboard_done">Done</string>
     <string name="keyboard_cancel">Throw away</string>
     <string name="keyboard_switch">Other keyboard</string>
     <string name="keyboard_space">space</string>
     <string name="keyboard_backspace">Delete</string>
     <string name="keyboard_enter">Enter</string>
+    <string name="keyboard_shift">Shift</string>
+    <string name="keyboard_shift_on">Shift is on</string>
+    <string name="keyboard_shift_lock">Capitals only</string>
+    <string name="keyboard_symbols">Symbols</string>
+    <string name="keyboard_more_symbols">More symbols</string>
+    <string name="keyboard_letters">Letters</string>
+    <string name="keyboard_language">Next language</string>
+    <string name="keyboard_emoji">Emoji</string>
+    <string name="keyboard_recent">Used lately</string>
+    <string name="keyboard_paste">Paste</string>
+    <string name="keyboard_settings">Settings</string>
 
     <!-- The bubble (YapprBubbleService.kt). -->
     <string name="bubble_name" translatable="false">Yappr Bubble</string>

@@ -5,6 +5,7 @@
 //! No text is ever logged.
 
 pub mod history;
+pub mod typing;
 
 use anyhow::{Context, Result};
 use history::{Entry, History, Journal, SHORTEST, samples};
@@ -16,6 +17,7 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
+use typing::KeyboardSettings;
 use yappr_link::{
     client::{self, Link, PairError, Put, Remote, View},
     files::write_private,
@@ -63,6 +65,7 @@ pub struct Settings {
     /// gone, it is the one paired first.
     pub computer: Option<String>,
     pub setup_done: bool,
+    pub keyboard: KeyboardSettings,
 }
 
 impl Default for Settings {
@@ -73,6 +76,7 @@ impl Default for Settings {
             to_computer: true,
             computer: None,
             setup_done: false,
+            keyboard: KeyboardSettings::default(),
         }
     }
 }
