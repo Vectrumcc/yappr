@@ -5,6 +5,7 @@
 //! It has nothing to do with the connections in [`crate::Phone`] and doesn't
 //! wait for them. Nothing typed is ever logged.
 
+pub mod emoji;
 pub mod field;
 pub mod glide;
 pub mod guess;
@@ -13,6 +14,7 @@ pub mod learned;
 mod typist;
 pub mod words;
 
+use emoji::Emoji;
 use field::Field;
 use layout::{Language, Layout, Page, Point};
 use learned::Learned;
@@ -39,6 +41,8 @@ pub struct KeyboardSettings {
     pub correct: bool,
     pub learn: bool,
     pub number_row: bool,
+    /// Suggest one that fits the word.
+    pub emoji: bool,
     pub shortcuts: Vec<Shortcut>,
 }
 
@@ -59,6 +63,7 @@ impl Default for KeyboardSettings {
             correct: true,
             learn: true,
             number_row: false,
+            emoji: true,
             shortcuts: Vec::new(),
         }
     }
@@ -160,6 +165,7 @@ pub enum Kind {
     Correction,
     /// The same, but someone's own shortcut stands for it.
     Shortcut,
+    Emoji,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -174,9 +180,55 @@ pub struct Suggestions {
     pub number: u64,
 }
 
+/// A file from the folder `words`, which the app has inside.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum List {
+    Words(Language),
+    Emoji(Language),
+}
+
+impl List {
+    pub fn file(self) -> String {
+        match self {
+            Self::Words(language) => format!("{}.txt", language.code()),
+            Self::Emoji(language) => format!("emoji-{}.txt", language.code()),
+        }
+    }
+
+    pub fn from_file(name: &str) -> Option<Self> {
+        let name = name.strip_suffix(".txt")?;
+        match name.strip_prefix("emoji-") {
+            Some(code) => Language::from_code(code).map(Self::Emoji),
+            None => Language::from_code(name).map(Self::Words),
+        }
+    }
+}
+
 struct Inner {
     typist: Typist,
     learned: Learned,
+    /// Those of the languages the keyboard has.
+    languages: Vec<Language>,
+    suggest_emoji: bool,
+    emoji: Vec<(Language, Arc<Emoji>)>,
+}
+
+impl Inner {
+    fn needs_emoji(&self) -> Option<List> {
+        let there = |l: &&Language| self.emoji.iter().any(|(e, _)| e == *l);
+        let missing = self.languages.iter().find(|l| !there(l));
+        missing.map(|&l| List::Emoji(l))
+    }
+
+    /// One for the word that is being written, or for the one just before.
+    fn emoji(&self) -> Option<Suggestion> {
+        let word = self.typist.subject().filter(|_| self.suggest_emoji)?;
+        let sign = self.emoji.iter().find_map(|(_, e)| e.for_word(&word))?;
+        Some(Suggestion {
+            text: sign.to_owned(),
+            kind: Kind::Emoji,
+        })
+    }
 }
 
 /// Shared by everything that types. Looking for words doesn't block it.
@@ -196,6 +248,9 @@ impl Typing {
             inner: Mutex::new(Inner {
                 typist: Typist::default(),
                 learned: Learned::load(dir),
+                languages: Vec::new(),
+                suggest_emoji: true,
+                emoji: Vec::new(),
             }),
             file: Mutex::default(),
         }
@@ -209,18 +264,47 @@ impl Typing {
     pub fn begin(&self, field: Field, settings: &KeyboardSettings, text: &str) -> Now {
         let mut inner = self.lock();
         inner.typist.begin(field, settings, text);
+        inner.languages = settings.known();
+        inner.suggest_emoji = settings.emoji;
         inner.typist.now(Vec::new())
     }
 
-    /// The list of a language, as `scripts/words.py` writes it.
-    pub fn read_words(&self, language: Language, list: &str) {
-        let words = Arc::new(Words::read(list));
-        self.lock().typist.set_words(language, words);
+    /// A list as `scripts/words.py` writes it.
+    pub fn read(&self, list: List, text: &str) {
+        match list {
+            List::Words(language) => {
+                let words = Arc::new(Words::read(text));
+                self.lock().typist.set_words(language, words);
+            }
+            List::Emoji(language) => {
+                let emoji = Arc::new(Emoji::read(text));
+                let mut inner = self.lock();
+                inner.emoji.retain(|(l, _)| *l != language);
+                inner.emoji.push((language, emoji));
+            }
+        }
     }
 
-    /// The language whose list is still missing.
-    pub fn needs_words(&self) -> Option<Language> {
-        self.lock().typist.needs_words()
+    /// The list that is still missing to suggest something.
+    pub fn needs(&self) -> Option<List> {
+        let inner = self.lock();
+        let words = inner.typist.needs_words().map(List::Words);
+        let emoji = || {
+            let wanted = inner.suggest_emoji && inner.typist.suggests();
+            inner.needs_emoji().filter(|_| wanted)
+        };
+        words.or_else(emoji)
+    }
+
+    /// The one that is still missing to look for emoji.
+    pub fn needs_emoji(&self) -> Option<List> {
+        self.lock().needs_emoji()
+    }
+
+    pub fn search_emoji(&self, query: &str) -> Vec<String> {
+        let emoji = self.lock().emoji.clone();
+        let lists: Vec<_> = emoji.into_iter().map(|(_, list)| list).collect();
+        emoji::search(&lists, query)
     }
 
     /// A key was pressed. `text` is that before the cursor, if the field said
@@ -290,7 +374,11 @@ impl Typing {
             (asked, inner.learned.words().clone())
         };
         let guess = asked.guess(&learned);
-        self.lock().typist.set_guess(guess)
+        let mut inner = self.lock();
+        let mut found = inner.typist.set_guess(guess);
+        // It comes after the words, so that they stay where they are.
+        found.words.extend(inner.emoji());
+        found
     }
 
     /// Someone doesn't want to see this word above the keys again.

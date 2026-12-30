@@ -48,6 +48,9 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
   private var bar: BarView? = null
   private var keys: KeysView? = null
   private var emoji: EmojiView? = null
+  private val emojis by lazy { Emojis(this) }
+  /** While it's there, the keys write into it. */
+  private var search: EmojiSearch? = null
   private var look = Theme.dark
 
   /** The text field, as its app describes it. */
@@ -96,6 +99,7 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
     bar = BarView(this, look, this).also { root.addView(it, LinearLayout.LayoutParams(-1, dp(48))) }
     keys = KeysView(this, look, this).also { root.addView(it, LinearLayout.LayoutParams(-1, -2)) }
     emoji = null
+    search = null
     this.root = root
     window.window?.let {
       // Android's own buttons are drawn on the panel, too.
@@ -112,9 +116,9 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
     settings = Phone.keyboard
     keys?.apply {
       keys = Typing.keys(input, options, page)
-      glides = field.suggest
+      glides = field.suggest && search == null
       previews = !isPassword()
-      enter = enterIcon()
+      enter = if (search == null) enterIcon() else R.drawable.ic_keyboard_check
     }
   }
 
@@ -362,27 +366,40 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
     return done
   }
 
-  private fun suggested(words: List<Typing.Suggestion>) {
+  private fun suggested(found: List<Typing.Suggestion>) {
     val bar = bar ?: return
+    val words = found.mapNotNull {
+      if (it.kind != Typing.Kind.EMOJI) return@mapNotNull it
+      if (!Emojis.canDraw(it.text)) null else Typing.Suggestion(emojis.toned(it.text), it.kind)
+    }
     if (words.isEmpty() && bar.suggestions.isEmpty()) return
     bar.answer()
     bar.suggestions = words
     render()
   }
 
-  override fun onType(text: String, x: Float, y: Float) =
+  override fun onType(text: String, x: Float, y: Float) {
+    search?.let { return it.type(text) }
     decide { _, before -> Typing.press(Typing.Press.TYPE, text, x, y, before) }
+  }
+
+  private fun typeEmoji(sign: String) {
+    // Nothing is remembered from a private tab.
+    if (!isPrivate()) emojis.used(sign)
+    decide { _, before -> Typing.press(Typing.Press.TYPE, sign, -1f, -1f, before) }
+  }
 
   override fun onKey(does: Typing.Does) {
+    val search = search
     when (does) {
       Typing.Does.SPACE -> {
-        press(Typing.Press.SPACE)
+        if (search != null) search.type(" ") else press(Typing.Press.SPACE)
         turnTo(0)
       }
-      Typing.Does.ENTER -> enterAction().let { action ->
+      Typing.Does.ENTER -> if (search != null) search.first() else enterAction().let { action ->
         press(Typing.Press.ENTER) { pressEnter(it, action) }
       }
-      Typing.Does.DELETE -> press(Typing.Press.DELETE)
+      Typing.Does.DELETE -> if (search != null) search.delete() else press(Typing.Press.DELETE)
       Typing.Does.SHIFT -> press(Typing.Press.SHIFT)
       Typing.Does.LETTERS -> turnTo(0)
       Typing.Does.SYMBOLS -> turnTo(1)
@@ -412,6 +429,11 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
 
   override fun onPick(word: String) = decide { _, before -> Typing.pick(word, before) }
 
+  override fun onPickEmoji(sign: String) {
+    if (!isPrivate()) emojis.used(sign)
+    onPick(sign)
+  }
+
   override fun onHold(word: String) {
     val bar = bar ?: return
     val yes = getString(R.string.keyboard_never_yes)
@@ -431,7 +453,11 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
   private var back: Back? = null
 
   /** Shows what goes away, so that nobody deletes too much. */
-  override fun onSelectWords(count: Int) = decide(asks = false, then = { connection ->
+  override fun onSelectWords(count: Int) {
+    if (search == null) selectWords(count)
+  }
+
+  private fun selectWords(count: Int) = decide(asks = false, then = { connection ->
     val back = back ?: lookBack(connection).also { back = it }
     back.chosen = if (count == 0) 0 else back.words.getOrNull(count - 1) ?: back.words.lastOrNull() ?: 0
     if (back.end >= 0) connection.setSelection(back.end - back.chosen, back.end)
@@ -444,7 +470,12 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
     return Back(now?.let { it.startOffset + it.selectionEnd } ?: cursor, Typing.wordsBack(before))
   }
 
-  override fun onDeleteSelected() = decide(asks = false, then = { connection ->
+  override fun onDeleteSelected() {
+    search?.let { return it.clear() }
+    deleteSelected()
+  }
+
+  private fun deleteSelected() = decide(asks = false, then = { connection ->
     back?.takeIf { it.chosen > 0 }?.let {
       if (it.end >= 0) connection.commitText("", 1)
       else connection.deleteSurroundingText(it.chosen, 0)
@@ -452,8 +483,9 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
     back = null
   }) { _, _ -> null }
 
-  override fun onCursor(by: Int) = decide(asks = false, then = { move(it, by) }) { _, _ ->
-    Typing.finish().takeIf { writing }
+  override fun onCursor(by: Int) {
+    if (search != null) return
+    decide(asks = false, then = { move(it, by) }) { _, _ -> Typing.finish().takeIf { writing } }
   }
 
   private fun move(connection: InputConnection, by: Int) {
@@ -533,18 +565,37 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
 
   // Tools
 
+  /** Instead of the bar, since both would take too much of the screen. */
+  private fun showSearch(show: Boolean) {
+    val root = root ?: return
+    if (!show && search == null) return
+    if (show) showEmoji(false)
+    search?.let(root::removeView)
+    search = if (!show) null else EmojiSearch(
+      this, look, emojis,
+      onFind = { query, found -> Typing.searchEmoji(this, query, found) },
+      onType = ::typeEmoji,
+      onClose = { showSearch(false) },
+    ).also { root.addView(it, 0, LinearLayout.LayoutParams(-1, -2)) }
+    bar?.visibility = if (show) View.GONE else View.VISIBLE
+    page = 0
+    showKeys()
+  }
+
   private fun showEmoji(show: Boolean) {
     val root = root ?: return
     val keys = keys ?: return
+    showSearch(false)
     emoji?.let(root::removeView)
     emoji = null
     keys.visibility = if (show) View.GONE else View.VISIBLE
     if (!show) return
     val height = keys.height.takeIf { it > 0 } ?: dp(212)
     emoji = EmojiView(
-      this, look, remember = !isPrivate(),
-      onType = { onType(it, -1f, -1f) },
+      this, look, emojis,
+      onType = ::typeEmoji,
       onDelete = { onKey(Typing.Does.DELETE) },
+      onSearch = { showSearch(true) },
       onBack = { showEmoji(false) },
     ).also { root.addView(it, LinearLayout.LayoutParams(-1, height)) }
   }

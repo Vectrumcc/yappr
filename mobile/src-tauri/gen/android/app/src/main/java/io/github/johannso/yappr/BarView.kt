@@ -26,6 +26,7 @@ class BarView(context: Context, private val look: Theme, private val on: Listene
   LinearLayout(context) {
   interface Listener {
     fun onPick(word: String)
+    fun onPickEmoji(sign: String)
     /** Held, because someone doesn't want to see it again. */
     fun onHold(word: String)
     fun onPaste()
@@ -149,7 +150,7 @@ class BarView(context: Context, private val look: Theme, private val on: Listene
 
   private fun word(suggestion: Typing.Suggestion) = TextView(context).apply {
     text = suggestion.text.replace('\n', ' ')
-    textSize = 17f
+    textSize = if (suggestion.kind == Typing.Kind.EMOJI) 23f else 17f
     val font = Fonts.text(context)
     val next =
       suggestion.kind == Typing.Kind.CORRECTION || suggestion.kind == Typing.Kind.SHORTCUT
@@ -163,11 +164,12 @@ class BarView(context: Context, private val look: Theme, private val on: Listene
     } else {
       TextUtils.TruncateAt.START
     }
-    setPadding(dp(6), 0, dp(6), 0)
+    if (suggestion.kind != Typing.Kind.EMOJI) setPadding(dp(6), 0, dp(6), 0)
     background = pressed(if (next) round(look.accentSoft) else null)
     setOnClickListener {
       it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-      on.onPick(suggestion.text)
+      if (suggestion.kind == Typing.Kind.EMOJI) on.onPickEmoji(suggestion.text)
+      else on.onPick(suggestion.text)
     }
     if (suggestion.kind == Typing.Kind.WORD || suggestion.kind == Typing.Kind.CORRECTION) {
       setOnLongClickListener {
@@ -181,7 +183,10 @@ class BarView(context: Context, private val look: Theme, private val on: Listene
     set(value) {
       field = value
       words.removeAllViews()
-      value.forEach { words.addView(word(it), LayoutParams(0, -1, 1f)) }
+      value.forEach {
+        val narrow = it.kind == Typing.Kind.EMOJI
+        words.addView(word(it), if (narrow) LayoutParams(dp(46), -1) else LayoutParams(0, -1, 1f))
+      }
     }
 
   private var again = {}

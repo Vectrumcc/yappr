@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 use yappr_phone::typing::{
-    Edit, KeyboardSettings, Kind, Now, Press, Shift, Shortcut, Typing,
+    Edit, KeyboardSettings, Kind, List, Now, Press, Shift, Shortcut, Typing,
     field::Field,
     keys,
     layout::{Does, Language, Page, Places},
@@ -59,11 +59,11 @@ impl Screen {
     }
 
     fn read(&mut self) {
-        while let Some(language) = self.typing.needs_words() {
-            let file = format!("words/{}.txt", language.code());
-            let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(file);
-            let list = std::fs::read_to_string(file).unwrap();
-            self.typing.read_words(language, &list);
+        while let Some(list) = self.typing.needs() {
+            let file = format!("{}/words/{}", env!("CARGO_MANIFEST_DIR"), list.file());
+            assert_eq!(List::from_file(&list.file()), Some(list));
+            let text = std::fs::read_to_string(file).unwrap();
+            self.typing.read(list, &text);
         }
     }
 
@@ -429,7 +429,7 @@ fn without_a_list_the_keys_still_type() {
     let mut screen = Screen::new("en", CHAT);
     screen.settings.languages = vec!["de".into()];
     screen.begin();
-    assert_eq!(screen.typing.needs_words(), Some(Language::German));
+    assert_eq!(screen.typing.needs(), Some(List::Words(Language::German)));
     screen.write("teh Wprld. ");
     assert_eq!(screen.text, "Teh Wprld. ");
 }
@@ -638,4 +638,30 @@ fn how_long_two_languages_take() {
         screen.glide("unterstützung");
         println!("  gliding {:?}", start.elapsed());
     }
+}
+
+#[test]
+fn an_emoji_is_offered_for_a_word_and_takes_its_place() {
+    let pizza = ("🍕".to_owned(), Kind::Emoji);
+    let mut screen = Screen::new("de en", CHAT);
+    screen.write("heute pizza");
+    assert_eq!(screen.bar().last(), Some(&pizza));
+    screen.pick("🍕");
+    assert_eq!(screen.text, "Heute 🍕 ");
+    screen.write("pizza ");
+    assert_eq!(
+        screen.bar().last(),
+        Some(&pizza),
+        "it can come after it, too"
+    );
+    screen.pick("🍕");
+    assert!(screen.text.ends_with("izza 🍕 "), "{}", screen.text);
+    assert_ne!(screen.bar().last(), Some(&pizza), "once is enough");
+    screen.write("pizza. ");
+    assert_ne!(screen.bar().last(), Some(&pizza), "that sentence is over");
+
+    screen.settings.emoji = false;
+    screen.begin();
+    screen.write("pizza");
+    assert_ne!(screen.bar().last(), Some(&pizza));
 }

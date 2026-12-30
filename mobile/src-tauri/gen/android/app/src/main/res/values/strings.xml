@@ -49,6 +49,9 @@
     <string name="keyboard_recent">Used lately</string>
     <string name="keyboard_paste">Paste</string>
     <string name="keyboard_settings">Settings</string>
+    <string name="keyboard_find_emoji">Find an emoji</string>
+    <string name="keyboard_no_emoji">Nothing found. Try another word</string>
+    <string name="keyboard_close">Close</string>
     <string name="keyboard_never">Never suggest “%1$s”?</string>
     <string name="keyboard_never_yes">Never</string>
     <string name="keyboard_no">No</string>

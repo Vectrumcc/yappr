@@ -174,6 +174,17 @@ export const Keyboard = ({
           }
         />
         <Row
+          title="Suggest emoji"
+          below="One that fits the word, next to the other suggestions"
+          right={
+            <Toggle
+              on={keyboard.emoji}
+              label="Suggest emoji"
+              onChange={(emoji) => change({ emoji })}
+            />
+          }
+        />
+        <Row
           title="Row of digits"
           below="Always above the letters. Otherwise hold a letter"
           right={

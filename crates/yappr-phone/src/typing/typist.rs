@@ -538,7 +538,10 @@ impl Typist {
         if word == typed {
             self.kept.insert(typed);
         }
-        self.remember(word, word == self.word.text(), learned);
+        // An emoji is no word to remember.
+        if word.chars().any(char::is_alphanumeric) {
+            self.remember(word, word == self.word.text(), learned);
+        }
         // Next words are offered without having typed a space.
         let inside = self.word.letters.is_empty()
             && self
@@ -662,6 +665,22 @@ impl Typist {
         self.spoken = self.before.ends_with(|c: char| !c.is_whitespace());
         self.settle();
         edits
+    }
+
+    pub fn suggests(&self) -> bool {
+        self.field.suggest
+    }
+
+    /// The word that someone thinks of now: the one that is being written, or
+    /// that before a single space.
+    pub fn subject(&self) -> Option<String> {
+        if !self.field.suggest {
+            return None;
+        }
+        if !self.word.letters.is_empty() {
+            return Some(self.word.text());
+        }
+        last_word(&self.before).map(str::to_owned)
     }
 
     /// The word that was finished before the one that is being written.

@@ -19,10 +19,10 @@ use yappr_dots::{Colours, Scene, Small};
 use yappr_phone::{
     Phone, Place, To,
     typing::{
-        Press, Typing,
+        List, Press, Typing,
         field::Field,
         keys,
-        layout::{Language, Page, Point},
+        layout::{Page, Point},
         words_back,
     },
 };
@@ -279,7 +279,7 @@ fn points(env: &JNIEnv, flat: &JFloatArray) -> Option<Vec<Point>> {
     let length = env.get_array_length(flat).ok()?;
     let mut values = vec![0.; usize::try_from(length).ok()?];
     env.get_float_array_region(flat, 0, &mut values).ok()?;
-    Some(values.chunks_exact(2).map(|p| (p[0], p[1])).collect())
+    Some(values.as_chunks().0.iter().map(|&[x, y]| (x, y)).collect())
 }
 
 /// What the phone speaks, such as `de-DE,en-US`. Only counts until someone
@@ -358,29 +358,47 @@ pub extern "system" fn Java_io_github_johannso_yappr_Typing_nativeBegin<'l>(
     json(&env, now)
 }
 
-/// The language whose list of words is missing, or null.
+/// The file with a list that is missing to suggest words, or to look for emoji.
+/// Null if there is none.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_io_github_johannso_yappr_Typing_nativeNeedsWords<'l>(
+pub extern "system" fn Java_io_github_johannso_yappr_Typing_nativeNeeds<'l>(
     env: JNIEnv<'l>,
     _: JClass<'l>,
+    emoji: jboolean,
 ) -> jstring {
-    let language = typing().and_then(Typing::needs_words);
-    string(&env, language.map(|l| l.code().to_owned()))
+    let list = typing().and_then(|t| {
+        if emoji == 0 {
+            t.needs()
+        } else {
+            t.needs_emoji()
+        }
+    });
+    string(&env, list.map(List::file))
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_io_github_johannso_yappr_Typing_nativeWords<'l>(
+pub extern "system" fn Java_io_github_johannso_yappr_Typing_nativeRead<'l>(
     mut env: JNIEnv<'l>,
     _: JClass<'l>,
-    language: JString<'l>,
+    file: JString<'l>,
     list: JByteArray<'l>,
 ) {
-    let language = text(&mut env, &language).and_then(|l| Language::from_code(&l));
-    let list = env.convert_byte_array(&list).ok();
-    let list = list.and_then(|l| String::from_utf8(l).ok());
-    if let (Some(typing), Some(language), Some(list)) = (typing(), language, list) {
-        typing.read_words(language, &list);
+    let file = text(&mut env, &file).and_then(|f| List::from_file(&f));
+    // If that fails it's an empty one, or the keyboard would ask forever.
+    let list = env.convert_byte_array(&list).unwrap_or_default();
+    if let (Some(typing), Some(file)) = (typing(), file) {
+        typing.read(file, &String::from_utf8_lossy(&list));
     }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_johannso_yappr_Typing_nativeSearchEmoji<'l>(
+    mut env: JNIEnv<'l>,
+    _: JClass<'l>,
+    query: JString<'l>,
+) -> jstring {
+    let query = text(&mut env, &query);
+    json(&env, typing().zip(query).map(|(t, q)| t.search_emoji(&q)))
 }
 
 /// `what` is the same number as in `Typing.kt`. A place below 0 is none. The

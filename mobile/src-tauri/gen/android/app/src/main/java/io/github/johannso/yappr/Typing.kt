@@ -19,7 +19,7 @@ object Typing {
   enum class Press { TYPE, SPACE, ENTER, DELETE, SHIFT }
   enum class Does { TYPE, SHIFT, DELETE, LETTERS, SYMBOLS, MORE_SYMBOLS, GLOBE, SPACE, ENTER }
   enum class Shift { OFF, ONCE, LOCK }
-  enum class Kind { WORD, TYPED, CORRECTION, SHORTCUT }
+  enum class Kind { WORD, TYPED, CORRECTION, SHORTCUT, EMOJI }
 
   /** [x] and [width] are in columns. */
   class Key(
@@ -137,9 +137,8 @@ object Typing {
     val app = context.applicationContext
     worker.removeCallbacksAndMessages(LOOKING)
     val look = Runnable {
-      nativeNeedsWords()?.let { language ->
-        nativeWords(language, app.assets.open("$language.txt").use { it.readBytes() })
-      }
+      // The words of the language on the keys come first, the rest with later keys.
+      nativeNeeds(false)?.let { read(app, it) }
       val found = JSONObject(nativeSuggestions() ?: return@Runnable)
       val words = found.getJSONArray("words")
       val suggestions = Suggestions(
@@ -154,20 +153,38 @@ object Typing {
     worker.postAtTime(look, LOOKING, SystemClock.uptimeMillis())
   }
 
+  private fun read(app: Context, file: String) =
+    nativeRead(file, app.assets.open(file).use { it.readBytes() })
+
+  /** Looks for emoji in all languages. Only the last question gets an answer. */
+  fun searchEmoji(context: Context, query: String, done: (List<String>) -> Unit) {
+    val app = context.applicationContext
+    worker.removeCallbacksAndMessages(SEARCHING)
+    val look = Runnable {
+      while (true) read(app, nativeNeeds(true) ?: break)
+      val found = JSONArray(nativeSearchEmoji(query) ?: "[]")
+      val signs = found.each { found.getString(it) }
+      main.post { done(signs) }
+    }
+    worker.postAtTime(look, SEARCHING, SystemClock.uptimeMillis())
+  }
+
   /** Writes down what was learned. */
   fun save() {
     worker.post { nativeSave() }
   }
 
   private val LOOKING = Any()
+  private val SEARCHING = Any()
 
   @JvmStatic private external fun nativeSpeak(languages: String)
   @JvmStatic private external fun nativeNextLanguage()
   @JvmStatic private external fun nativeField(input: Int, options: Int): String?
   @JvmStatic private external fun nativeKeys(input: Int, options: Int, page: Int): String?
   @JvmStatic private external fun nativeBegin(input: Int, options: Int, before: String): String?
-  @JvmStatic private external fun nativeNeedsWords(): String?
-  @JvmStatic private external fun nativeWords(language: String, list: ByteArray)
+  @JvmStatic private external fun nativeNeeds(emoji: Boolean): String?
+  @JvmStatic private external fun nativeRead(file: String, list: ByteArray)
+  @JvmStatic private external fun nativeSearchEmoji(query: String): String?
   @JvmStatic private external fun nativePress(
     what: Int, key: String, x: Float, y: Float, before: String?, time: Long,
   ): String?

@@ -24,6 +24,8 @@ export interface Keyboard {
   correct: boolean;
   learn: boolean;
   number_row: boolean;
+  /** Suggest one that fits the word. */
+  emoji: boolean;
   shortcuts: Shortcut[];
 }
 
