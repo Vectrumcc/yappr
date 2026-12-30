@@ -230,6 +230,21 @@ nav i {
 .row:has(> .round) {
   padding-inline-start: 11px;
 }
+/* One part opens something, the other is a switch. */
+.row.two {
+  padding: 0 14px 0 0;
+}
+.row.two > button:first-child {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 60px;
+  padding: 10px 0 10px 11px;
+  border-radius: 24px;
+}
+.row.two > button:first-child:active,
 button.row:active,
 .entry:active {
   background: linear-gradient(var(--hover), var(--hover)), var(--raised);

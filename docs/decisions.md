@@ -202,6 +202,10 @@ They are in the git history before 1.0. `data/` is untouched.
   lock Hyprland don't tell logind. If a desktop doesn't answer, that counts as
   locked. On others, such as Sway, Yappr looks for the known programs that lock.
 - The connections end 20 seconds after the app, keyboard or bubble is gone.
+- **Off in the app's Settings means off in Android.** The bubble gives back its
+  access instead of only hiding, so Android has to allow it again. No app may turn
+  off a keyboard, so Yappr hides its own from Android, which remembers that it was
+  allowed. While it's off, it isn't in Android's list of keyboards.
 - **The keyboard's bar shows the dots, and the keys stay.** The check mark is where
   the microphone was and the cross at the other end, for the same reason as in the
   app. A text that arrives in the middle of a word goes behind it, and that word

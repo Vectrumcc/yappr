@@ -100,12 +100,15 @@ export const Row = ({
   below,
   left,
   right,
+  toggle,
   onClick,
 }: {
   title: ReactNode;
   below?: ReactNode;
   left?: ReactNode;
   right?: ReactNode;
+  /** Next to what can be tapped, because it does something else. */
+  toggle?: ReactNode;
   onClick?: () => void;
 }) => {
   const inside = (
@@ -118,6 +121,16 @@ export const Row = ({
       {right}
     </>
   );
+  if (toggle) {
+    return (
+      <div className="row two">
+        <button type="button" onClick={onClick}>
+          {inside}
+        </button>
+        {toggle}
+      </div>
+    );
+  }
   return onClick ? (
     <button type="button" className="row" onClick={onClick}>
       {inside}

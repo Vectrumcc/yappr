@@ -76,6 +76,8 @@ automatic tests.
 - [ ] Turn on the bubble as the setup says. Speak into a chat, a browser and a
       search field, by tapping and by holding.
 - [ ] The same with the keyboard. Go back to the usual one.
+- [ ] Turn the bubble and the keyboard off in the app's Settings. The bubble is gone,
+      and the usual keyboard is there. Turn both on again.
 - [ ] Write a message with the keyboard, in English and in German: with slips, by
       gliding, with emoji. Fast, with both thumbs.
 - [ ] Hold a letter in the first row: nothing of its accents is cut off. Hold enter,
