@@ -142,7 +142,8 @@ jobs:
   # or a library's, is ever near the private key.
   sign:
     needs: [archive, try]
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    # Signing stays with GitHub, which has the key anyway.
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:

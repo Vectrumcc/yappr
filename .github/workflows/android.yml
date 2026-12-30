@@ -110,7 +110,8 @@ jobs:
   sign:
     if: github.ref_type == 'tag' || inputs.tag
     needs: apk
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    # Signing stays with GitHub, which has the key anyway.
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/download-artifact@v4
