@@ -153,11 +153,19 @@ pub fn order(chosen: TypingTool, session: Session, job: Job) -> Vec<TypingTool> 
     tools
 }
 
-/// How `tool` types `text`, or `None` if it would leave something out.
-pub fn typing(tool: TypingTool, text: &str) -> Option<Call> {
-    Some(match tool {
+/// How `tool` types `text`, one run after another, or `None` if it would
+/// leave something out.
+pub fn typing(tool: TypingTool, text: &str) -> Option<Vec<Call>> {
+    Some(vec![match tool {
         TypingTool::Auto => return None,
-        TypingTool::Wtype => Call::new("wtype", &["-"]).input(text),
+        TypingTool::Wtype => {
+            let parts = wtype_parts(text).into_iter();
+            return Some(
+                parts
+                    .map(|part| Call::new("wtype", &["-"]).input(part))
+                    .collect(),
+            );
+        }
         // Only newer ones know this. `insert.rs` asks first.
         TypingTool::Kwtype => Call::new("kwtype", &["--stdin"]).input(text).quotes_text(),
         TypingTool::Dotool => Call::new("dotool", &[])
@@ -170,7 +178,40 @@ pub fn typing(tool: TypingTool, text: &str) -> Option<Call> {
         TypingTool::Xdotool => Call::new("xdotool", &["type", "--clearmodifiers", "--file", "-"])
             .input(text)
             .quotes_text(),
-    })
+    }])
+}
+
+/// The numbers of Backspace, Ctrl and Alt on a real keyboard.
+const WTYPE_SWALLOWED: [usize; 3] = [14, 29, 56];
+/// F1 is the next one.
+const WTYPE_LAST: usize = 58;
+
+/// Pieces of `text` that `wtype` can type in one run without losing anything.
+///
+/// It gives every new character the next number of a key, starting with 1.
+/// Chromium, and with it every Electron app, looks at that number unless the
+/// character is a plain letter or digit. So the 14th would be Backspace and
+/// take the letter before it along, and the 59th would open the help. A new
+/// run starts at 1 again.
+fn wtype_parts(text: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut keys: Vec<char> = Vec::new();
+    let mut start = 0;
+    for (at, c) in text.char_indices() {
+        if keys.contains(&c) {
+            continue;
+        }
+        let number = keys.len() + 1;
+        let swallowed = !c.is_ascii_alphanumeric() && WTYPE_SWALLOWED.contains(&number);
+        if swallowed || number > WTYPE_LAST {
+            parts.push(&text[start..at]);
+            start = at;
+            keys.clear();
+        }
+        keys.push(c);
+    }
+    parts.push(&text[start..]);
+    parts
 }
 
 fn ydotool_knows(c: char) -> bool {
@@ -345,11 +386,54 @@ mod tests {
     #[test]
     fn text_never_becomes_an_argument() {
         for tool in ALL {
-            let call = typing(tool, "secret").unwrap();
-            assert!(!call.arguments.iter().any(|a| a.contains("secret")));
-            let input = String::from_utf8(call.input.unwrap()).unwrap();
-            assert!(input.contains("secret"), "{tool:?}");
+            let calls = typing(tool, "secret").unwrap();
+            assert_eq!(calls.len(), 1, "{tool:?}");
+            for call in calls {
+                assert!(!call.arguments.iter().any(|a| a.contains("secret")));
+                let input = String::from_utf8(call.input.unwrap()).unwrap();
+                assert!(input.contains("secret"), "{tool:?}");
+            }
         }
+    }
+
+    #[test]
+    fn wtype_never_uses_a_key_that_swallows_the_character() {
+        let everything: String = ('!'..='~').chain('¡'..='ÿ').chain('“'..='„').collect();
+        let backwards: String = everything.chars().rev().collect();
+        let texts = [
+            "",
+            "The quick brown fox jumps over the lazy dog. Pack my box. Again.",
+            "Ich komme dann später.",
+            "Über größere Straßen fahren wöchentlich fünfzig Busse, um 7:45 Uhr!\n",
+            &everything,
+            &backwards,
+        ];
+        for text in texts {
+            let parts = wtype_parts(text);
+            assert_eq!(parts.concat(), text);
+            for part in parts {
+                let mut keys = Vec::new();
+                for c in part.chars() {
+                    if !keys.contains(&c) {
+                        keys.push(c);
+                    }
+                }
+                assert!(keys.len() <= WTYPE_LAST);
+                for number in WTYPE_SWALLOWED {
+                    let c = keys.get(number - 1);
+                    assert!(c.is_none_or(char::is_ascii_alphanumeric), "{c:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn wtype_only_starts_again_where_it_has_to() {
+        assert_eq!(wtype_parts("abcdefghijklmnop."), ["abcdefghijklmnop."]);
+        assert_eq!(
+            wtype_parts("abcdefghijklm, abc, yes"),
+            ["abcdefghijklm", ", abc, yes"]
+        );
     }
 
     #[test]

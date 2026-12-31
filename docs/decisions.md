@@ -63,6 +63,10 @@ They are in the git history before 1.0. `data/` is untouched.
 - **Another tool only takes over if the one before didn't start.** One that
   failed or hung may have typed half of the text, and trying again would insert
   that half twice. The text goes to the clipboard instead.
+- **`wtype` types longer texts in several runs.** It numbers its keys in the order
+  the characters appear. Chromium and Electron apps look at the number of anything
+  that isn't a plain letter or digit, so the 14th different character was Backspace
+  and "später" became "ster". A new run starts counting again.
 - **`dotool` and `xdotool`** don't call it a failure when they leave characters
   out. Yappr does, and copies the text.
 - **A script of your own** also gets the text on its standard input, unlike in

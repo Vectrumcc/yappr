@@ -20,7 +20,12 @@ use crate::{
 };
 use clipboard::{Access, Board};
 use serde_json::Value;
-use std::{io, os::unix::fs::MetadataExt, process::Command, time::Duration};
+use std::{
+    io,
+    os::unix::fs::MetadataExt,
+    process::Command,
+    time::{Duration, Instant},
+};
 use tools::{Call, Job, Keys, Session};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -247,12 +252,12 @@ impl Desktop {
         let letters = text.chars().count() as u32;
         let mut pasting_may_work = false;
         for tool in self.tools(chosen, Job::Type) {
-            let call = match tool {
+            let calls = match tool {
                 // What it can't read from stdin it would show to everyone.
                 TypingTool::Kwtype if !self.help("kwtype", &["--help"]).contains("--stdin") => None,
                 tool => tools::typing(tool, text),
             };
-            let Some(call) = call else {
+            let Some(calls) = calls else {
                 if tool == chosen {
                     return Ok(Typed::Impossible);
                 }
@@ -262,15 +267,8 @@ impl Desktop {
             // The others press each key for a while.
             let each = if tool == TypingTool::Wtype { 10 } else { 100 };
             let timeout = self.times.typing + Duration::from_millis(each) * letters;
-            let result = self.call(&call, timeout);
-            if tool == TypingTool::Xdotool && !matches!(result, Err(Trouble::NotStarted(_))) {
-                let _ = self.call(&tools::let_go(), self.times.pressing);
-            }
-            match result {
-                Ok(output) if tools::left_something_out(tool, &output.complaint()) => {
-                    return Err(format!("{} can't type every character", call.program));
-                }
-                Ok(_) => return Ok(Typed::All),
+            match self.type_with(tool, &calls, timeout) {
+                Ok(()) => return Ok(Typed::All),
                 Err(Trouble::NotStarted(e)) => log::warn!("{e}"),
                 Err(Trouble::Failed(e)) => return Err(e),
             }
@@ -280,6 +278,33 @@ impl Desktop {
         } else {
             Err("there is no tool that can type".into())
         }
+    }
+
+    /// All of `calls` together get `timeout`.
+    fn type_with(
+        &self,
+        tool: TypingTool,
+        calls: &[Call],
+        timeout: Duration,
+    ) -> Result<(), Trouble> {
+        let started = Instant::now();
+        for (n, call) in calls.iter().enumerate() {
+            let result = self.call(call, timeout.saturating_sub(started.elapsed()));
+            if tool == TypingTool::Xdotool && !matches!(result, Err(Trouble::NotStarted(_))) {
+                let _ = self.call(&tools::let_go(), self.times.pressing);
+            }
+            match result {
+                Ok(output) if tools::left_something_out(tool, &output.complaint()) => {
+                    let words = format!("{} can't type every character", call.program);
+                    return Err(Trouble::Failed(words));
+                }
+                Ok(_) => {}
+                // The parts before are typed already.
+                Err(Trouble::NotStarted(e)) if n > 0 => return Err(Trouble::Failed(e)),
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(())
     }
 
     fn press(&self, keys: Keys, chosen: TypingTool) -> Result<(), String> {

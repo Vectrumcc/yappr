@@ -215,7 +215,7 @@ fn hyprland_types_with_wtype_as_always() {
         p.insert(Insert::Type, TypingTool::Auto, TRICKY),
         Outcome::Inserted
     );
-    assert_eq!(p.calls(), ["wtype -"]);
+    assert_eq!(p.calls(), ["wtype -"; 2]);
     assert_eq!(p.read("input"), TRICKY);
     assert_eq!(p.read("clipboard"), "old", "typing leaves it alone");
 }
@@ -264,6 +264,27 @@ fn a_tool_that_failed_is_not_followed_by_another() {
     );
     assert_eq!(p.calls().len(), 2, "the same goes for pressing keys");
     assert_eq!(p.read("clipboard"), "again");
+}
+
+#[test]
+fn if_a_later_part_fails_nothing_is_typed_twice() {
+    let ways_to_fail = [
+        "[ $(wc -l <calls) = 2 ] && exit 1",
+        // It's gone after the first part.
+        "rm bin/wtype",
+    ];
+    for fail in ways_to_fail {
+        let mut p = Pretend::new(HYPRLAND);
+        p.tool("wtype", &format!("{fail}\ntrue"));
+        p.tool("dotool", "");
+        assert_eq!(
+            p.insert(Insert::Type, TypingTool::Auto, TRICKY),
+            Outcome::Copied
+        );
+        assert!(p.calls().iter().all(|c| c == "wtype -"), "{fail}");
+        assert!(TRICKY.starts_with(&p.read("input")));
+        assert_eq!(p.read("clipboard"), TRICKY);
+    }
 }
 
 #[test]
