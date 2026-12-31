@@ -9,6 +9,8 @@ Hold a key, speak, let go. What you said appears where your cursor is.
 Speech is turned into text on your own computer, or on another one of yours.
 No account, no cloud, no telemetry.
 
+[What's planned](docs/todo.md)
+
 </div>
 
 ![The Dictation page](docs/screenshots/dark/dictation.png)
