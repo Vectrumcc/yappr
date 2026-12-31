@@ -137,6 +137,21 @@ fn apply_terms(cfg: &Vocabulary, text: &str, substitutions: &mut Vec<Substitutio
     out
 }
 
+/// How many letters of a term may be wrong. None in a short one, because too
+/// many other words are close to it.
+fn budget(cfg: &Vocabulary, letters: usize) -> usize {
+    if letters < cfg.min_term_chars {
+        return 0;
+    }
+    (letters as f64 * cfg.max_error_ratio).floor() as usize
+}
+
+/// Whether a term is found when it was slightly misheard. Text is compared word
+/// by word, so one made of several isn't. Those need a replacement.
+pub fn is_found_loosely(cfg: &Vocabulary, term: &str) -> bool {
+    budget(cfg, term.chars().count()) > 0 && !term.contains(char::is_whitespace)
+}
+
 /// The closest term within its error budget, or `None` when the token is
 /// already correct, is too far from everything, or matches nothing.
 fn best_term<'a>(cfg: &'a Vocabulary, core: &str) -> Option<&'a String> {
@@ -146,10 +161,7 @@ fn best_term<'a>(cfg: &'a Vocabulary, core: &str) -> Option<&'a String> {
 
     for term in &cfg.terms {
         let len = term.chars().count();
-        if len < cfg.min_term_chars {
-            continue;
-        }
-        let budget = (len as f64 * cfg.max_error_ratio).floor() as usize;
+        let budget = budget(cfg, len);
         // Comparing takes long with many terms, and this one can't fit.
         if budget == 0 || core_len.abs_diff(len) > budget {
             continue;
@@ -282,6 +294,17 @@ mod tests {
     fn a_term_below_the_minimum_length_never_matches_fuzzily() {
         let out = apply(&vocab(&["GUI"], &[]), "Das war gut.");
         assert_eq!(out.text, "Das war gut.");
+    }
+
+    #[test]
+    fn short_words_and_several_in_one_are_not_found_loosely() {
+        let cfg = Vocabulary::default();
+        assert!(is_found_loosely(&cfg, "Hyprland"));
+        assert!(is_found_loosely(&cfg, "sanity.ventures"));
+        assert!(!is_found_loosely(&cfg, "GUI"));
+        assert!(!is_found_loosely(&cfg, "Visual Studio"));
+        let out = apply(&vocab(&["Visual Studio"], &[]), "In Visuel Studio.");
+        assert_eq!(out.text, "In Visuel Studio.");
     }
 
     #[test]

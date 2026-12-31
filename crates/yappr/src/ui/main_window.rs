@@ -12,6 +12,7 @@ use super::{
     picker::Picker,
     setup::Setup,
     theme::{DISPLAY, TEXT, Theme, theme},
+    vocabulary::VocabularyPage,
 };
 use component::{
     Root,
@@ -33,6 +34,7 @@ use yappr_core::{
 pub enum Page {
     Dictation,
     History,
+    Vocabulary,
     Models,
     Computers,
     Settings,
@@ -100,6 +102,7 @@ pub struct Main {
     pub player: Player,
     pub playing: Option<i64>,
     pub history: HistoryPage,
+    pub vocabulary: VocabularyPage,
     pub models: ModelsPage,
     pub inserting: Inserting,
     /// The pairing code in Computers.
@@ -174,6 +177,7 @@ impl Main {
         let setup = (!view.settings.setup_done).then(|| Setup::new(&view, window, cx));
         let page = std::env::var("YAPPR_TEST_PAGE").map_or(Page::Dictation, |p| match p.as_str() {
             "history" => Page::History,
+            "vocabulary" => Page::Vocabulary,
             "models" => Page::Models,
             "computers" => Page::Computers,
             "settings" => Page::Settings,
@@ -211,6 +215,7 @@ impl Main {
             failed: cx.new(|cx| Display::new(Scene::Failed, 7., levels.clone(), cx)),
             meter: cx.new(|cx| SmallDisplay::new(Small::Voice, false, 5., levels, cx)),
             history: HistoryPage::new(window, cx),
+            vocabulary: VocabularyPage::new(window, cx),
             models: ModelsPage::new(window, cx),
             inserting: Inserting::new(&view, window, cx),
             core,
@@ -323,6 +328,7 @@ impl Main {
         let entries = [
             (Page::Dictation, Icon::Mic, "Dictation"),
             (Page::History, Icon::History, "History"),
+            (Page::Vocabulary, Icon::Vocabulary, "Vocabulary"),
             (Page::Models, Icon::Models, "Models"),
             (Page::Computers, Icon::Computer, "Computers"),
             (Page::Settings, Icon::Settings, "Settings"),
@@ -595,6 +601,7 @@ impl Render for Main {
             let page = match self.page {
                 Page::Dictation => self.render_dictation(&t, cx),
                 Page::History => self.render_history(&t, cx),
+                Page::Vocabulary => self.render_vocabulary(&t, cx),
                 Page::Models => self.render_models(&t, cx),
                 Page::Computers => self.render_computers(&t, window, cx),
                 Page::Settings => self.render_settings(&t, cx),

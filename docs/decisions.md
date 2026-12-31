@@ -15,7 +15,6 @@ Left out on purpose for now:
 - Inserting through `libei`.
 - Per-app styles.
 - The choice of theme. Yappr follows the system's light or dark mode.
-- A page for the vocabulary. It still works, from the settings file.
 
 Also missing, because the mockup doesn't have it or nothing needs it any more:
 

@@ -20,6 +20,7 @@ mod settings;
 mod setup;
 mod theme;
 mod updates;
+mod vocabulary;
 
 use crate::session;
 use futures::{StreamExt, channel::mpsc};

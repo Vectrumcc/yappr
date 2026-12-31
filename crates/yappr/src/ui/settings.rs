@@ -118,7 +118,7 @@ impl Main {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn switch_row(
+    pub fn switch_row(
         &self,
         id: &'static str,
         title: &'static str,

@@ -29,6 +29,10 @@ pub enum Icon {
     MicOff,
     Hold,
     Phone,
+    Vocabulary,
+    Close,
+    /// Between what is heard and what is written.
+    Becomes,
 }
 
 impl Icon {
@@ -57,6 +61,9 @@ impl Icon {
             Self::Hold => "\u{f38a}",
             Self::Retry => "\u{e042}",
             Self::Phone => "\u{e7ba}",
+            Self::Vocabulary => "\u{f539}",
+            Self::Close => "\u{e5cd}",
+            Self::Becomes => "\u{e5c8}",
         }
     }
 
@@ -196,7 +203,7 @@ pub fn faded(button: Stateful<Div>, fade: bool) -> Stateful<Div> {
 pub fn icon_button(
     id: impl Into<ElementId>,
     which: Icon,
-    name: &'static str,
+    name: impl Into<SharedString>,
     t: &Theme,
 ) -> Stateful<Div> {
     let over = t.selected;

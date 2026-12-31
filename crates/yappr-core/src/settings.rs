@@ -122,6 +122,17 @@ pub struct Replacement {
     pub to: String,
 }
 
+/// Why a word or a replacement wasn't added.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refused {
+    /// Empty, or far too long.
+    Odd,
+    /// It's there already, spelled the same.
+    Known,
+    /// There are too many.
+    Full,
+}
+
 impl Default for Dictation {
     fn default() -> Self {
         Self {
@@ -173,22 +184,46 @@ impl Vocabulary {
         terms.take(WORDS_AT_MOST).cloned().collect()
     }
 
-    /// A phone added a word. In another spelling it takes the place of the old one.
-    pub fn teach(&mut self, word: &str) {
-        let Some(word) = clean_word(word) else {
-            return;
-        };
+    /// Adds a word. In another spelling it takes the place of the old one.
+    pub fn teach(&mut self, word: &str) -> Result<(), Refused> {
+        let word = clean_word(word).ok_or(Refused::Odd)?;
+        if self.terms.contains(&word) {
+            return Err(Refused::Known);
+        }
         let small = word.to_lowercase();
         let full = self.terms.len() >= WORDS_AT_MOST;
         match self.terms.iter_mut().find(|t| t.to_lowercase() == small) {
             Some(term) => *term = word,
             None if !full => self.terms.push(word),
-            None => log::warn!("there are too many words for another one"),
+            None => return Err(Refused::Full),
         }
+        Ok(())
     }
 
     pub fn unteach(&mut self, word: &str) {
         self.terms.retain(|t| t != word);
+    }
+
+    /// Adds a replacement. Case doesn't matter in what is heard, so there is
+    /// one for each, and a new one takes the place of the old one.
+    pub fn replace(&mut self, from: &str, to: &str) -> Result<(), Refused> {
+        // Nothing at all would be found between any two letters.
+        let from = clean_word(from).ok_or(Refused::Odd)?;
+        let to = to.trim().to_owned();
+        if to.is_empty() {
+            return Err(Refused::Odd);
+        }
+        let new = Replacement { from, to };
+        if self.replacements.contains(&new) {
+            return Err(Refused::Known);
+        }
+        let small = new.from.to_lowercase();
+        let mut all = self.replacements.iter_mut();
+        match all.find(|r| r.from.to_lowercase() == small) {
+            Some(old) => *old = new,
+            None => self.replacements.push(new),
+        }
+        Ok(())
     }
 }
 
@@ -458,6 +493,45 @@ to = "GUI"
         });
         let text = toml::to_string_pretty(&settings).unwrap();
         assert_eq!(Settings::parse(&text).unwrap(), settings);
+    }
+
+    #[test]
+    fn a_word_is_there_once_in_the_latest_spelling() {
+        let mut v = Vocabulary::default();
+        assert_eq!(v.teach("  hyprland "), Ok(()));
+        assert_eq!(v.teach("Kubernetes"), Ok(()));
+        assert_eq!(v.teach("Hyprland"), Ok(()));
+        assert_eq!(v.terms, ["Hyprland", "Kubernetes"]);
+        assert_eq!(v.teach("Hyprland"), Err(Refused::Known));
+        assert_eq!(v.teach(" "), Err(Refused::Odd));
+        assert_eq!(v.teach(&"a".repeat(500)), Err(Refused::Odd));
+        assert_eq!(v.terms.len(), 2);
+    }
+
+    #[test]
+    fn a_full_list_of_words_still_takes_another_spelling() {
+        let mut v = Vocabulary {
+            terms: (0..WORDS_AT_MOST).map(|n| format!("word{n}")).collect(),
+            ..Vocabulary::default()
+        };
+        assert_eq!(v.teach("another"), Err(Refused::Full));
+        assert_eq!(v.teach("Word7"), Ok(()));
+        assert_eq!(v.terms.len(), WORDS_AT_MOST);
+        assert_eq!(v.terms[7], "Word7");
+    }
+
+    #[test]
+    fn what_is_heard_has_one_replacement() {
+        let mut v = Vocabulary::default();
+        assert_eq!(v.replace("k8", "k8s"), Ok(()));
+        assert_eq!(v.replace("vs  coat", " VS Code "), Ok(()));
+        assert_eq!(v.replace("K8", "Kubernetes"), Ok(()));
+        let all: Vec<_> = v.replacements.iter().map(|r| (&*r.from, &*r.to)).collect();
+        assert_eq!(all, [("K8", "Kubernetes"), ("vs coat", "VS Code")]);
+        assert_eq!(v.replace("K8", "Kubernetes"), Err(Refused::Known));
+        assert_eq!(v.replace("", "x"), Err(Refused::Odd));
+        assert_eq!(v.replace("x", "  "), Err(Refused::Odd));
+        assert_eq!(v.replacements.len(), 2);
     }
 
     #[test]

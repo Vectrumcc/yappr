@@ -25,6 +25,7 @@ layer-shell and virtual-keyboard support, such as Sway, should work too. So does
 - [GNOME](#gnome)
 - [Getting text into apps](#getting-text-into-apps)
 - [Choosing a model](#choosing-a-model)
+- [Names and jargon](#names-and-jargon)
 - [Using a second computer](#using-a-second-computer)
 - [Using your phone](#using-your-phone)
 - [Updates](#updates)
@@ -257,6 +258,15 @@ With more than five languages there is one grade for all of them.
 
 A few models may not be used for work. Yappr says so before it downloads one.
 
+## Names and jargon
+
+On the Vocabulary page, add the words Yappr should get right.
+
+- **Words** are found even if they sound a little different: with "Hyprland" in
+  the list, "hyperland" comes out right. A paired phone gets them too.
+- **Replacements** change exactly what you enter, such as "k8" to "k8s". Use them
+  for short words, and for whatever comes out wrong the same way every time.
+
 ## Using a second computer
 
 A quick desktop can do the work for a slow laptop. Install Yappr on both.
@@ -418,9 +428,6 @@ The old settings file stays as it is, with a copy beside it that ends in
 `.before-1.0`. The new service replaces the old autostart entry. The keys you had
 for `yappr --toggle` and `yappr --cancel` keep working.
 
-The vocabulary still applies to everything you dictate, but it has no page yet.
-Edit it in the [settings file](#settings-file), or add words on a paired phone.
-
 Your old model files stay in `~/.local/share/yappr/models`. The new Yappr can't
 use them, so you can delete those folders to save space.
 
@@ -486,14 +493,6 @@ unload_model_after_seconds = 600   # frees the memory when unused
 
 [computers]
 port = 7411                        # for other computers
-
-[vocabulary]
-enabled = true
-terms = ["Hyprland", "Kubernetes"] # also corrects words that sound similar
-
-[[vocabulary.replacements]]        # exactly this word
-from = "k8"
-to = "k8s"
 ```
 
 | | |

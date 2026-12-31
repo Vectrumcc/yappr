@@ -17,8 +17,6 @@ Ideas for Yappr, in no fixed order. Nothing here is promised.
 
 ## Desktop
 
-- [ ] **Vocabulary page:** Yappr already corrects names and jargon, but on the
-  desktop only through the settings file.
 - [ ] **Spoken symbols and numbers:** say "new line", "at sign" or "underscore",
   and choose between "3" and "three".
 - [ ] **Snippets:** say "my address" and get the full text. Exact replacements

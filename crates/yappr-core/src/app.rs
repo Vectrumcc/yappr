@@ -29,7 +29,7 @@ use crate::{
     recorder::{Levels, Microphone},
     recording::Recording,
     service,
-    settings::{self, Origin, Settings},
+    settings::{self, Origin, Refused, Settings},
     update::Updater,
     view::{self, Keys, Notice, View, explain},
     vocab,
@@ -1636,7 +1636,11 @@ impl Hub {
                 }
             }
             Manage::Teach { word } => {
-                self.change(Box::new(move |s| s.vocabulary.teach(&word)));
+                self.change(Box::new(move |s| {
+                    if s.vocabulary.teach(&word) == Err(Refused::Full) {
+                        log::warn!("there are too many words for another one");
+                    }
+                }));
             }
             Manage::Unteach { word } => {
                 self.change(Box::new(move |s| s.vocabulary.unteach(&word)));
