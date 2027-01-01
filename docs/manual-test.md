@@ -21,6 +21,9 @@ automatic tests.
       keyboard.
 - [ ] Unplug a USB microphone while speaking. What you said before arrives.
 - [ ] Switch the theme on Omarchy. The window follows, the pill stays black.
+- [ ] Choose another theme in Settings. The window changes at once, and the pill
+      stays black. Switching light and dark on the desktop changes nothing now,
+      until "Same as the system" is chosen again.
 - [ ] Log out and in with "Start when I log in" on. The key works at once.
 - [ ] With Handy and one of its models on the computer, let the setup bring them.
       The model works, the microphone is the same, and Handy still starts.
@@ -64,7 +67,7 @@ automatic tests.
 
 **With a phone**
 
-- [ ] Scan the code from the screen, in light and dark mode.
+- [ ] Scan the code from the screen, in every theme.
 - [ ] Turn the computer's network off with the code on the screen. A hint takes its
       place, and the code is back with the network. Pair with it.
 - [ ] On Android 17, say no to nearby devices. The app says what is missing.
