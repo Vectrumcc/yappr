@@ -1,11 +1,13 @@
 //! The process in the background. One thread owns every decision; slow work
 //! happens on others, which report back through the same queue.
 
+mod files;
 mod gnome;
 mod handy;
 mod updates;
 
 use crate::{
+    audio_file::{Contents, Unusable},
     catalog::{LanguagePlan, catalog},
     clock::ago,
     dictation::{Action, Id, Input, Machine as Dictation},
@@ -39,6 +41,7 @@ use anyhow::{Context, Result};
 use semver::Version;
 use std::{
     collections::{HashMap, HashSet},
+    path::PathBuf,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError, RwLock, Weak,
         mpsc::{Receiver, RecvTimeoutError, Sender, channel},
@@ -115,6 +118,12 @@ pub enum Do {
     RetryAndInsert {
         entry: i64,
     },
+    /// Transcribes an audio file for the window, unless one is on its way.
+    OpenFile(PathBuf),
+    /// Goes on with it after a problem.
+    TryFileAgain,
+    /// Stops it, or forgets its text.
+    CloseFile,
     /// Listens without recording, for the moving dots.
     Listen(bool),
     /// Keeps the text in the window instead of typing it.
@@ -163,6 +172,15 @@ enum Event {
     },
     Retried {
         entry: i64,
+        local: bool,
+        answer: Answer,
+    },
+    FileRead {
+        id: u64,
+        result: Result<Contents, Unusable>,
+    },
+    FileAnswered {
+        id: u64,
         local: bool,
         answer: Answer,
     },
@@ -294,6 +312,7 @@ impl App {
             sharing_problem: None,
             history: 0,
             retrying: HashSet::new(),
+            file: None,
             keys: Keys::default(),
             show: 0,
             tried: None,
@@ -323,6 +342,8 @@ impl App {
             dictation: Dictation::new(),
             jobs: HashMap::new(),
             again: None,
+            opened: None,
+            files: 0,
             microphone,
             inserter,
             media,
@@ -581,6 +602,9 @@ struct Hub {
     jobs: HashMap<Id, Current>,
     /// The entry the next `Input::Again` is about.
     again: Option<i64>,
+    opened: Option<files::Opened>,
+    /// Counts them.
+    files: u64,
     microphone: Sender<Hear>,
     inserter: Sender<Put>,
     media: Media,
@@ -671,6 +695,7 @@ impl Hub {
                 Err(RecvTimeoutError::Disconnected) => break,
             }
             self.deadlines();
+            self.go_on_with_file();
             self.publish();
         }
         self.worker.quit();
@@ -770,6 +795,8 @@ impl Hub {
                 local,
                 answer,
             } => self.retried(entry, local, answer),
+            Event::FileRead { id, result } => self.file_read(id, result),
+            Event::FileAnswered { id, local, answer } => self.file_answered(id, local, answer),
             Event::Progress { model, have } => self.progress(&model, have),
             Event::Downloaded { model, result } => self.downloaded(&model, result),
             Event::Machine(machine) => self.view.machine = Some(machine),
@@ -836,6 +863,9 @@ impl Hub {
                 self.again = Some(entry);
                 self.input(Input::Again);
             }
+            Do::OpenFile(path) => self.open_file(path),
+            Do::TryFileAgain => self.try_file_again(),
+            Do::CloseFile => self.close_file(),
             Do::Listen(on) => {
                 if self.listening != on {
                     self.listening = on;
@@ -888,6 +918,7 @@ impl Hub {
     fn quit(&mut self) {
         let _ = self.microphone.send(Hear::Stop { id: None });
         self.jobs.values().for_each(|j| j.cancel.cancel());
+        self.opened = None;
         self.stops.values().for_each(Stop::stop);
         self.stop_taking_over();
         // Nothing can be done about it once the program is gone.
@@ -1066,6 +1097,7 @@ impl Hub {
         let request = Request {
             recording: job.recording.clone(),
             languages: self.view.settings.listen_for(),
+            can_wait: false,
             cancel: job.cancel.clone(),
             answer: Box::new(move |answer| {
                 let _ = events.send(Event::Answered { id, local, answer });
@@ -1251,6 +1283,7 @@ impl Hub {
         self.transcriber(local).transcribe(Request {
             recording: Recording::complete(pcm),
             languages: self.view.settings.listen_for(),
+            can_wait: false,
             cancel: CancelToken::new(),
             answer: Box::new(move |answer| {
                 let _ = events.send(Event::Retried {
