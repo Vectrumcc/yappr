@@ -108,6 +108,21 @@ impl Grade {
         }
     }
 
+    /// For putting the best first. What nobody measured comes after that, and
+    /// models that don't know the language are last.
+    pub fn rank(self) -> usize {
+        match self {
+            Self::Measured(letter, shade) => letter as usize * 3 + shade as usize,
+            Self::Unmeasured => 100,
+            Self::Unknown => 101,
+        }
+    }
+
+    /// Whether this is known to be more accurate than `other`.
+    pub fn beats(self, other: Self) -> bool {
+        self.letter().is_some() && other != Self::Unmeasured && self.rank() < other.rank()
+    }
+
     /// What to expect, or why there is no letter.
     pub fn meaning(self) -> &'static str {
         match self {
@@ -212,6 +227,22 @@ mod tests {
         ] {
             assert_eq!(Grade::for_error(percent).label(), expected, "{percent}");
         }
+    }
+
+    #[test]
+    fn grades_are_only_compared_if_both_are_known() {
+        let measured = [0., 3.5, 4.5, 6., 7., 9., 11., 14., 18., 25., 40.];
+        let grades: Vec<Grade> = measured.into_iter().map(Grade::for_error).collect();
+        for pair in grades.windows(2) {
+            assert!(pair[0].beats(pair[1]) && !pair[1].beats(pair[0]));
+            assert!(pair[0].rank() < pair[1].rank());
+        }
+        let worst = grades[grades.len() - 1];
+        assert!(!grades[0].beats(grades[0]));
+        assert!(worst.beats(Grade::Unknown));
+        assert!(!grades[0].beats(Grade::Unmeasured) && !Grade::Unmeasured.beats(Grade::Unknown));
+        assert!(worst.rank() < Grade::Unmeasured.rank());
+        assert!(Grade::Unmeasured.rank() < Grade::Unknown.rank());
     }
 
     #[test]

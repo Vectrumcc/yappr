@@ -47,6 +47,8 @@ The first build compiles the engine (18 minutes). Install `ccache` and set
 - `worker.rs` runs one transcription at a time and unloads idle models. It also
   replaces an engine that is stuck.
   `engine/` wraps `transcribe-cpp`: silence, splitting, language detection.
+- `attempt.rs` in `app/`, `history/` and `worker/` tries one entry of the history
+  again with another model. Dictations always go first.
 - `recorder.rs`, `insert.rs`, `player.rs`: microphone, cursor, speakers.
 - `desktop.rs` tells GNOME apart. `gnome/` is what only GNOME needs: `insert.rs`
   (the order of the ways, start here), `fields.rs` (AT-SPI), `portal.rs`,

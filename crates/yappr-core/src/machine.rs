@@ -75,15 +75,25 @@ fn usable_memory(gpu: &Gpu) -> u64 {
     }
 }
 
+/// In bytes.
+fn read_meminfo(meminfo: &str, line: &str) -> Option<u64> {
+    let kilobytes: u64 = meminfo
+        .lines()
+        .find_map(|l| l.strip_prefix(line))
+        .and_then(|l| l.split_whitespace().next())
+        .and_then(|n| n.parse().ok())?;
+    Some(kilobytes * 1024)
+}
+
+/// Memory that programs can still get right now without anything having to
+/// make room for them.
+pub fn free_ram() -> Option<u64> {
+    read_meminfo(&fs::read_to_string("/proc/meminfo").ok()?, "MemAvailable:")
+}
+
 /// Leaves room for everything else that is running.
 fn usable_ram(meminfo: &str) -> u64 {
-    let total: u64 = meminfo
-        .lines()
-        .find_map(|l| l.strip_prefix("MemTotal:"))
-        .and_then(|l| l.split_whitespace().next())
-        .and_then(|n| n.parse().ok())
-        .unwrap_or(8 << 20);
-    let total = total * 1024;
+    let total = read_meminfo(meminfo, "MemTotal:").unwrap_or(8 << 30);
     total.saturating_sub(4 << 30).max(total / 3)
 }
 
@@ -104,6 +114,9 @@ mod tests {
     fn memory_leaves_room_for_other_apps() {
         assert_eq!(usable_ram("MemTotal:  16777216 kB\n") >> 30, 12);
         assert!(usable_ram("MemTotal:  4194304 kB\n") >> 20 > 1300);
+        assert_eq!(usable_ram("") >> 30, 4);
+        let now = "MemTotal: 16777216 kB\nMemFree: 1024 kB\nMemAvailable:    2048 kB\n";
+        assert_eq!(read_meminfo(now, "MemAvailable:"), Some(2 << 20));
         let card = Gpu {
             description: "NVIDIA GeForce GTX 1080".into(),
             separate: true,

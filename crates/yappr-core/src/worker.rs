@@ -1,6 +1,8 @@
 //! The one place on this computer where transcribing happens. Dictations made
 //! here and those of paired computers wait in the same line.
 
+mod attempt;
+
 use crate::engine::{CancelToken, EngineError, Processor};
 use std::{
     collections::{HashMap, VecDeque},
@@ -24,6 +26,12 @@ pub trait Engine: Send {
         cancel: &CancelToken,
     ) -> Result<Option<String>, EngineError>;
     fn unload(&mut self);
+    /// Makes sure there's enough memory for `model`, which is only needed once
+    /// and mustn't get in anyone's way. What is loaded may go for it.
+    fn make_room(&mut self, model: &str) -> Result<(), EngineError> {
+        let _ = model;
+        Ok(())
+    }
     /// Finds out how fast `model` is here, unless that is known.
     fn measure(&mut self, model: &str, cancel: &CancelToken) -> Result<(), EngineError>;
 }
@@ -123,16 +131,18 @@ struct Running {
 #[derive(Default)]
 struct State {
     jobs: VecDeque<Job>,
-    /// The model to use for everything.
+    /// The model to use for everything but attempts.
     model: Option<String>,
     prepare: bool,
     measure: VecDeque<String>,
+    /// Recordings for other models.
+    attempts: attempt::Attempts,
     unload: bool,
     /// How long the model stays in memory unused.
     idle: Duration,
     quit: bool,
     running: Option<Running>,
-    /// Running right now, if it can be put off.
+    /// Running right now, if it can be put off: a measurement or an attempt.
     measuring: Option<CancelToken>,
     /// How many engines got stuck. The thread of an earlier one has nothing
     /// more to say, should it ever come back.
@@ -144,6 +154,14 @@ impl State {
     fn begin(&mut self, length: Duration, waiting: Option<(OnAnswer, CancelToken)>) {
         let until = Instant::now() + self.patience + length * TIMES_LONGER;
         self.running = Some(Running { until, waiting });
+    }
+
+    /// A dictation is on its way.
+    fn get_ready(&mut self) {
+        self.prepare = true;
+        if let Some(measuring) = &self.measuring {
+            measuring.cancel();
+        }
     }
 }
 
@@ -207,6 +225,7 @@ impl Worker {
             if let Some(measuring) = &state.measuring {
                 measuring.cancel();
             }
+            state.attempts.nobody_speaks_there();
             state.jobs.push_back(job);
             drop(state);
             self.0.wake.notify_all();
@@ -219,10 +238,8 @@ impl Worker {
     /// Loads the model, because a dictation is on its way.
     pub fn prepare(&self) {
         self.change(|s| {
-            s.prepare = true;
-            if let Some(measuring) = &s.measuring {
-                measuring.cancel();
-            }
+            s.attempts.someone_speaks_there();
+            s.get_ready();
         });
     }
 
@@ -262,7 +279,7 @@ impl Worker {
     pub fn is_busy(&self) -> bool {
         let state = self.0.lock();
         let working = state.running.as_ref().is_some_and(|r| r.waiting.is_some());
-        working || !state.jobs.is_empty()
+        working || !state.jobs.is_empty() || !state.attempts.is_empty()
     }
 
     pub fn quit(&self) {
@@ -272,7 +289,7 @@ impl Worker {
 
 impl Transcriber for Worker {
     fn transcribe(&self, request: Request) {
-        self.prepare();
+        let speaking = self.someone_speaks();
         let worker = self.clone();
         request.recording.when_finished(move |pcm| {
             worker.submit(Job {
@@ -281,6 +298,8 @@ impl Transcriber for Worker {
                 cancel: request.cancel,
                 answer: request.answer,
             });
+            // Only now, or an attempt could begin in between.
+            drop(speaking);
         });
     }
 }
@@ -296,6 +315,7 @@ enum Task {
     Job(Speech, String),
     Load(String),
     Measure(String, CancelToken),
+    Attempt(attempt::Attempt),
     Unload,
     Quit,
 }
@@ -318,6 +338,7 @@ fn next(shared: &Shared, number: usize, loaded: bool) -> Task {
         if let Some(model) = state.model.clone() {
             if let Some(job) = state.jobs.pop_front() {
                 state.prepare = false;
+                state.attempts.usual_is_back();
                 let length = Duration::from_secs_f64(crate::audio::seconds(job.pcm.len()));
                 state.begin(length, Some((job.answer, job.cancel.clone())));
                 let speech = Speech {
@@ -328,19 +349,26 @@ fn next(shared: &Shared, number: usize, loaded: bool) -> Task {
                 break Task::Job(speech, model);
             }
             if std::mem::take(&mut state.prepare) {
+                state.attempts.usual_is_back();
                 break Task::Load(model);
             }
+        }
+        match state.next_attempt(loaded) {
+            Some(attempt::Then::Begin(attempt)) => break Task::Attempt(attempt),
+            Some(attempt::Then::BringBack(model)) => break Task::Load(model),
+            Some(attempt::Then::PutAway) => break Task::Unload,
+            None => {}
         }
         if let Some(model) = state.measure.pop_front() {
             let cancel = CancelToken::new();
             state.measuring = Some(cancel.clone());
             break Task::Measure(model, cancel);
         }
-        state = if loaded {
-            let left = state.idle.saturating_sub(since.elapsed());
-            if left.is_zero() {
-                break Task::Unload;
-            }
+        let left = loaded.then(|| state.idle.saturating_sub(since.elapsed()));
+        if left.is_some_and(|t| t.is_zero()) {
+            break Task::Unload;
+        }
+        state = if let Some(left) = left.into_iter().chain(state.attempts.pause()).min() {
             shared
                 .wake
                 .wait_timeout(state, left)
@@ -463,6 +491,12 @@ fn run(shared: &Shared, mut engine: Box<dyn Engine>, number: usize) {
                     Err(EngineError::Cancelled) => shared.lock().measure.push_back(model),
                     Err(e) => log::warn!("{model} can't be measured: {e}"),
                     Ok(()) => {}
+                }
+            }
+            Task::Attempt(attempt) => {
+                loaded = true;
+                if !attempt.run(shared, &mut engine, number) {
+                    return;
                 }
             }
             Task::Unload => {

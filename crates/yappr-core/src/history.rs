@@ -1,5 +1,9 @@
 //! What was dictated on this computer, and the last few recordings.
 
+mod attempt;
+
+pub use attempt::{Attempted, Second};
+
 use crate::{
     audio,
     paths::{Paths, private_dir},
@@ -27,6 +31,10 @@ pub struct Entry {
     /// What to tell the user about a failed one.
     pub problem: Option<String>,
     pub has_recording: bool,
+    /// Which model wrote the text, if it's known.
+    pub model: Option<String>,
+    /// The text of another model, until someone picks one of the two.
+    pub second: Option<Second>,
 }
 
 /// A deleted entry, for undoing.
@@ -94,7 +102,9 @@ fn take_over(db: &Connection, recordings: &Path) -> Result<()> {
     Ok(())
 }
 
-const COLUMNS: &str = "id, created, seconds, text, problem, recording";
+const COLUMNS: &str = "id, created, seconds, text, problem, recording, model,
+    (SELECT attempt.model FROM attempt WHERE attempt.id = dictation.id),
+    (SELECT attempt.text FROM attempt WHERE attempt.id = dictation.id)";
 
 impl History {
     pub fn open(paths: &Paths) -> Result<Self> {
@@ -119,6 +129,7 @@ impl History {
             log::error!("it goes on without the history: {e:#}");
             let db = Connection::open_in_memory()?;
             create(&db)?;
+            attempt::prepare(&db)?;
             Ok(Self {
                 db,
                 recordings: paths.recordings(),
@@ -161,6 +172,9 @@ impl History {
             take_over(&db, &paths.recordings())?;
             change.commit()?;
         }
+        let change = db.unchecked_transaction()?;
+        attempt::prepare(&db)?;
+        change.commit()?;
         // Finds out now whether the list can be read and written at all. If
         // not, it stays like that until it's opened again.
         db.query_row("SELECT COUNT(text) FROM dictation", [], |_| Ok(()))?;
@@ -333,18 +347,23 @@ impl History {
             crate::paths::write_private(&self.recording_path(e.id), recording)?;
         }
         self.db.execute(
-            "INSERT OR IGNORE INTO dictation (id, created, seconds, text, problem, recording)
-             VALUES (?, ?, ?, ?, ?, ?)",
+            "INSERT OR IGNORE INTO dictation
+                 (id, created, seconds, text, problem, recording, model)
+             VALUES (?, ?, ?, ?, ?, ?, ?)",
             params![
                 e.id,
                 e.created,
                 e.seconds,
                 e.text,
                 e.problem,
-                deleted.recording.is_some()
+                deleted.recording.is_some(),
+                e.model
             ],
         )?;
-        Ok(())
+        match &e.second {
+            Some(second) => self.restore_attempt(e.id, second),
+            None => Ok(()),
+        }
     }
 
     /// Deletes everything, including failed dictations.
@@ -460,6 +479,11 @@ fn read(row: &Row) -> rusqlite::Result<Entry> {
         text: row.get(3)?,
         problem: row.get(4)?,
         has_recording: row.get(5)?,
+        model: row.get(6)?,
+        second: match (row.get(7)?, row.get(8)?) {
+            (Some(model), Some(text)) => Some(Second { model, text }),
+            _ => None,
+        },
     })
 }
 

@@ -157,12 +157,15 @@ pub struct Choice {
     pub act: Act,
 }
 
+/// Draws a part of a dialog.
+pub type More = Rc<dyn Fn(&Main, &Theme, &mut Context<Main>) -> AnyElement>;
+
 pub struct Dialog {
     pub title: SharedString,
     pub body: SharedString,
     pub width: f32,
     /// Between the words and the buttons.
-    pub more: Option<fn(&Theme) -> AnyElement>,
+    pub more: Option<More>,
     pub choices: Vec<Choice>,
     pub focus: FocusHandle,
     pub before: Option<FocusHandle>,
@@ -520,7 +523,7 @@ impl Main {
                     .line_height(px(23.))
                     .text_color(t.ink_2),
             )
-            .children(dialog.more.map(|more| more(&t)))
+            .children(dialog.more.as_ref().map(|more| more(self, &t, cx)))
             .child(
                 div()
                     .flex()

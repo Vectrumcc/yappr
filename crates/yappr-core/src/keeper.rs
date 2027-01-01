@@ -8,7 +8,7 @@
 use crate::{
     audio,
     dictation::{Id, SHORTEST},
-    history::History,
+    history::{Attempted, History},
     paths::Paths,
 };
 use anyhow::{Context, Result};
@@ -19,7 +19,7 @@ use std::{
     os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex, PoisonError,
+        Arc, Mutex, MutexGuard, PoisonError,
         mpsc::{Receiver, RecvTimeoutError, Sender, channel},
     },
     time::{Duration, Instant},
@@ -34,6 +34,8 @@ pub struct Said {
     pub pcm: Arc<Vec<f32>>,
     /// The entry it came from, when trying again.
     pub entry: Option<i64>,
+    /// What wrote the text, if there is one and it's known.
+    pub model: Option<String>,
 }
 
 pub enum Order {
@@ -66,11 +68,26 @@ pub enum Order {
         entry: i64,
         text: String,
         keep: bool,
+        model: Option<String>,
     },
     Problem {
         entry: i64,
         problem: String,
     },
+    /// Another model's text for an entry. Answered with [`News::Attempted`].
+    Attempt {
+        entry: i64,
+        number: u64,
+        model: String,
+        text: String,
+    },
+    /// Someone chose between the two texts of an entry.
+    Settle {
+        entry: i64,
+        take_new: bool,
+    },
+    /// Answered with [`News::Gone`] if some of them were deleted.
+    AreThere(Vec<i64>),
 }
 
 #[derive(Debug, PartialEq)]
@@ -83,6 +100,14 @@ pub enum News {
     },
     /// The history changed.
     Changed,
+    Attempted {
+        entry: i64,
+        number: u64,
+        /// `None` if it couldn't be saved.
+        result: Option<Attempted>,
+    },
+    /// These entries don't exist any more.
+    Gone(Vec<i64>),
 }
 
 /// Something new for the history.
@@ -186,17 +211,57 @@ impl Keeper {
                     self.forget(id);
                 }
             }
-            Order::Resolve { entry, text, keep } => {
-                self.change(|history| history.resolve(entry, &text, keep));
-            }
+            Order::Resolve {
+                entry,
+                text,
+                keep,
+                model,
+            } => self.change(|history| {
+                history.resolve(entry, &text, keep)?;
+                history.note_model(entry, model.as_deref());
+                Ok(())
+            }),
             Order::Problem { entry, problem } => {
                 self.change(|history| history.set_problem(entry, &problem));
+            }
+            Order::Attempt {
+                entry,
+                number,
+                model,
+                text,
+            } => {
+                let result = self.history().attempted(entry, &model, &text);
+                if let Err(e) = &result {
+                    log::error!("the new text can't be saved: {e:#}");
+                }
+                (self.tell)(News::Attempted {
+                    entry,
+                    number,
+                    result: result.ok(),
+                });
+            }
+            Order::Settle { entry, take_new } => {
+                self.change(|history| history.settle(entry, take_new));
+            }
+            Order::AreThere(entries) => {
+                let gone: Vec<i64> = {
+                    let history = self.history();
+                    let is_gone = |id: &i64| matches!(history.get(*id), Ok(None));
+                    entries.into_iter().filter(is_gone).collect()
+                };
+                if !gone.is_empty() {
+                    (self.tell)(News::Gone(gone));
+                }
             }
         }
     }
 
+    fn history(&self) -> MutexGuard<'_, History> {
+        self.history.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn change(&self, f: impl FnOnce(&History) -> Result<()>) {
-        let result = f(&self.history.lock().unwrap_or_else(PoisonError::into_inner));
+        let result = f(&self.history());
         if let Err(e) = result {
             log::error!("the history can't be changed: {e:#}");
         }
@@ -220,12 +285,16 @@ impl Keeper {
     fn write(&self, new: &New) -> Result<i64> {
         let history = self.history.lock().unwrap_or_else(PoisonError::into_inner);
         let said = &new.said;
-        match (said.entry, &new.text) {
+        let entry = match (said.entry, &new.text) {
             (Some(entry), Ok(text)) => history.resolve(entry, text, true).map(|()| entry),
             (Some(entry), Err(problem)) => history.set_problem(entry, problem).map(|()| entry),
             (None, Ok(text)) => history.add(said.created, &said.pcm, text),
             (None, Err(problem)) => history.add_failed(said.created, &said.pcm, problem),
+        }?;
+        if new.text.is_ok() {
+            history.note_model(entry, said.model.as_deref());
         }
+        Ok(entry)
     }
 
     fn save(&mut self, new: New, reason: Option<String>) {
@@ -387,6 +456,7 @@ mod tests {
                 created,
                 pcm: Arc::new(speech(0.5)),
                 entry: None,
+                model: None,
             }
         }
 

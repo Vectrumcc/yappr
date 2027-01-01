@@ -64,7 +64,7 @@ impl HistoryPage {
         self.search.read(cx).value().trim().to_owned()
     }
 
-    fn entry(&self, id: i64) -> Option<&Entry> {
+    pub fn entry(&self, id: i64) -> Option<&Entry> {
         self.found.iter().chain(&self.latest).find(|e| e.id == id)
     }
 }
@@ -247,6 +247,12 @@ impl Main {
                 Item::new("Try again", move |this, _, cx| this.retry(id, false, cx))
                     .icon(Icon::Retry),
             );
+        }
+        if self.may_try(&entry) {
+            let pick = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                this.pick_model(id, window, cx)
+            };
+            items.push(Item::new("Try another model", pick).icon(Icon::Models));
         }
         if entry.has_recording {
             items.push(
@@ -448,6 +454,7 @@ impl Main {
             .when(!open, |s| s.hover(move |s| s.bg(hover)))
             .child(text(when, 14.).flex_none().w(px(54.)).text_color(t.ink_3))
             .child(words.flex_1().min_w_0().truncate())
+            .children(self.attempt_tag(entry, &t))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.history.selected = Some(id);
                 cx.notify();
@@ -483,7 +490,7 @@ impl Main {
     ) -> impl IntoElement + use<> {
         let id = entry.id;
         let v = &self.view;
-        let retrying = v.retrying.contains(&id);
+        let retrying = v.is_trying(id);
         let playing = self.playing == Some(id);
         let play = entry.has_recording.then(|| {
             button("play", Look::Soft, Fit::Large, t)
@@ -491,8 +498,17 @@ impl Main {
                 .child(parts::label(if playing { "Stop" } else { "Play" }))
                 .on_click(cx.listener(move |this, _, _, cx| this.play(id, cx)))
         });
+        let other = self.may_try(entry).then(|| {
+            button("other-model", Look::Soft, Fit::Large, t)
+                .child(icon(Icon::Models, 20.))
+                .child(parts::label("Try another model"))
+                .on_click(cx.listener(move |this, _, window, cx| this.pick_model(id, window, cx)))
+        });
         let buttons = div().flex().flex_wrap().gap(px(8.));
         let body = match &entry.text {
+            Some(words) if let Some(second) = &entry.second => self
+                .both_texts(id, (entry.model.as_deref(), words), second, t, cx)
+                .children(play),
             Some(words) => {
                 let style = HighlightStyle {
                     color: Some(t.ring),
@@ -525,7 +541,8 @@ impl Main {
                                         cx.listener(move |this, _, _, cx| this.copy_entry(id, cx)),
                                     ),
                             )
-                            .children(play),
+                            .children(play)
+                            .children(other),
                     )
             }
             None => {
@@ -569,7 +586,7 @@ impl Main {
                                     ),
                             ),
                     )
-                    .child(buttons.child(again).children(here).children(play))
+                    .child(buttons.child(again).children(here).children(play).children(other))
             }
         };
         let failed = entry.text.is_none().then(|| {
@@ -603,7 +620,8 @@ impl Main {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .child(body),
+                    .child(body)
+                    .children(self.attempt_card(id, t, cx)),
             )
             .child(
                 div().flex().flex_none().justify_end().pt(px(14.)).child(

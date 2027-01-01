@@ -41,6 +41,26 @@ They are in the git history before 1.0. `data/` is untouched.
 - **"Try again" in the history** puts the text into the history, not at the
   cursor, because by then the cursor is somewhere else. "Retry" on the pill does
   insert it.
+- **"Try another model"** is for one entry. The new text waits next to the old
+  one, in a table of its own, until someone picks one of them, also after a
+  restart. A failed entry has no text to lose and gets the new one directly. The
+  result is kept even with the history off, because it was asked for there.
+- **Dictations go first.** It begins when nobody speaks or waits for text,
+  and gives way as soon as someone does, here or on a paired computer. Models
+  that can't stop in the middle finish the piece they are at, 30 seconds of speech
+  or so. Later it starts from the beginning. A paired computer doesn't say when
+  it changes its mind, so after 60 seconds nobody waits for its recording any
+  more.
+- **There is never a second model in memory.** The usual one leaves for as long as
+  it takes. If it was loaded before, it's loaded again right afterwards, however
+  that ended, and not only at the next dictation. If less memory is free than the
+  other model needs plus 512 MB, it isn't loaded at all.
+- **It uses the models of this computer,** also if another one does the
+  transcribing. A request to a paired computer doesn't name a model, and an
+  older Yappr would quietly use its own.
+- **The history remembers which model wrote a text,** for a paired computer the one
+  it said it uses. Entries from before have none, and neither has a text whose
+  model was changed while it was being written.
 - **Letting go of a combination** ends the recording in whatever order its keys
   go up. Hyprland's plain `release` lines don't manage that, so the ones Yappr
   shows have more options, and remember whether they started something.
