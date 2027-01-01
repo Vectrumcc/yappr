@@ -5,18 +5,20 @@
 //! No text is ever logged.
 
 pub mod history;
+pub mod shared;
 pub mod taught;
 pub mod typing;
 
 use anyhow::{Context, Result};
 use history::{Entry, History, Journal, SHORTEST, samples};
 use serde::{Deserialize, Serialize};
+use shared::{Incoming, LONGEST_SHARED, Refused, Shown, Sound};
 use std::{
     collections::{HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use taught::{Taught, Word};
 use typing::KeyboardSettings;
@@ -34,6 +36,9 @@ use yappr_link::{
 pub const LONGEST: Duration = Duration::from_secs(300);
 /// Text fields come and go. The connection waits this long for the next one.
 const LINGER: Duration = Duration::from_secs(20);
+/// Sharing something may start the app. It waits this long for a computer to
+/// be found.
+const FINDING: Duration = Duration::from_secs(10);
 
 /// Where on the phone someone speaks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -52,7 +57,7 @@ pub enum To {
     Phone,
     /// The cursor of the computer that is chosen when speaking starts.
     Computer,
-    /// Only the history, when trying again.
+    /// Only the history, when trying again or for what another app shared.
     History,
 }
 
@@ -231,6 +236,8 @@ pub enum Event {
     },
     /// Read it again.
     History,
+    /// The same for [`Phone::shown`].
+    Shared,
     /// The words someone added, see [`Phone::words`].
     Words,
 }
@@ -275,6 +282,8 @@ struct Inner {
     arrivals: u64,
     jobs: HashMap<u64, Job>,
     recording: Option<u64>,
+    /// What another app shared, while its page is open.
+    shown: Option<Shown>,
 }
 
 type Watcher = Box<dyn Fn(&Event) + Send + Sync>;
@@ -285,6 +294,9 @@ struct Shared {
     servers: Arc<Servers>,
     runtime: tokio::runtime::Runtime,
     inner: Mutex<Inner>,
+    /// Files from other apps while they're decoded, by their number in the
+    /// history. Locked after `inner`, if both are.
+    incoming: Mutex<HashMap<u64, Incoming>>,
     /// Locked after `inner`, if both are.
     taught: Mutex<Taught>,
     /// Held while their file is written.
@@ -338,7 +350,9 @@ impl Phone {
                 arrivals: 0,
                 jobs: HashMap::new(),
                 recording: None,
+                shown: None,
             }),
+            incoming: Mutex::default(),
             taught: Mutex::new(Taught::load(dir)),
             words_file: Mutex::default(),
             watchers: Mutex::default(),
@@ -398,7 +412,7 @@ impl Phone {
         if inner.arrivals != arrivals || !inner.places.is_empty() {
             return true;
         }
-        if !inner.jobs.is_empty() {
+        if !inner.jobs.is_empty() || !lock(&self.0.incoming).is_empty() {
             return false;
         }
         inner.remotes.clear();
@@ -796,24 +810,33 @@ impl Phone {
         };
         let Some(text) = text else {
             saved(inner.history.remove(id));
-            drop(inner);
-            events.push(Event::Nothing {
-                id,
-                place,
-                short: false,
+            let page = inner.shown.as_mut().filter(|s| s.id == id);
+            events.push(match page {
+                Some(page) => {
+                    page.refused = Some(Refused::Silent);
+                    Event::Shared
+                }
+                None => Event::Nothing {
+                    id,
+                    place,
+                    short: false,
+                },
             });
+            drop(inner);
             events.push(Event::History);
             events.into_iter().for_each(|e| self.tell(e));
             return;
         };
         let text = text.trim().to_owned();
+        let forget = job.private || !inner.settings.keep_history;
         // Saved first: whatever happens next, the text isn't lost.
         saved(inner.history.change(id, |e| {
             e.text = Some(text.clone());
             e.problem = None;
             e.busy = false;
+            // The other app still has it.
+            e.passing = e.shared && forget;
         }));
-        let forget = job.private || !inner.settings.keep_history;
         // Only the one it was meant for, whoever transcribed it.
         let target = job.target.clone();
         let remote = target.as_ref().and_then(|t| inner.remotes.get(&t.id));
@@ -901,13 +924,15 @@ impl Phone {
     /// because by now the cursor is somewhere else.
     pub fn again(&self, id: u64) -> Result<(), Cant> {
         self.connect();
+        let file = lock(&self.0.inner).history.file(id);
+        let pcm = history::read(&file).map_err(|_| Cant::Recording)?;
         {
             let mut inner = lock(&self.0.inner);
             let first = self.look(&inner).transcriber.ok_or(Cant::Unpaired)?;
-            if inner.jobs.contains_key(&id) {
+            let gone = inner.history.get(id).is_none_or(|e| e.text.is_some());
+            if gone || inner.jobs.contains_key(&id) {
                 return Err(Cant::Recording);
             }
-            let pcm = inner.history.recording(id).map_err(|_| Cant::Recording)?;
             inner.jobs.insert(
                 id,
                 Job {
@@ -932,7 +957,7 @@ impl Phone {
     pub fn delete(&self, id: u64) {
         {
             let mut inner = lock(&self.0.inner);
-            if inner.jobs.contains_key(&id) {
+            if inner.history.get(id).is_none_or(|e| e.busy) || inner.jobs.contains_key(&id) {
                 return;
             }
             saved(inner.history.remove(id));
@@ -943,5 +968,125 @@ impl Phone {
     pub fn clear_history(&self) {
         saved(lock(&self.0.inner).history.clear());
         self.tell(Event::History);
+    }
+
+    // --- Shared from other apps ---
+
+    /// Someone shares a recording from another app. Its sound comes next, then
+    /// [`Phone::shared`]. The text only ever goes into the history and onto the
+    /// page for it, because nobody chose a cursor. Without a number there is
+    /// nothing to do any more.
+    pub fn share(&self) -> Option<u64> {
+        self.connect();
+        let id = {
+            let mut inner = lock(&self.0.inner);
+            let (id, refused) = match inner.history.receive(milliseconds()) {
+                Ok((id, file)) => {
+                    lock(&self.0.incoming).insert(id, Incoming::new(file));
+                    (id, None)
+                }
+                Err(e) => {
+                    log::error!("{e:#}");
+                    (0, Some(Refused::Storage))
+                }
+            };
+            inner.shown = Some(Shown { id, refused });
+            refused.is_none().then_some(id)
+        };
+        self.tell(Event::History);
+        self.tell(Event::Shared);
+        id
+    }
+
+    /// How long the file says it is, if it does, so that nobody waits for a no.
+    /// False if the rest isn't needed.
+    pub fn shared_length(&self, id: u64, length: Duration) -> bool {
+        let fits = length <= LONGEST_SHARED;
+        if !fits && lock(&self.0.incoming).contains_key(&id) {
+            self.refuse(id, Refused::TooLong);
+        }
+        fits
+    }
+
+    /// The next piece of its sound. False if the rest isn't needed.
+    pub fn shared_sound(&self, id: u64, sound: Sound, bytes: &[u8]) -> bool {
+        let added = match lock(&self.0.incoming).get_mut(&id) {
+            Some(incoming) => incoming.add(sound, bytes),
+            None => return false,
+        };
+        added.map_err(|why| self.refuse(id, why)).is_ok()
+    }
+
+    /// That was all of it, or all that could be decoded. This may take a while.
+    pub fn shared(&self, id: u64, whole: bool) {
+        let ended = match lock(&self.0.incoming).get_mut(&id) {
+            Some(incoming) => incoming.end(whole),
+            None => return,
+        };
+        if let Err(why) = ended {
+            return self.refuse(id, why);
+        }
+        self.wait_for_a_computer();
+        if self.again(id) == Err(Cant::Unpaired) {
+            // It can be tried again after pairing one.
+            let problem = "no computer is paired yet".to_owned();
+            saved(lock(&self.0.inner).history.change(id, |e| {
+                e.problem = Some(problem.clone());
+                e.busy = false;
+            }));
+            let place = Place::App;
+            self.tell(Event::Failed { id, place, problem });
+            self.tell(Event::History);
+        }
+        // Until now it kept the connections.
+        lock(&self.0.incoming).remove(&id);
+    }
+
+    /// Nothing of it is kept, since the other app still has it.
+    fn refuse(&self, id: u64, why: Refused) {
+        {
+            let mut inner = lock(&self.0.inner);
+            lock(&self.0.incoming).remove(&id);
+            saved(inner.history.remove(id));
+            if let Some(page) = inner.shown.as_mut().filter(|s| s.id == id) {
+                page.refused = Some(why);
+            }
+        }
+        self.tell(Event::History);
+        self.tell(Event::Shared);
+    }
+
+    /// Until then a recording would be given up at once, because it's complete
+    /// and nobody is there.
+    fn wait_for_a_computer(&self) {
+        let until = Instant::now() + FINDING;
+        while Instant::now() < until {
+            let now = self.snapshot();
+            let found = now.transcriber().is_some_and(Computer::can_transcribe);
+            if found || now.computers.iter().all(|c| c.link != State::Connecting) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// What was shared last, until [`Phone::close_shown`].
+    pub fn shown(&self) -> Option<Shown> {
+        lock(&self.0.inner).shown
+    }
+
+    /// Someone closed its page.
+    pub fn close_shown(&self, id: u64) {
+        {
+            let mut inner = lock(&self.0.inner);
+            if inner.shown.take_if(|s| s.id == id).is_none() {
+                return;
+            }
+            if inner.history.get(id).is_some_and(|e| e.passing) {
+                saved(inner.history.remove(id));
+            }
+        }
+        self.tell(Event::History);
+        self.tell(Event::Shared);
     }
 }
