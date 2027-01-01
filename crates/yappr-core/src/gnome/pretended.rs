@@ -705,8 +705,10 @@ impl Pretended {
 
     /// What became of the text, and what is on the clipboard.
     fn insert(&self, gnome: &mut Gnome, text: &str, how: Insert) -> (Outcome, Option<String>) {
+        // What is dictated has no line breaks, snippets do.
+        let lines = text.contains('\n');
         let clipboard = RefCell::new(None);
-        let outcome = gnome.insert(&self.environment, text, how, &|text| {
+        let outcome = gnome.insert(&self.environment, text, how, lines, &|text| {
             *clipboard.borrow_mut() = Some(text.to_owned());
             Ok(())
         });
@@ -876,6 +878,41 @@ fn terminals_paste_with_shift() {
 }
 
 #[test]
+fn a_snippet_keeps_its_lines_except_in_terminals() {
+    limited(|| {
+        const TERMINAL: u32 = 60;
+        const LINES: &str = "1 Main Street\nSpringfield";
+        let one_line = copied("1 Main Street Springfield");
+        let field: fn(&mut World) = |_| {};
+        let cannot: fn(&mut World) = |w| w.manner = Manner::CannotInsert;
+        let terminal: fn(&mut World) = |w| w.role = TERMINAL;
+        let hidden: fn(&mut World) = |w| w.shown = false;
+        for (change, how, clipboard) in [
+            // No key is pressed for this one, so nothing can be sent.
+            (field, Insert::Type, None),
+            (field, Insert::ShiftInsert, copied(LINES)),
+            (cannot, Insert::Type, copied(LINES)),
+            (terminal, Insert::Type, one_line.clone()),
+            (terminal, Insert::Paste, one_line.clone()),
+            (terminal, Insert::CtrlShiftV, one_line.clone()),
+            // Nobody knows what has the keyboard. Terminals don't paste with
+            // the first of them.
+            (hidden, Insert::Type, copied(LINES)),
+            (hidden, Insert::CtrlShiftV, one_line.clone()),
+        ] {
+            let Some(gnome) = Pretended::start(change) else {
+                return;
+            };
+            let mut inserter = Gnome::new(gnome.memory.clone());
+            let result = gnome.insert(&mut inserter, LINES, how);
+            assert_eq!(result, (Outcome::Inserted, clipboard.clone()), "{how:?}");
+            let in_field = gnome.world().text.contains(LINES);
+            assert_eq!(in_field, clipboard.is_none(), "{how:?}");
+        }
+    });
+}
+
+#[test]
 fn hidden_text_fields_are_not_touched() {
     limited(|| {
         let Some(gnome) = Pretended::start(|w| w.shown = false) else {
@@ -957,7 +994,7 @@ fn without_any_service_the_text_is_on_the_clipboard() {
         for environment in [empty, gone, Vec::new()] {
             let clipboard = RefCell::new(None);
             let mut gnome = Gnome::new(Memory::new(&temp.paths()));
-            let outcome = gnome.insert(&environment, "hi", Insert::Type, &|text| {
+            let outcome = gnome.insert(&environment, "hi", Insert::Type, false, &|text| {
                 *clipboard.borrow_mut() = Some(text.to_owned());
                 Ok(())
             });

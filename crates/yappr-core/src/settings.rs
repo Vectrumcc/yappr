@@ -3,6 +3,7 @@
 use crate::{
     net::protocol::{WORDS_AT_MOST, clean_word},
     paths::{Paths, write_private},
+    snippets::{sound, tidy},
 };
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -111,6 +112,8 @@ pub struct Vocabulary {
     pub terms: Vec<String>,
     /// Matched exactly, for short words that loose matching would confuse.
     pub replacements: Vec<Replacement>,
+    /// A few words that stand for a whole text, see [`crate::snippets`].
+    pub snippets: Vec<Snippet>,
     /// The share of a term that may be wrong and still match.
     pub max_error_ratio: f64,
     pub min_term_chars: usize,
@@ -122,7 +125,28 @@ pub struct Replacement {
     pub to: String,
 }
 
-/// Why a word or a replacement wasn't added.
+/// Something half written into the file is ignored instead of being an error,
+/// so it can't take the other settings with it.
+#[derive(Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Snippet {
+    /// What to say.
+    pub name: String,
+    /// What gets written, with its line breaks.
+    pub text: String,
+}
+
+/// Both can be private, and this could end up in a log.
+impl std::fmt::Debug for Snippet {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("Snippet(…)")
+    }
+}
+
+/// What fits in a letter of a few pages. More would take ages to insert.
+const LONGEST_SNIPPET: usize = 10_000;
+
+/// Why a word, a replacement or a snippet wasn't added.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refused {
     /// Empty, or far too long.
@@ -131,6 +155,8 @@ pub enum Refused {
     Known,
     /// There are too many.
     Full,
+    /// The text of a snippet is too long.
+    Long,
 }
 
 impl Default for Dictation {
@@ -170,6 +196,7 @@ impl Default for Vocabulary {
             enabled: true,
             terms: Vec::new(),
             replacements: Vec::new(),
+            snippets: Vec::new(),
             max_error_ratio: 0.25,
             min_term_chars: 5,
         }
@@ -225,6 +252,37 @@ impl Vocabulary {
         }
         Ok(())
     }
+
+    /// Adds a snippet, or changes `old`. Unlike a replacement, a new one never
+    /// takes the place of another: that would lose a whole text.
+    pub fn keep_snippet(
+        &mut self,
+        old: Option<&Snippet>,
+        name: &str,
+        text: &str,
+    ) -> Result<(), Refused> {
+        let name = clean_word(name).ok_or(Refused::Odd)?;
+        let text = tidy(text);
+        let said = sound(&name);
+        // Without a letter in it, nobody could say it.
+        if said.is_empty() || text.trim().is_empty() {
+            return Err(Refused::Odd);
+        }
+        if text.chars().count() > LONGEST_SNIPPET {
+            return Err(Refused::Long);
+        }
+        let at = old.and_then(|old| self.snippets.iter().position(|s| s == old));
+        let mut others = self.snippets.iter().enumerate();
+        if others.any(|(n, s)| Some(n) != at && sound(&s.name) == said) {
+            return Err(Refused::Known);
+        }
+        let new = Snippet { name, text };
+        match at {
+            Some(at) => self.snippets[at] = new,
+            None => self.snippets.push(new),
+        }
+        Ok(())
+    }
 }
 
 const HEADER: &str =
@@ -241,11 +299,15 @@ impl Settings {
         }
     }
 
-    fn parse(text: &str) -> Result<Self> {
+    fn parse(text: &str) -> Result<Self, toml::de::Error> {
         let mut settings: Self = toml::from_str(text)?;
         let d = &mut settings.dictation;
         d.max_seconds = d.max_seconds.clamp(5, 1800);
         d.tidy_keys();
+        // Someone may have written them by hand.
+        for snippet in &mut settings.vocabulary.snippets {
+            snippet.text = tidy(&snippet.text);
+        }
         Ok(settings)
     }
 
@@ -275,7 +337,10 @@ pub fn load(paths: &Paths) -> Result<(Settings, Origin)> {
         Ok(text) => match Settings::parse(&text) {
             Ok(settings) => return Ok((settings, Origin::Loaded)),
             Err(e) => {
-                log::error!("{} can't be read: {e:#}", path.display());
+                // Not the error itself: it quotes the file, and a snippet in
+                // it can be private.
+                let line = line_of(&text, &e);
+                log::error!("{} can't be read, see line {line}", path.display());
                 let kept = unused_name(&path, "damaged");
                 fs::rename(&path, &kept)?;
                 let settings = Settings::default();
@@ -299,6 +364,12 @@ pub fn load(paths: &Paths) -> Result<(Settings, Origin)> {
     let settings = Settings::default();
     settings.save(&path)?;
     Ok((settings, Origin::New))
+}
+
+fn line_of(text: &str, error: &toml::de::Error) -> usize {
+    let start = error.span().map_or(0, |span| span.start);
+    let before = text.bytes().take(start);
+    before.filter(|b| *b == b'\n').count() + 1
 }
 
 pub(crate) fn unused_name(path: &Path, suffix: &str) -> std::path::PathBuf {
@@ -532,6 +603,117 @@ to = "GUI"
         assert_eq!(v.replace("", "x"), Err(Refused::Odd));
         assert_eq!(v.replace("x", "  "), Err(Refused::Odd));
         assert_eq!(v.replacements.len(), 2);
+    }
+
+    fn snippet(name: &str, text: &str) -> Snippet {
+        Snippet {
+            name: name.into(),
+            text: text.into(),
+        }
+    }
+
+    #[test]
+    fn a_snippet_can_be_added_and_changed() {
+        let mut v = Vocabulary::default();
+        let address = snippet("my address", "Home\nTown");
+        let greeting = snippet("schöne Grüße", "Ada");
+        assert_eq!(
+            v.keep_snippet(None, " my  address ", "Home\r\nTown\n"),
+            Ok(())
+        );
+        assert_eq!(v.keep_snippet(None, "schöne Grüße", "Ada"), Ok(()));
+        assert_eq!(v.snippets, [address.clone(), greeting.clone()]);
+        // The same name in another spelling is fine for itself only.
+        assert_eq!(v.keep_snippet(Some(&address), "My address!", "New"), Ok(()));
+        let known = Err(Refused::Known);
+        assert_eq!(v.keep_snippet(Some(&greeting), "My-address", "x"), known);
+        assert_eq!(v.keep_snippet(None, "SCHÖNE GRÜSSE", "x"), known);
+        assert_eq!(
+            v.snippets,
+            [snippet("My address!", "New"), greeting.clone()]
+        );
+        // It was deleted while someone was changing it.
+        v.snippets.remove(1);
+        assert_eq!(v.keep_snippet(Some(&greeting), "Gruß", "Ada"), Ok(()));
+        assert_eq!(v.snippets[1], snippet("Gruß", "Ada"));
+    }
+
+    #[test]
+    fn a_snippet_needs_a_name_to_say_and_a_text() {
+        let mut v = Vocabulary::default();
+        let mut keep = |name: &str, text: &str| v.keep_snippet(None, name, text);
+        assert_eq!(keep("", "x"), Err(Refused::Odd));
+        assert_eq!(keep(" … !", "x"), Err(Refused::Odd));
+        assert_eq!(keep("name", " \n \n"), Err(Refused::Odd));
+        assert_eq!(keep(&"name".repeat(16), "x"), Err(Refused::Odd));
+        assert_eq!(keep("name", &"ü".repeat(10_001)), Err(Refused::Long));
+        assert_eq!(keep("name", &"ü".repeat(10_000)), Ok(()));
+    }
+
+    #[test]
+    fn snippets_come_back_from_the_file_exactly() {
+        let temp = Temp::new();
+        let paths = temp.paths();
+        let mut settings = load(&paths).unwrap().0;
+        for (n, text) in [
+            "Ada Example\n1 Main Street\n\n  12345 Town  ",
+            "\tif x == \"\"\"y\"\"\" {\n\t\tC:\\new\\table\n\t}",
+            "'''Grüße''' 👻 \u{a0}\u{200b}#1 [a] = b",
+            "one line",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let name = format!("Größe {n}");
+            settings.vocabulary.keep_snippet(None, &name, text).unwrap();
+            assert_eq!(settings.vocabulary.snippets[n], snippet(&name, text));
+        }
+        settings.save(&paths.settings()).unwrap();
+        assert_eq!(load(&paths).unwrap(), (settings, Origin::Loaded));
+    }
+
+    #[test]
+    fn a_vocabulary_from_before_there_were_snippets_stays_the_same() {
+        let file = "[vocabulary]\nenabled = false\nterms = [\"Hyprland\"]\n\
+                    [[vocabulary.replacements]]\nfrom = \"k8\"\nto = \"k8s\"\n";
+        let v = Settings::parse(file).unwrap().vocabulary;
+        assert!(!v.enabled && v.snippets.is_empty());
+        assert_eq!((v.terms.len(), v.replacements.len()), (1, 1));
+        assert_eq!(v.max_error_ratio, 0.25);
+    }
+
+    #[test]
+    fn a_snippet_written_by_hand_is_tidied_and_never_damages_the_file() {
+        let file = "[[vocabulary.snippets]]\nname = \"address\"\n\
+                    text = \"\"\"\n1 Main Street\nTown\n\"\"\"\n\
+                    [[vocabulary.snippets]]\nname = \"unfinished\"\n";
+        let v = Settings::parse(file).unwrap().vocabulary;
+        let expected = [
+            snippet("address", "1 Main Street\nTown"),
+            snippet("unfinished", ""),
+        ];
+        assert_eq!(v.snippets, expected);
+    }
+
+    #[test]
+    fn a_snippet_is_never_shown_where_it_could_be_logged() {
+        let mut settings = Settings::default();
+        let v = &mut settings.vocabulary;
+        v.keep_snippet(None, "my secret", "1 Main Street").unwrap();
+        assert!(v.shared().is_empty(), "phones don't get them");
+        let shown = format!("{settings:?}");
+        assert!(!shown.contains("Main"), "{shown}");
+        assert!(!shown.contains("secret"), "{shown}");
+    }
+
+    #[test]
+    fn a_damaged_file_is_logged_by_its_line() {
+        let line = |text| line_of(text, &Settings::parse(text).unwrap_err());
+        assert_eq!(line("[vocabulary]\nenabled = \"1 Main Street\"\n"), 2);
+        assert_eq!(
+            line("[[vocabulary.snippets]]\nname = \"a\"\ntext = \"1\n"),
+            3
+        );
     }
 
     #[test]

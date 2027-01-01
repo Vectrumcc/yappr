@@ -1,4 +1,4 @@
-//! Names and jargon that Yappr should get right.
+//! Names and jargon that Yappr should get right, and snippets.
 
 use super::{
     main_window::Main,
@@ -6,12 +6,12 @@ use super::{
     parts::{self, Fit, Icon, Look, bold, button, field, icon, text},
     theme::Theme,
 };
-use component::input::{Input, InputEvent, InputState};
+use component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::{prelude::*, *};
 use yappr_core::{
     net::protocol::Kind,
-    settings::{Refused, Replacement, Vocabulary},
-    vocab,
+    settings::{Refused, Replacement, Snippet, Vocabulary},
+    snippets, vocab,
 };
 
 pub struct VocabularyPage {
@@ -21,6 +21,60 @@ pub struct VocabularyPage {
     from: Entity<InputState>,
     to: Entity<InputState>,
     replacement_problem: Option<&'static str>,
+    new_snippet: SnippetForm,
+    /// The snippet that is being changed, as it was. It has inputs of its own,
+    /// so a new one that is only half written stays.
+    changing: Option<(Snippet, SnippetForm)>,
+}
+
+/// Which of the two forms for snippets.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Form {
+    New,
+    Change,
+}
+
+struct SnippetForm {
+    name: Entity<InputState>,
+    text: Entity<TextareaState>,
+    problem: Option<&'static str>,
+}
+
+impl SnippetForm {
+    fn new(which: Form, window: &mut Window, cx: &mut Context<Main>) -> Self {
+        let name =
+            cx.new(|cx| InputState::new(window, cx).placeholder("What you say, like my address"));
+        let text = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .auto_grow(3, 10)
+                .placeholder("What you get, with as many lines as you like")
+        });
+        cx.subscribe_in(&name, window, move |this, _, event, window, cx| {
+            this.snippet_input(which, event, window, cx);
+        })
+        .detach();
+        cx.subscribe_in(
+            &text,
+            window,
+            move |this, _, event, window, cx| match event {
+                // Enter alone starts a new line.
+                InputEvent::PressEnter { secondary, .. } if !secondary => {}
+                event => this.snippet_input(which, event, window, cx),
+            },
+        )
+        .detach();
+        Self {
+            name,
+            text,
+            problem: None,
+        }
+    }
+
+    fn fill(&self, name: &str, text: &str, window: &mut Window, cx: &mut App) {
+        let (name, text) = (name.to_owned(), text.to_owned());
+        self.name.update(cx, |i, cx| i.set_value(name, window, cx));
+        self.text.update(cx, |i, cx| i.set_value(text, window, cx));
+    }
 }
 
 impl VocabularyPage {
@@ -55,15 +109,25 @@ impl VocabularyPage {
             from,
             to,
             replacement_problem: None,
+            new_snippet: SnippetForm::new(Form::New, window, cx),
+            changing: None,
         }
     }
 }
 
 fn explain(refused: Refused) -> &'static str {
     match refused {
-        Refused::Odd => "That one can’t be added. Try something shorter",
+        Refused::Odd | Refused::Long => "That one can’t be added. Try something shorter",
         Refused::Known => "You already have this one",
         Refused::Full => "That’s as many words as Yappr can remember. Delete one first",
+    }
+}
+
+fn explain_snippet(refused: Refused) -> &'static str {
+    match refused {
+        Refused::Odd => "Yappr can’t listen for that. Try a few short words",
+        Refused::Known => "You already have a snippet with these words",
+        Refused::Long | Refused::Full => "That text is too long. Make two snippets of it",
     }
 }
 
@@ -72,6 +136,11 @@ fn put_back<T: PartialEq>(list: &mut Vec<T>, at: usize, item: T) {
     if !list.contains(&item) {
         list.insert(at.min(list.len()), item);
     }
+}
+
+/// What is wrong with the input above.
+fn text_below(problem: &'static str, t: &Theme) -> Div {
+    text(problem, 13.).px(px(20.)).text_color(t.danger)
 }
 
 /// What to say about words that are only right if they were heard right, and
@@ -175,6 +244,125 @@ impl Main {
         self.toast("Replacement deleted", Some(("Undo", undo)), cx);
     }
 
+    fn snippet_form(&mut self, which: Form) -> Option<&mut SnippetForm> {
+        match which {
+            Form::New => Some(&mut self.vocabulary.new_snippet),
+            Form::Change => self.vocabulary.changing.as_mut().map(|(_, form)| form),
+        }
+    }
+
+    fn snippet_input(
+        &mut self,
+        which: Form,
+        event: &InputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            InputEvent::PressEnter { .. } => self.save_snippet(which, window, cx),
+            InputEvent::Change => {
+                if let Some(form) = self.snippet_form(which) {
+                    form.problem = None;
+                }
+                cx.notify();
+            }
+            _ => {}
+        }
+    }
+
+    fn save_snippet(&mut self, which: Form, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(form) = self.snippet_form(which) else {
+            return;
+        };
+        let (first, second) = (form.name.clone(), form.text.clone());
+        let name = first.read(cx).value().trim().to_owned();
+        let text = second.read(cx).value().to_string();
+        let no_text = text.trim().is_empty();
+        // On to the one that is still missing, or to the next snippet.
+        if !name.is_empty() && no_text {
+            second.update(cx, |input, cx| input.focus(window, cx));
+        } else {
+            first.update(cx, |input, cx| input.focus(window, cx));
+        }
+        if name.is_empty() || no_text {
+            return;
+        }
+        let old = match which {
+            Form::New => None,
+            Form::Change => self
+                .vocabulary
+                .changing
+                .as_ref()
+                .map(|(old, _)| old.clone()),
+        };
+        let mut vocabulary = self.view.settings.vocabulary.clone();
+        match vocabulary.keep_snippet(old.as_ref(), &name, &text) {
+            Ok(()) => {
+                self.change(move |s| {
+                    let _ = s.vocabulary.keep_snippet(old.as_ref(), &name, &text);
+                });
+                match which {
+                    Form::New => self.vocabulary.new_snippet.fill("", "", window, cx),
+                    Form::Change => self.stop_changing(window, cx),
+                }
+            }
+            Err(refused) => {
+                if let Some(form) = self.snippet_form(which) {
+                    form.problem = Some(explain_snippet(refused));
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    fn change_snippet(&mut self, snippet: &Snippet, window: &mut Window, cx: &mut Context<Self>) {
+        // One at a time, and never throw away what someone just wrote.
+        if let Some((old, form)) = &self.vocabulary.changing {
+            let there = self.view.settings.vocabulary.snippets.contains(old);
+            let same = *form.name.read(cx).value() == *old.name
+                && *form.text.read(cx).value() == *old.text;
+            if there && !same {
+                let name = form.name.clone();
+                name.update(cx, |input, cx| input.focus(window, cx));
+                self.toast("Save or cancel the other one first", None, cx);
+                return;
+            }
+        }
+        let form = SnippetForm::new(Form::Change, window, cx);
+        form.fill(&snippet.name, &snippet.text, window, cx);
+        form.name.update(cx, |input, cx| input.focus(window, cx));
+        self.vocabulary.changing = Some((snippet.clone(), form));
+        cx.notify();
+    }
+
+    fn stop_changing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.vocabulary.changing = None;
+        // Its input is gone, and keys would go nowhere.
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    fn delete_snippet(&mut self, snippet: &Snippet, cx: &mut Context<Self>) {
+        let all = &self.view.settings.vocabulary.snippets;
+        let Some(at) = all.iter().position(|s| s == snippet) else {
+            return;
+        };
+        let snippet = snippet.clone();
+        let gone = snippet.clone();
+        self.change(move |s| s.vocabulary.snippets.retain(|s| *s != gone));
+        let undo = act(move |this, _, _| {
+            let snippet = snippet.clone();
+            this.change(move |s| {
+                let all = &mut s.vocabulary.snippets;
+                // Someone may have written a new one with this name.
+                if snippets::find(all, &snippet.name).is_none() {
+                    put_back(all, at, snippet);
+                }
+            });
+        });
+        self.toast("Snippet deleted", Some(("Undo", undo)), cx);
+    }
+
     pub fn render_vocabulary(&mut self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let v = self.view.clone();
         let vocabulary = &v.settings.vocabulary;
@@ -187,9 +375,24 @@ impl Main {
                 .when(wrong, |s| s.border_color(t.danger))
                 .child(Input::new(state).aria_label(name).appearance(false))
         };
-        let problem = |words: Option<&'static str>| {
-            words.map(|p| text(p, 13.).px(px(20.)).pt(px(8.)).text_color(t.danger))
-        };
+        let problem = |words: Option<&'static str>| words.map(|p| text_below(p, t).pt(px(8.)));
+        let snippets: Vec<_> = vocabulary
+            .snippets
+            .iter()
+            .enumerate()
+            .rev()
+            .map(|(n, snippet)| match &page.changing {
+                Some((old, form)) if old == snippet => parts::row(t)
+                    .px(px(12.))
+                    .py(px(12.))
+                    .child(self.render_snippet_form(Form::Change, form, t, cx))
+                    .into_any_element(),
+                _ => self
+                    .snippet_row(n, snippet, t, cx)
+                    .when(!on, |s| s.opacity(0.45))
+                    .into_any_element(),
+            })
+            .collect();
         let has_phone = v.clients.iter().any(|c| c.about.kind == Kind::Phone);
         let about_words = if has_phone {
             "Found even if they sound a little different. Your phone gets them too"
@@ -238,7 +441,7 @@ impl Main {
             .child(self.switch_row(
                 "vocabulary",
                 "Correct what Yappr hears",
-                "So names and jargon come out the way you write them",
+                "Names and jargon come out the way you write them, and snippets work",
                 on,
                 t,
                 cx,
@@ -279,8 +482,137 @@ impl Main {
                     .pt(px(10.))
                     .when(!on, |s| s.opacity(0.45))
                     .children(replacements),
+            )
+            .child(
+                parts::section(
+                    "Snippets",
+                    Some("Say only these words, and you get the whole text".into()),
+                    t,
+                )
+                .mt(px(14.)),
+            )
+            .child(self.render_snippet_form(Form::New, &page.new_snippet, t, cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .pt(px(10.))
+                    .children(snippets),
             );
         self.scrolling(self.title("Vocabulary", t, cx), body)
+    }
+
+    fn render_snippet_form(
+        &self,
+        which: Form,
+        form: &SnippetForm,
+        t: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let wrong = form.problem.is_some();
+        let back = match which {
+            Form::New => t.field,
+            Form::Change => t.field_in_row(),
+        };
+        let name = field(t)
+            .bg(back)
+            .when(wrong, |s| s.border_color(t.danger))
+            .child(
+                Input::new(&form.name)
+                    .aria_label("What you say")
+                    .appearance(false),
+            );
+        // Round like the others would cut off the corners of a text.
+        let text = field(t)
+            .bg(back)
+            .flex_1()
+            .min_w_0()
+            .h_auto()
+            .py(px(4.))
+            .rounded(px(21.))
+            .child(
+                Textarea::new(&form.text)
+                    .aria_label("What you get")
+                    .appearance(false),
+            );
+        let (id, words, look) = match which {
+            Form::New => ("add-snippet", "Add", Look::Soft),
+            Form::Change => ("save-snippet", "Save", Look::Main),
+        };
+        let save = button(id, look, Fit::Large, t)
+            .child(parts::label(words))
+            .on_click(cx.listener(move |this, _, window, cx| this.save_snippet(which, window, cx)));
+        let cancel = (which == Form::Change).then(|| {
+            button("cancel-snippet", Look::Plain, Fit::Large, t)
+                .child(parts::label("Cancel"))
+                .on_click(cx.listener(|this, _, window, cx| this.stop_changing(window, cx)))
+        });
+        div()
+            .key_context("Snippet")
+            .flex()
+            .flex_col()
+            .w_full()
+            .gap(px(8.))
+            .child(name)
+            .child(
+                div().flex().items_end().gap(px(8.)).child(text).child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_none()
+                        .gap(px(4.))
+                        .children(cancel)
+                        .child(save),
+                ),
+            )
+            .children(form.problem.map(|p| text_below(p, t)))
+    }
+
+    fn snippet_row(&self, n: usize, snippet: &Snippet, t: &Theme, cx: &mut Context<Self>) -> Div {
+        let (old, gone) = (snippet.clone(), snippet.clone());
+        let mut lines: Vec<_> = snippet.text.lines().take(5).map(str::to_owned).collect();
+        if lines.len() == 5 {
+            lines.truncate(3);
+            lines.push("…".into());
+        }
+        let lines = lines.into_iter().map(|line| {
+            // An empty one is as high as the others.
+            let line = if line.is_empty() { " ".into() } else { line };
+            text(line, 13.)
+                .line_height(px(18.))
+                .truncate()
+                .text_color(t.ink_2)
+        });
+        parts::row(t)
+            .pr(px(12.))
+            .gap(px(4.))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .child(bold(snippet.name.clone(), 15.).truncate())
+                    .children(lines),
+            )
+            .child(
+                button(("edit-snippet", n), Look::Plain, Fit::Small, t)
+                    .aria_label(format!("Edit {}", snippet.name))
+                    .child("Edit")
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.change_snippet(&old, window, cx);
+                    })),
+            )
+            .child(
+                parts::icon_button(
+                    ("delete-snippet", n),
+                    Icon::Delete,
+                    format!("Delete {}", snippet.name),
+                    t,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| this.delete_snippet(&gone, cx))),
+            )
     }
 
     fn word_pill(&self, word: &str, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {

@@ -27,6 +27,7 @@ pub mod service;
 pub mod settings;
 pub mod setup;
 pub mod shortcuts;
+pub mod snippets;
 pub mod subprocess;
 pub mod update;
 pub mod view;

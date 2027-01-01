@@ -195,6 +195,35 @@ fn the_computers_vocabulary_counts_for_what_it_types() {
 }
 
 #[test]
+fn a_snippet_is_typed_by_the_computer_and_never_reaches_the_phone() {
+    let mut desktop = Computer::new("desktop").with_model();
+    desktop.change_settings(&format!(
+        "[computers]\nshare = true\nport = {}\n\n[[vocabulary.snippets]]\nname = \"words from desktop\"\ntext = \"1 Main Street\\nSpringfield\"",
+        free_port()
+    ));
+    desktop.start();
+    let pocket = Pocket::new(&desktop);
+    pocket.pair(&desktop);
+    desktop.run(&["clients", "typing", "Pixel", "on"]);
+    pocket.dictate(To::Computer);
+    assert_eq!(pocket.there().0, Ended::Typed);
+    assert_eq!(desktop.typed(), "1 Main Street\nSpringfield");
+
+    let id = pocket.dictate(To::Phone);
+    let text = pocket.event("the text", |e| match e {
+        Event::Text { id: i, text, .. } if *i == id => Some(text.clone()),
+        _ => None,
+    });
+    assert_eq!(text, WORDS);
+    pocket.phone.typed(id);
+    assert!(pocket.phone.words().is_empty());
+    for file in desktop.files_with("Main Street") {
+        assert!(!file.starts_with(&pocket.dir), "{}", file.display());
+    }
+    assert!(!desktop.log().contains("Main Street"));
+}
+
+#[test]
 fn without_the_computer_the_recording_waits_and_can_be_tried_again() {
     let mut desktop = desktop();
     let pocket = Pocket::new(&desktop);

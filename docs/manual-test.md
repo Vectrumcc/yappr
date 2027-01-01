@@ -17,6 +17,12 @@ automatic tests.
 - [ ] Dictate into a browser, a terminal and an editor, with umlauts and accents.
 - [ ] Choose each way in Settings under "Put text into apps by" and dictate into
       a browser and a terminal. The clipboard is the old one afterwards.
+- [ ] Add a snippet with three lines on the Vocabulary page and say its name with
+      each way of inserting: in a chat such as WhatsApp or Discord, a browser and an
+      editor. All lines are there, and nothing was sent. In a terminal it's one
+      line, and nothing ran.
+- [ ] Say the snippet's name ten times, and also in German with an umlaut. Then use
+      it in a sentence: that stays as it is.
 - [ ] While you speak, the pill is visible and the app underneath keeps the
       keyboard.
 - [ ] Unplug a USB microphone while speaking. What you said before arrives.
@@ -32,6 +38,8 @@ automatic tests.
 - [ ] Dictate twice in a row into Text Editor, with umlauts and an emoji. The
       second text follows the first.
 - [ ] The same in Firefox, in an Electron app and in a terminal.
+- [ ] Say the name of a snippet with three lines in Text Editor, in an Electron app
+      and in a terminal. The terminal has one line, and nothing ran.
 - [ ] The first paste asks once, and not again after restarting Yappr.
 - [ ] Say no to it. The text is on the clipboard and a notification says so.
 - [ ] Choose Shift+Insert. It pastes in Text Editor and in a terminal.
@@ -70,6 +78,8 @@ automatic tests.
 - [ ] On Android 17, say no to nearby devices. The app says what is missing.
 - [ ] Speak on the phone and let the text appear on the computer: in a browser, a
       terminal and an editor, on Hyprland and on GNOME.
+- [ ] Say the name of one of the computer's snippets, once for its cursor and once
+      into an app on the phone. The computer writes the text, the phone the name.
 - [ ] Lock the computer and speak. Nothing is in the field for the password, and
       the text is on the phone's clipboard.
 - [ ] Turn Wi-Fi off in the middle of a sentence. The recording is in the History.

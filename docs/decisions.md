@@ -72,6 +72,7 @@ They are in the git history before 1.0. `data/` is untouched.
   Handy. Nothing it prints is logged, and it's stopped after 30 seconds.
 - **"Clipboard only"** is Handy's "None". There, the text would be lost without a
   history.
+- **A line break in a snippet never presses Enter,** see [Snippets](#snippets).
 - **The pill** opens a window only while it shows something, so an idle Yappr
   can't be in the way of anything.
 - **If the desktop goes away**, for example when you log out with lingering on,
@@ -91,6 +92,62 @@ They are in the git history before 1.0. `data/` is untouched.
   not the text, not the other players. Quitting waits half a second for the
   music to be back.
 - If a browser speaks for itself, its Plasma helper isn't told as well.
+
+## Snippets
+
+- **A snippet counts only when it's all that was said.** "Send it to my address"
+  can mean the address or just those words, and only the speaker knows. A text
+  that appears by surprise is worse than one that has to be said on its own. So
+  names can't overlap either: "my address" and "my address at work" are two
+  different ones.
+- **Compared is what can be heard:** letters, digits and signs such as `+` and `@`,
+  without case, spaces and punctuation. Models write "My address." and one word as
+  "E-Mail", "Email" or "e mail". "ß" is "ss" and both kinds of "ü" are the same,
+  but "u" isn't "ü". It doesn't guess: a name that is always misheard needs a word
+  or a replacement on the same page.
+- **Every text goes through `snippets::write` once.** It looks for a snippet, then
+  corrects the words, then looks again, because a name may only be right now. The
+  text of a snippet is never corrected or looked up again.
+- **The computer that inserts a text uses its own snippets.** For a paired computer
+  that is the one you speak on. The one that does the work never learns them. For
+  a phone it's the computer whose cursor gets the text.
+- **Text that stays on the phone has none.** Snippets can be private, and the
+  computer would have to send them to it. The phone may also send that text on to
+  a cursor, and then they would be used twice.
+- **`yappr transcribe` has none,** nor the vocabulary. It prints what the model
+  heard.
+- **"Try again" has them** and "Retry" on the pill too, with the snippets of now.
+- **Line breaks never press Enter.** In a chat it would send half an address, in a
+  terminal run it as a command. What each way of inserting does with a snippet of
+  several lines:
+  - Typing pastes it instead, with every tool. A Tab does the same, because it
+    would leave the field.
+  - Pasting leaves the lines as they are, as chats and editors expect. Terminals
+    get them on one line, joined by spaces. Not all of them protect against a
+    pasted line that runs. Yappr asks Hyprland, Sway or GNOME what is focused. On
+    other desktops, such as KDE, the keys tell. Ctrl+Shift+V and Shift+Insert
+    always paste one line. Ctrl+V keeps the lines, and terminals don't paste with
+    it. Then the text also stays on the clipboard, or it would be lost there.
+  - If copying doesn't work, "Typing" types the text on one line.
+  - GNOME's text fields get the lines directly, without any key.
+  - A script and "Clipboard only" get them as they are, since Yappr can't know
+    where they go. So does the clipboard after a failed typing or pasting, unless
+    the text was meant for a terminal.
+- A terminal inside another app, such as the one in VS Code, looks like that app.
+  It gets the lines, and what it does with them is its own decision.
+- Without a snippet, nothing about inserting has changed.
+- **Two snippets can't have the same name.** Unlike with replacements, a new one
+  doesn't take the place of the old, which would lose a whole text. In a file
+  edited by hand the first one counts, and one without a name or text is ignored.
+- A text has at most 10,000 characters. Empty lines at the start and the end go
+  away, and so do control characters, which could press keys in a terminal.
+- **They are in `settings.toml`,** next to the words and replacements, which only
+  its owner can read. The file may have an error after editing it by hand. The log
+  then only says in which line, because the usual message quotes the file.
+- An older Yappr ignores them, and drops them once it saves a setting. Going back
+  after a failed update restores the copy from before.
+- **The switch at the top turns them off too.** It's the same page, and one switch
+  is enough.
 
 ## GNOME
 
@@ -200,7 +257,8 @@ They are in the git history before 1.0. `data/` is untouched.
   not, so it's copied on the phone and the phone says to look. The computer also
   ignores a text it had already.
 - **Typing is off until someone turns it on,** for each phone. Line breaks become
-  spaces, because in a terminal they would run a command.
+  spaces, because in a terminal they would run a command. Snippets are looked for
+  after that, so theirs stay and are handled like everywhere else.
 - **A locked screen** is asked about in each desktop's own way, since programs that
   lock Hyprland don't tell logind. If a desktop doesn't answer, that counts as
   locked. On others, such as Sway, Yappr looks for the known programs that lock.

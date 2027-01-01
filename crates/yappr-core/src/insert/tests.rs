@@ -185,12 +185,23 @@ impl Pretend {
         );
     }
 
-    fn insert(&mut self, insert: Insert, tool: TypingTool, text: &str) -> Outcome {
-        let way = Way {
+    fn way(&self, insert: Insert, tool: TypingTool) -> Way {
+        Way {
             insert,
             tool,
             script: Some(self.path("mine")),
-        };
+            snippet: false,
+        }
+    }
+
+    fn insert(&mut self, insert: Insert, tool: TypingTool, text: &str) -> Outcome {
+        let way = self.way(insert, tool);
+        self.desktop.insert(text, &way)
+    }
+
+    fn insert_snippet(&mut self, insert: Insert, tool: TypingTool, text: &str) -> Outcome {
+        let mut way = self.way(insert, tool);
+        way.snippet = true;
         self.desktop.insert(text, &way)
     }
 
@@ -454,6 +465,115 @@ fn automatic_pasting_knows_terminals() {
     );
 }
 
+const LINES: &str = "1 Main Street\n\n\tSpringfield";
+const ONE_LINE: &str = "1 Main Street Springfield";
+/// Windows, and whether they are a terminal. Nobody answers for the last one.
+const WINDOWS: [(&str, Option<bool>); 3] =
+    [("firefox", Some(false)), ("kitty", Some(true)), ("", None)];
+
+fn focus(p: &Pretend, class: &str) {
+    if class.is_empty() {
+        p.script("hyprctl", "exit 1");
+    } else {
+        p.script("hyprctl", &format!("echo '{{\"class\": \"{class}\"}}'"));
+    }
+}
+
+#[test]
+fn a_snippet_with_lines_is_pasted_and_never_presses_enter() {
+    for tool in [
+        TypingTool::Auto,
+        TypingTool::Wtype,
+        TypingTool::Dotool,
+        TypingTool::Ydotool,
+        TypingTool::Xdotool,
+    ] {
+        for (class, terminal) in WINDOWS {
+            let mut p = Pretend::new(HYPRLAND);
+            for name in ["wtype", "dotool", "ydotool", "xdotool"] {
+                p.tool(name, "");
+            }
+            focus(&p, class);
+            // If nobody knows whether it worked, the text can still be found.
+            let after = if terminal.is_none() { LINES } else { "old" };
+            let terminal = terminal == Some(true);
+            for insert in [Insert::Type, Insert::Paste] {
+                let outcome = p.insert_snippet(insert, tool, LINES);
+                assert_eq!(outcome, Outcome::Inserted, "{tool:?} {class}");
+                let text = if terminal { ONE_LINE } else { LINES };
+                assert_eq!(p.read("at-clipboard"), text, "{tool:?} {class}");
+                assert_eq!(p.read("clipboard"), after, "{tool:?} {class}");
+            }
+            let input = p.read("input");
+            assert!(!input.contains("Main"), "nothing is typed: {input}");
+            assert!(!input.contains("enter"), "{input}");
+        }
+    }
+}
+
+#[test]
+fn chosen_keys_paste_the_lines_unless_it_could_be_a_terminal() {
+    for (class, terminal) in WINDOWS {
+        for insert in [Insert::CtrlV, Insert::CtrlShiftV, Insert::ShiftInsert] {
+            let mut p = Pretend::new(HYPRLAND);
+            p.tool("wtype", "");
+            focus(&p, class);
+            let outcome = p.insert_snippet(insert, TypingTool::Auto, LINES);
+            assert_eq!(outcome, Outcome::Inserted);
+            let one_line = terminal.unwrap_or(insert != Insert::CtrlV);
+            let text = if one_line { ONE_LINE } else { LINES };
+            assert_eq!(p.read("at-clipboard"), text, "{insert:?} {class}");
+            let stays = terminal.is_none() && insert == Insert::CtrlV;
+            let after = if stays { LINES } else { "old" };
+            assert_eq!(p.read("clipboard"), after, "{insert:?} {class}");
+        }
+    }
+}
+
+#[test]
+fn a_snippet_of_one_line_is_typed_like_any_text() {
+    let mut p = Pretend::new(HYPRLAND);
+    p.tool("wtype", "");
+    let outcome = p.insert_snippet(Insert::Type, TypingTool::Auto, "ada@example.org");
+    assert_eq!(outcome, Outcome::Inserted);
+    assert_eq!(p.calls(), ["wtype -"]);
+    assert_eq!(p.read("input"), "ada@example.org");
+}
+
+#[test]
+fn a_snippet_that_nothing_can_paste_is_on_the_clipboard() {
+    let mut p = Pretend::new(HYPRLAND);
+    p.tool("wtype", "exit 1");
+    let outcome = p.insert_snippet(Insert::Type, TypingTool::Auto, LINES);
+    assert_eq!(outcome, Outcome::Copied);
+    assert_eq!(p.read("clipboard"), LINES);
+}
+
+#[test]
+fn without_a_clipboard_a_snippet_is_typed_on_one_line() {
+    let mut p = Pretend::new(HYPRLAND);
+    p.tool("wtype", "");
+    p.script("wl-copy", "exit 1");
+    let outcome = p.insert_snippet(Insert::Type, TypingTool::Auto, LINES);
+    assert_eq!(outcome, Outcome::Inserted);
+    assert_eq!(p.read("input"), ONE_LINE);
+    let outcome = p.insert_snippet(Insert::Paste, TypingTool::Auto, LINES);
+    assert_eq!(outcome, Outcome::Failed);
+}
+
+#[test]
+fn scripts_and_the_clipboard_get_a_snippet_as_it_is() {
+    let mut p = Pretend::new(HYPRLAND);
+    p.script("mine", "cat >got");
+    focus(&p, "kitty");
+    let auto = TypingTool::Auto;
+    let outcome = p.insert_snippet(Insert::Script, auto, LINES);
+    assert_eq!((outcome, p.read("got")), (Outcome::Inserted, LINES.into()));
+    let outcome = p.insert_snippet(Insert::None, auto, LINES);
+    assert_eq!(outcome, Outcome::OnClipboard);
+    assert_eq!(p.read("clipboard"), LINES);
+}
+
 #[test]
 fn shift_insert_uses_the_selection_too() {
     let mut p = Pretend::new(HYPRLAND);
@@ -571,6 +691,7 @@ fn if_the_script_does_not_work_the_text_is_copied() {
         insert: Insert::Script,
         tool: TypingTool::Auto,
         script: None,
+        snippet: false,
     };
     assert_eq!(p.desktop.insert("text", &way), Outcome::Copied);
 }

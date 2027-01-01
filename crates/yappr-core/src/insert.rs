@@ -6,6 +6,10 @@
 //! It's never inserted twice: another tool only gets a turn if the one before
 //! certainly didn't run. After any other failure the text goes to the
 //! clipboard.
+//!
+//! A line break in a snippet never presses Enter, because that could send half
+//! an address. Such a text is pasted instead of typed, and terminals get it on
+//! one line: many of them run a pasted line at once.
 
 mod clipboard;
 mod lock;
@@ -16,11 +20,13 @@ use crate::{
     desktop,
     gnome::{insert::Gnome, memory::Memory},
     settings::{Dictation, Insert, TypingTool},
+    snippets::{on_one_line, presses_keys},
     subprocess::{self, Output},
 };
 use clipboard::{Access, Board};
 use serde_json::Value;
 use std::{
+    borrow::Cow,
     io,
     os::unix::fs::MetadataExt,
     process::Command,
@@ -40,12 +46,15 @@ pub enum Outcome {
     Failed,
 }
 
-/// What the user chose for getting text into apps.
+/// How a text gets into an app: what the user chose for that, and what kind of
+/// text it is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Way {
     pub insert: Insert,
     pub tool: TypingTool,
     pub script: Option<String>,
+    /// The text is a snippet, so its line breaks must not press Enter.
+    pub snippet: bool,
 }
 
 impl From<&Dictation> for Way {
@@ -54,6 +63,7 @@ impl From<&Dictation> for Way {
             insert: settings.insert,
             tool: settings.typing_tool,
             script: settings.script.clone(),
+            snippet: false,
         }
     }
 }
@@ -325,11 +335,10 @@ impl Desktop {
 
     /// `None` picks the keys that suit the focused app.
     fn paste(&self, text: &str, keys: Option<Keys>, tool: TypingTool) -> Outcome {
-        let pasting = Pasting {
-            desktop: self,
-            keys,
-            tool,
-        };
+        self.paste_with(Pasting::new(self, keys, tool), text)
+    }
+
+    fn paste_with(&self, pasting: Pasting, text: &str) -> Outcome {
         let times = &self.times;
         paste(&pasting, text, times.before_paste, times.before_restore)
     }
@@ -360,7 +369,19 @@ impl Desktop {
         }
     }
 
-    fn terminal_is_focused(&self) -> bool {
+    /// Like `paste`, but in terminals on one line. What is focused decides both
+    /// the keys and the text, so it's looked up only once.
+    fn paste_lines(&self, text: &str, keys: Option<Keys>, tool: TypingTool) -> Outcome {
+        let terminal = self.terminal_is_focused();
+        let keys = keys.unwrap_or(Keys::usual(terminal.unwrap_or(false)));
+        let mut pasting = Pasting::new(self, Some(keys), tool);
+        // A terminal would ignore these keys. Then the text can still be found.
+        pasting.stays = terminal.is_none() && keys == Keys::CtrlV;
+        self.paste_with(pasting, &for_app(text, keys, terminal))
+    }
+
+    /// `None` if this desktop doesn't tell.
+    fn terminal_is_focused(&self) -> Option<bool> {
         let ask = |program: &str, arguments: &[&str]| {
             let out = self.run(program, arguments, None, Duration::from_secs(1));
             serde_json::from_slice::<Value>(&out.ok()?.stdout).ok()
@@ -368,7 +389,7 @@ impl Desktop {
         let class = ask("hyprctl", &["-j", "activewindow"])
             .and_then(|window| Some(window.get("class")?.as_str()?.to_owned()))
             .or_else(|| focused_in_sway(&ask("swaymsg", &["-r", "-t", "get_tree"])?));
-        class.is_some_and(|c| is_terminal(&c))
+        class.map(|c| is_terminal(&c))
     }
 
     fn reach(&self, board: Board, access: Access, stdin: Option<&[u8]>) -> Result<Output, String> {
@@ -442,6 +463,17 @@ pub(crate) fn is_terminal(class: &str) -> bool {
     TERMINALS.contains(&class.as_str()) || class.starts_with("org.omarchy.")
 }
 
+/// What an app may get of a text with line breaks that is pasted with `keys`.
+/// If nobody knows whether it's a terminal, the keys tell: terminals don't paste
+/// with Ctrl+V.
+pub(crate) fn for_app(text: &str, keys: Keys, terminal: Option<bool>) -> Cow<'_, str> {
+    if terminal.unwrap_or(keys != Keys::CtrlV) {
+        on_one_line(text)
+    } else {
+        text.into()
+    }
+}
+
 /// What pasting needs from the clipboard. A trait because the order of the
 /// steps is what matters, and that can be tested without a desktop.
 trait Clipboard {
@@ -468,9 +500,20 @@ struct Pasting<'a> {
     desktop: &'a Desktop,
     keys: Option<Keys>,
     tool: TypingTool,
+    /// Leaves the text on the clipboard, because nobody knows if it worked.
+    stays: bool,
 }
 
-impl Pasting<'_> {
+impl<'a> Pasting<'a> {
+    fn new(desktop: &'a Desktop, keys: Option<Keys>, tool: TypingTool) -> Self {
+        Self {
+            desktop,
+            keys,
+            tool,
+            stays: false,
+        }
+    }
+
     /// Shift+Insert means the selection in many terminals and the clipboard
     /// everywhere else, so the text has to be in both.
     fn needs_selection(&self) -> bool {
@@ -480,6 +523,9 @@ impl Pasting<'_> {
 
 impl Clipboard for Pasting<'_> {
     fn save(&self) -> Option<Saved> {
+        if self.stays {
+            return None;
+        }
         let clipboard = self.desktop.read(Board::Clipboard);
         if self.needs_selection() {
             // Even an empty selection has to be emptied again.
@@ -507,7 +553,8 @@ impl Clipboard for Pasting<'_> {
 
     fn paste(&self) -> Result<(), String> {
         let keys = self.keys;
-        let keys = keys.unwrap_or_else(|| Keys::usual(self.desktop.terminal_is_focused()));
+        let terminal = || self.desktop.terminal_is_focused().unwrap_or(false);
+        let keys = keys.unwrap_or_else(|| Keys::usual(terminal()));
         self.desktop.press(keys, self.tool)
     }
 
@@ -570,19 +617,26 @@ impl Inserter for Desktop {
         let tool = way.tool;
         let keys = Keys::chosen(way.insert);
         let needs_keys = !matches!(way.insert, Insert::Script | Insert::None);
+        let lines = way.snippet && presses_keys(text);
         // GNOME has ways of its own, unless someone chose a tool.
         if needs_keys && tool == TypingTool::Auto && desktop::is_gnome(&self.environment) {
             let mut gnome = std::mem::take(&mut self.gnome);
-            let pasting = Pasting {
-                desktop: self,
-                keys,
-                tool,
-            };
+            let pasting = Pasting::new(self, keys, tool);
             let copy = |text: &str| pasting.copy(text);
-            let outcome = gnome.insert(&self.environment, text, way.insert, &copy);
+            let outcome = gnome.insert(&self.environment, text, way.insert, lines, &copy);
             self.gnome = gnome;
             return outcome;
         }
+        let mut text = Cow::from(text);
+        if needs_keys && lines {
+            let outcome = self.paste_lines(&text, keys, tool);
+            if outcome != Outcome::Failed || way.insert != Insert::Type {
+                return outcome;
+            }
+            // Without a clipboard nothing has happened yet. Typing may work.
+            text = on_one_line(&text).into_owned().into();
+        }
+        let text = &*text;
         match way.insert {
             Insert::Type => match self.type_text(text, tool) {
                 Ok(Typed::Impossible) => self.paste(text, None, tool),

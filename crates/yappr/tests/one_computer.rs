@@ -65,6 +65,50 @@ fn a_script_of_your_own_gets_the_words() {
 }
 
 #[test]
+fn saying_the_name_of_a_snippet_types_its_text() {
+    let mut c = Computer::new("laptop").with_model();
+    // The engine hears "Words from laptop. ". Neither of the others may touch
+    // the text.
+    c.change_settings(
+        "[vocabulary]\nterms = [\"Springfield\"]\n\
+         [[vocabulary.replacements]]\nfrom = \"main\"\nto = \"Side\"\n\
+         [[vocabulary.snippets]]\nname = \"words from LAPTOP\"\n\
+         text = \"1 Main Street\\nSprinkfield\"\n\
+         [[vocabulary.snippets]]\nname = \"1 Main Street Sprinkfield\"\ntext = \"no\"\n",
+    );
+    c.start().dictate(0.6);
+    c.until_typed("1 Main Street\nSprinkfield");
+    let text = c.history()[0].text.clone();
+    assert_eq!(text.as_deref(), Some("1 Main Street\nSprinkfield"));
+    assert_eq!(c.history().len(), 1);
+
+    let status = c.run(&["status"]);
+    c.run(&["quit"]);
+    assert!(c.wait_for_exit());
+    for private in ["Main Street", "words from LAPTOP"] {
+        assert!(!status.contains(private), "{status}");
+        assert!(!c.log().contains(private));
+        for file in c.files_with(private) {
+            let name = file.file_name().unwrap().to_string_lossy().into_owned();
+            assert!(
+                ["settings.toml", "typed.txt"].contains(&&*name) || name.starts_with("yappr.db"),
+                "{name}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_snippet_in_damaged_settings_stays_out_of_the_log() {
+    let mut c = Computer::new("laptop").with_model();
+    c.settings("setup_done = \"1 Main Street\"\n");
+    c.start();
+    let log = c.log();
+    assert!(log.contains("can't be read, see line 1"), "{log}");
+    assert!(!log.contains("Main Street"), "{log}");
+}
+
+#[test]
 fn only_this_user_can_read_the_files() {
     let mut c = Computer::new("laptop").with_model();
     c.start().dictate(0.6);

@@ -20,6 +20,9 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("escape", Close, Some("Yappr")),
         KeyBinding::new("tab", Next, Some("Yappr")),
         KeyBinding::new("shift-tab", Previous, Some("Yappr")),
+        // A text with several lines would keep Tab for itself.
+        KeyBinding::new("tab", Next, Some("Snippet > Input")),
+        KeyBinding::new("shift-tab", Previous, Some("Snippet > Input")),
     ]);
 }
 
