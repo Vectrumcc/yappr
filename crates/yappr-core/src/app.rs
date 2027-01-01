@@ -23,6 +23,7 @@ use crate::{
         protocol::{
             About, Download, DownloadProblem, Inserted, Manage, Status, Typing, UpdateProblem,
         },
+        reach::Reach,
         server::{Host, InsertAnswer, Server},
     },
     paths::Paths,
@@ -62,6 +63,8 @@ pub struct Parts {
     pub updater: Option<Updater>,
     /// Where to look for Handy.
     pub handy: Places,
+    /// Where other devices find this computer.
+    pub reach: Reach,
 }
 
 type Change = Box<dyn FnOnce(&mut Settings) + Send>;
@@ -343,6 +346,7 @@ impl App {
             history,
             updating,
             handy: parts.handy,
+            reach: parts.reach,
             moving_in: None,
             listening: false,
             trying: false,
@@ -604,6 +608,7 @@ struct Hub {
     history: Arc<Mutex<History>>,
     updating: updates::Updating,
     handy: Places,
+    reach: Reach,
     /// Stops taking over from Handy, while that runs.
     moving_in: Option<Stop>,
     listening: bool,
@@ -1559,6 +1564,7 @@ impl Hub {
                 self.clients.clone(),
                 self.view.about.clone(),
                 self.view.settings.computers.port,
+                self.reach.clone(),
                 door,
                 self.status.subscribe(),
             ));
@@ -1681,6 +1687,14 @@ impl Hub {
                 answer.ok("");
             }
             Command::Status => answer.ok(self.describe()),
+            Command::Shared => match (&self.view.sharing_problem, &*lock(&self.outside.server)) {
+                (Some(problem), _) => answer.error(problem.clone()),
+                (None, None) => answer.error("sharing is off; turn it on with: yappr serve"),
+                (None, Some(server)) if server.is_open() => {
+                    answer.ok("Your other computers can use this one.");
+                }
+                (None, Some(_)) => answer.error("nobody can connect any more; restart Yappr"),
+            },
             Command::Models => answer.ok(self.describe_models()),
             Command::Install { model } => {
                 if catalog().speech_models().all(|m| m.id != model) {
@@ -1727,7 +1741,7 @@ impl Hub {
                         let minutes = left.as_secs().div_ceil(60);
                         answer.ok(format!("{code}\nIt works once, for {minutes} minutes."));
                     }
-                    None => answer.error("this computer isn't in a network"),
+                    None => answer.error(self.reach.problem()),
                 },
                 None => answer.error("sharing is off; turn it on with: yappr serve"),
             },

@@ -8728,6 +8728,7 @@ dependencies = [
  "flate2",
  "futures",
  "gpui-kit",
+ "libc",
  "log",
  "minisign",
  "qrcode",
