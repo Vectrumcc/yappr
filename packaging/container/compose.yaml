@@ -7,7 +7,7 @@
 #   docker exec yappr yappr pair --qr
 services:
   yappr:
-    image: ghcr.io/johannso/yappr:latest
+    image: ghcr.io/vectrumcc/yappr:latest
     container_name: yappr
     # What your other computers call it. Best the name this computer has anyway.
     hostname: ${YAPPR_NAME:-home-server}

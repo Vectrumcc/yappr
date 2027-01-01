@@ -418,7 +418,7 @@ docker run -d --name yappr --restart unless-stopped \
   --hostname "$(uname -n)" -e YAPPR_ADDRESS=192.168.1.20 \
   -p 7411:7411 -v yappr:/data \
   --read-only --cap-drop ALL --security-opt no-new-privileges \
-  ghcr.io/johannso/yappr
+  ghcr.io/vectrumcc/yappr
 ```
 
 Download a [model](#choosing-a-model). The first one is used from then on:
@@ -488,7 +488,7 @@ the volume `yappr`, so nobody has to pair again. Keep it to yourself: whoever ha
 it can pretend to be this computer.
 
 ```bash
-docker pull ghcr.io/johannso/yappr && docker stop yappr && docker rm yappr
+docker pull ghcr.io/vectrumcc/yappr && docker stop yappr && docker rm yappr
 ```
 
 With the compose file, `docker compose pull && docker compose up -d` does all of

@@ -96,7 +96,7 @@ gh workflow run android.yml -f tag=v1.1.0
 ## The container image
 
 The release workflow also makes the image from the package for Ubuntu, starts it,
-and pushes it as `ghcr.io/johannso/yappr:1.1.0`, with the workflow's own token.
+and pushes it as `ghcr.io/vectrumcc/yappr:1.1.0`, with the workflow's own token.
 Once you publish the draft, `.github/workflows/image.yml` points `latest` to it.
 Nothing waits for the image: if its job fails, the release is still complete. Run
 the failed job again from its page, and after publishing also the one of
