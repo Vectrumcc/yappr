@@ -10,6 +10,7 @@ pub mod emoji;
 pub mod field;
 pub mod glide;
 pub mod guess;
+pub mod languages;
 pub mod layout;
 pub mod learned;
 pub mod pairs;
@@ -177,13 +178,10 @@ impl KeyboardSettings {
         });
         // Named as on the space bar.
         let others = known.iter().filter(|&&l| l != current);
-        let names: Vec<_> = std::iter::once(&current)
-            .chain(others)
-            .map(|l| l.name())
-            .collect();
+        let all: Vec<_> = std::iter::once(&current).chain(others).copied().collect();
         let all = Choice {
             code: String::new(),
-            name: names.join(" · "),
+            name: layout::names(&all),
             keys: current.keys(),
             chosen: self.together,
         };
@@ -407,6 +405,8 @@ impl Typing {
             .typist
             .begin(field, settings, text, &mut inner.learned);
         inner.languages = settings.known();
+        let languages = &inner.languages;
+        inner.emoji.retain(|(l, _)| languages.contains(l));
         inner.suggest_emoji = settings.emoji;
         if !settings.clipboard {
             lock(&self.clips).forget_recent();

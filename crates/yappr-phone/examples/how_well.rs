@@ -6,15 +6,18 @@
 //! cargo run --release -p yappr-phone --example how_well -- /tmp/sentences
 //! ```
 //!
-//! The folder has `test.de.txt` and `test.en.txt` with a sentence per line, none
-//! of which the word lists were made from, and `only.de.txt` and `only.en.txt`
-//! with words that belong to one of the languages alone. After the folder may come
-//! `tune` for other sentences, how many chats, and how much the fingers shake.
-//! `SHOW=1` prints each word that came out wrong, and `FAST=1` leaves out what is
-//! above the keys. `WORDS=folder` takes other lists than those in `words`.
+//! The folder has `test.de.txt` and the like with a sentence per line, none of
+//! which the word lists were made from, and `words.de.txt` with how likely each
+//! word is, to tell whose it is. After the folder may come `tune` for other
+//! sentences, how many chats, and how much the fingers shake.
+//!
+//! `LANGUAGES=fr,en` measures someone who writes these, `de,en` without it. It may
+//! be one or more than two as well. `SHOW=1` prints each word that came out wrong,
+//! `FAST=1` leaves out what is above the keys, and `GLIDE=1` glides the words.
+//! `WORDS=folder` takes other lists than those in `words`.
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     ops::AddAssign,
     path::Path,
     time::{Duration, Instant},
@@ -131,6 +134,9 @@ impl Count {
     }
 }
 
+/// What Spanish puts before a sentence.
+const OPENING: [char; 2] = ['¿', '¡'];
+
 /// Names and slang that aren't in the lists.
 const OWN: &[&str] = &[
     "Klarna",
@@ -176,7 +182,9 @@ enum From {
 struct Sentences {
     language: Language,
     all: Vec<String>,
-    only: HashSet<String>,
+    chances: HashMap<String, f32>,
+    /// Words that only belong to the others.
+    foreign: HashSet<String>,
     borrows: &'static [&'static str],
 }
 
@@ -274,12 +282,35 @@ impl Screen<'_> {
         letters.collect()
     }
 
-    /// What the fingers make of a word.
-    fn fingers(&self, word: &str, random: &mut Random) -> Vec<(char, Option<Point>)> {
+    /// What the fingers make of a word. Whoever isn't lazy holds the keys for what
+    /// their language has no keys for.
+    fn fingers(
+        &self,
+        language: Language,
+        word: &str,
+        random: &mut Random,
+    ) -> Vec<(char, Option<Point>)> {
         let mut letters: Vec<char> = Vec::new();
         let lazy = random.often(0.5);
+        let holds = matches!(language, Language::French | Language::Spanish);
+        let key = |letter: char| {
+            let small = letter.to_lowercase().next().unwrap_or(letter);
+            self.places.iter().any(|(c, _)| c == small)
+        };
+        let mut held = Vec::new();
         for letter in word.chars() {
             match letter {
+                letter if holds && letter.is_alphabetic() && !key(letter) => {
+                    let small = letter.to_lowercase().next().unwrap_or(letter);
+                    if !lazy {
+                        held.push(letter);
+                        letters.push(letter);
+                    } else if small == 'œ' {
+                        letters.extend(['o', 'e']);
+                    } else {
+                        letters.push(plain(small));
+                    }
+                }
                 '\'' if lazy => {}
                 'ß' if lazy || self.plain => letters.extend(['s', 's']),
                 letter if self.plain => {
@@ -306,11 +337,105 @@ impl Screen<'_> {
                 }
             }
         }
-        let aimed = letters.into_iter().map(|l| self.aim(l, random));
+        let aimed = letters.into_iter().map(|letter| {
+            let (hit, at) = self.aim(letter, random);
+            // Whoever waits for the letters above a key is on the right one.
+            if held.contains(&letter) {
+                (letter, None)
+            } else {
+                (hit, at)
+            }
+        });
         aimed.collect()
     }
 
-    fn write(&mut self, sentence: &str, other: &Sentences, random: &mut Random) -> Count {
+    /// Where a finger goes that glides from letter to letter. It shakes and cuts
+    /// the corners.
+    fn path(&self, word: &str, random: &mut Random) -> Vec<Point> {
+        let letters = word.to_lowercase();
+        let letters = letters.chars().filter(|c| c.is_alphabetic());
+        let mut corners: Vec<Point> = Vec::new();
+        for (x, y) in letters.filter_map(|c| self.places.of(c)) {
+            corners.push((
+                x + random.around() * 0.17 * self.shaking,
+                y + random.around() * 0.12 * self.shaking,
+            ));
+        }
+        let mut line = Vec::new();
+        for pair in corners.windows(2) {
+            let ((x, y), (to_x, to_y)) = (pair[0], pair[1]);
+            line.extend((0..8).map(|step| {
+                let part = step as f32 / 8.;
+                (x + (to_x - x) * part, y + (to_y - y) * part)
+            }));
+        }
+        line.extend(corners.last());
+        let around = |at: usize| {
+            let some = &line[at.saturating_sub(1)..(at + 2).min(line.len())];
+            let count = some.len() as f32;
+            let sum = some.iter().fold((0., 0.), |s, p| (s.0 + p.0, s.1 + p.1));
+            (sum.0 / count, sum.1 / count)
+        };
+        (0..line.len()).map(around).collect()
+    }
+
+    /// The same sentence without lifting the finger in a word. What stands before
+    /// an apostrophe is tapped. `slips` are all words, `fixed` those that came out
+    /// right, and `next_known` those that were offered at least.
+    fn glide(&mut self, sentence: &str, random: &mut Random) -> Count {
+        let mut count = Count::default();
+        for written in sentence.split_whitespace() {
+            let word = written.trim_matches(['.', ',', '!', '?', '¿', '¡']);
+            if !word.chars().all(|c| c.is_alphabetic() || c == '\'') {
+                continue;
+            }
+            let (short, rest) = Language::French.shortened(word);
+            if rest.chars().count() < 2 {
+                continue;
+            }
+            if !short.is_empty() {
+                self.press(Press::Space);
+                short.chars().for_each(|c| self.letter(c, None));
+            }
+            let path = self.path(rest, random);
+            let start = Instant::now();
+            let now = self.typing.glide(&path, Some(&self.before()));
+            let took = start.elapsed();
+            self.take(now);
+            let became = self.text[self.word.unwrap_or(self.text.len())..].to_lowercase();
+            count.looked += 1;
+            count.took += took;
+            count.longest = count.longest.max(took);
+            count.words += 1;
+            count.slips += 1;
+            count.next += 1;
+            count.fixed += usize::from(became == rest.to_lowercase());
+            let mut offered = self.typing.suggestions().words.into_iter();
+            count.next_known +=
+                usize::from(offered.any(|w| w.text.to_lowercase() == rest.to_lowercase()));
+            if became != rest.to_lowercase() {
+                // Whoever sees it picks another one.
+                self.typing
+                    .press(Press::Delete, Some(&self.before()), self.time);
+                self.text
+                    .truncate(self.word.take().unwrap_or(self.text.len()));
+                self.typing.pick(rest, Some(&self.before()));
+                self.text.push_str(rest);
+                self.text.push(' ');
+            }
+        }
+        self.press(Press::Space);
+        count
+    }
+
+    fn write(
+        &mut self,
+        is: &Sentences,
+        sentence: &str,
+        other: &Sentences,
+        random: &mut Random,
+    ) -> Count {
+        let sentence = sentence.replace(['\u{a0}', '\u{202f}'], " ");
         let mut count = Count::default();
         // To see what goes wrong, and not only how often.
         let show = std::env::var_os("SHOW").is_some();
@@ -335,17 +460,28 @@ impl Screen<'_> {
         let start = self.text.len();
         let mut done: Vec<(String, String, From)> = Vec::new();
         for (number, (written, from)) in words.iter().enumerate() {
-            let word = written.trim_end_matches(['.', ',', '!', '?']);
-            let after = &written[word.len()..];
+            let bare = written.trim_start_matches(OPENING);
+            let before = &written[..written.len() - bare.len()];
+            let word = bare.trim_end_matches(['.', ',', '!', '?']);
+            let after = &bare[word.len()..];
+            if word.is_empty() && !after.is_empty() && *from == From::Sentence {
+                // French has a space before them.
+                self.press(Press::Type(after.chars().take(1).collect(), None));
+                self.press(Press::Space);
+            }
             if word.is_empty() || !word.chars().all(|c| c.is_alphabetic() || c == '\'') {
                 continue;
+            }
+            // Many leave it out between friends.
+            if !before.is_empty() && random.often(0.5) {
+                self.press(Press::Type(before.chars().take(1).collect(), None));
             }
             if number > 0 && *from == From::Sentence && !fast {
                 count.next += 1;
                 let next = self.typing.suggestions().words;
                 let known = next.iter().any(|w| w.text.eq_ignore_ascii_case(word));
                 count.next_known += usize::from(known);
-                count.foreigners(&next, &other.only);
+                count.foreigners(&next, &is.foreign);
             }
             let wanted = if careful || *from != From::Sentence {
                 word.to_owned()
@@ -355,7 +491,7 @@ impl Screen<'_> {
             let fingers = if *from == From::Own {
                 self.just_so(&wanted, random)
             } else {
-                self.fingers(&wanted, random)
+                self.fingers(is.language, &wanted, random)
             };
             let typed: String = fingers.iter().map(|f| f.0).collect();
             let length = word.chars().count();
@@ -371,8 +507,13 @@ impl Screen<'_> {
                 count.looked += 1;
                 count.took += took;
                 count.longest = count.longest.max(took);
-                count.foreigners(&found, &other.only);
-                let there = |w: &str| w.to_lowercase() == word.to_lowercase();
+                count.foreigners(&found, &is.foreign);
+                // Behind an l' there is only the rest of the word.
+                let rest = word.split_once('\'').map(|(_, rest)| rest.to_lowercase());
+                let there = |w: &str| {
+                    let small = w.to_lowercase();
+                    small == word.to_lowercase() || Some(small) == rest
+                };
                 if needed == length && found.iter().any(|w| there(&w.text)) {
                     needed = (at + 1).min(length);
                 }
@@ -392,9 +533,11 @@ impl Screen<'_> {
         }
         // The keyboard may change a word until the next one is over.
         let text = self.text[start..].to_owned();
-        let all: Vec<&str> = text.split_whitespace().collect();
+        let all = text.split_whitespace();
+        let all: Vec<&str> = all.filter(|w| w.contains(char::is_alphanumeric)).collect();
         assert_eq!(all.len(), done.len(), "{text}");
         for (number, ((typed, word, from), became)) in done.into_iter().zip(all).enumerate() {
+            let became = became.trim_start_matches(OPENING);
             let became = became.trim_end_matches(['.', ',', '!', '?']);
             let right = became.to_lowercase() == word.to_lowercase();
             if show && !right {
@@ -447,10 +590,16 @@ fn read(folder: &Path, part: &str, language: Language) -> Sentences {
         let file = folder.join(format!("{name}.{}.txt", language.code()));
         std::fs::read_to_string(&file).unwrap_or_else(|e| panic!("{}: {e}", file.display()))
     };
+    let words = file("words");
+    let chances = words.lines().filter_map(|line| {
+        let (word, chance) = line.split_once('\t')?;
+        Some((word.to_owned(), chance.parse().ok()?))
+    });
     Sentences {
         language,
         all: file(part).lines().map(str::to_owned).collect(),
-        only: file("only").lines().map(str::to_owned).collect(),
+        chances: chances.collect(),
+        foreign: HashSet::new(),
         borrows: match language {
             Language::English => &[
                 "meeting",
@@ -484,15 +633,48 @@ fn read(folder: &Path, part: &str, language: Language) -> Sentences {
                 "schnell",
                 "Glühwein",
             ],
+            Language::French => &[
+                "bonjour",
+                "merci",
+                "voilà",
+                "rendez",
+                "croissant",
+                "déjà",
+                "apéro",
+                "quand",
+                "même",
+                "chouette",
+            ],
+            Language::Spanish => &[
+                "hola", "gracias", "mañana", "fiesta", "siesta", "amigo", "vamos", "bueno",
+                "abuela", "cerveza",
+            ],
         },
     }
 }
 
-fn typing(keys: Language) -> (Typing, KeyboardSettings) {
+/// Which words belong to each one's others alone.
+fn tell_apart(all: &mut [Sentences]) {
+    let foreign = |is: &Sentences| {
+        let others = all.iter().filter(|o| o.language != is.language);
+        let words = others.flat_map(|o| &o.chances);
+        let only = words.filter(|(word, chance)| {
+            let here = is.chances.get(*word).copied().unwrap_or(0.);
+            **chance > 3e-7 && **chance > 30. * (here + 3e-8)
+        });
+        only.map(|(word, _)| word.clone()).collect()
+    };
+    let foreign: Vec<HashSet<String>> = all.iter().map(foreign).collect();
+    for (one, foreign) in all.iter_mut().zip(foreign) {
+        one.foreign = foreign;
+    }
+}
+
+fn typing(all: &[Sentences], keys: Language) -> (Typing, KeyboardSettings) {
     let typing = Typing::open(&std::env::temp_dir().join("yappr-how-well-nothing"));
-    let codes = [Language::German, Language::English].map(|l| l.code().to_owned());
+    let codes = all.iter().map(|s| s.language.code().to_owned());
     let settings = KeyboardSettings {
-        languages: codes.into(),
+        languages: codes.collect(),
         language: Some(keys.code().to_owned()),
         learn: false,
         emoji: false,
@@ -509,19 +691,25 @@ fn typing(keys: Language) -> (Typing, KeyboardSettings) {
     (typing, settings)
 }
 
-/// Chats of a few messages each, in one language after the other.
-fn chats(thread: usize, both: &[Sentences; 2], chats: usize, shaking: f32) -> [Count; 4] {
-    let mut counts: [Count; 4] = Default::default();
+/// Chats of a few messages each, in one language after the other. What comes back
+/// is first by the kind of message, then by language.
+fn chats(thread: usize, all: &[Sentences], chats: usize, shaking: f32) -> Vec<Count> {
+    let mut counts = vec![Count::default(); KINDS.len() + all.len()];
     let mut random = Random(0x9e37_79b9_7f4a_7c15 ^ ((thread as u64 + 1) * 7919));
-    let keys = [Language::German, Language::English].map(typing);
+    let keys: Vec<_> = all.iter().map(|s| typing(all, s.language)).collect();
     for chat in 0..chats {
-        let which = chat % 2;
-        let (is, other) = (&both[which], &both[1 - which]);
+        let which = chat % all.len();
+        let next = match all.len() {
+            1 | 2 => 1,
+            more => 1 + random.under(more - 1),
+        };
+        let another = (which + next) % all.len();
         // Every fourth has the other one's keys.
         let foreign_keys = random.often(0.25);
-        let on = if foreign_keys { other } else { is }.language;
-        let (typing, settings) = &keys[usize::from(on == Language::English)];
-        typing.goes_into(if which == 0 { "one" } else { "two" });
+        let on = if foreign_keys { another } else { which };
+        let (typing, settings) = &keys[on];
+        let on = all[on].language;
+        typing.goes_into(all[which].language.code());
         for message in 0..4 {
             let now = typing.begin(Field::from_android(CHAT, 0), settings, "");
             let mut screen = Screen {
@@ -535,20 +723,28 @@ fn chats(thread: usize, both: &[Sentences; 2], chats: usize, shaking: f32) -> [C
                 time: 0,
             };
             screen.take(now);
-            let mut say = |screen: &mut Screen, is: &Sentences, other: &Sentences| {
+            let mut say = |screen: &mut Screen, kind: usize, is: usize, other: usize| {
+                let language = KINDS.len() + is;
+                let (is, other) = (&all[is], &all[other]);
                 let sentence = &is.all[random.under(is.all.len())];
-                screen.write(sentence, other, &mut random)
+                let count = if std::env::var_os("GLIDE").is_some() {
+                    screen.glide(sentence, &mut random)
+                } else {
+                    screen.write(is, sentence, other, &mut random)
+                };
+                counts[language] += count.clone();
+                counts[kind] += count;
             };
-            // The third one has both in it.
+            // The third one has two in it.
             if message == 2 {
-                counts[2] += say(&mut screen, is, other);
-                counts[2] += say(&mut screen, other, is);
+                say(&mut screen, 2, which, another);
+                say(&mut screen, 2, another, which);
             } else {
                 let first = message == 0;
-                counts[if first { 0 } else { 1 }] += say(&mut screen, is, other);
+                say(&mut screen, usize::from(!first), which, another);
             }
             if message == 3 {
-                counts[3] += say(&mut screen, is, other);
+                say(&mut screen, 3, which, another);
             }
             // It's sent, and the field is empty.
             typing.press(Press::Enter, Some(&screen.before()), screen.time + 1000);
@@ -558,6 +754,13 @@ fn chats(thread: usize, both: &[Sentences; 2], chats: usize, shaking: f32) -> [C
     counts
 }
 
+const KINDS: [&str; 4] = [
+    "first messages",
+    "later ones",
+    "both languages",
+    "longer ones",
+];
+
 fn main() {
     let mut args = std::env::args().skip(1);
     let folder = args.next().expect("which folder has the sentences?");
@@ -565,29 +768,34 @@ fn main() {
     let many = args.next().map_or(150, |c| c.parse().expect("a number"));
     let shaking = args.next().map_or(1., |s| s.parse().expect("a number"));
     let folder = Path::new(&folder);
-    let both = [Language::German, Language::English].map(|l| read(folder, &part, l));
-    let mut counts: [Count; 4] = Default::default();
+    let codes = std::env::var("LANGUAGES").unwrap_or_else(|_| "de,en".to_owned());
+    let known = |code| Language::from_code(code).unwrap_or_else(|| panic!("what is {code}?"));
+    let languages = codes.split(',').map(known);
+    let mut all: Vec<_> = languages.map(|l| read(folder, &part, l)).collect();
+    tell_apart(&mut all);
+    let mut counts = vec![Count::default(); KINDS.len() + all.len()];
     std::thread::scope(|scope| {
-        let both = &both;
-        let all: Vec<_> = (0..THREADS)
-            .map(|thread| scope.spawn(move || chats(thread, both, many, shaking)))
+        let all = &all;
+        let threads: Vec<_> = (0..THREADS)
+            .map(|thread| scope.spawn(move || chats(thread, all, many, shaking)))
             .collect();
-        for one in all {
+        for one in threads {
             for (count, one) in counts.iter_mut().zip(one.join().unwrap()) {
                 *count += one;
             }
         }
     });
-    let mut all = Count::default();
-    let names = [
-        "first messages",
-        "later ones",
-        "both languages",
-        "longer ones",
-    ];
-    for (count, name) in counts.into_iter().zip(names) {
+    let names = all.iter().map(|s| s.language.name());
+    let mut sum = Count::default();
+    for (at, (count, name)) in counts
+        .into_iter()
+        .zip(KINDS.into_iter().chain(names))
+        .enumerate()
+    {
         count.print(name);
-        all += count;
+        if at < KINDS.len() {
+            sum += count;
+        }
     }
-    all.print("all");
+    sum.print("all");
 }

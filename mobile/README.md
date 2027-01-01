@@ -51,7 +51,8 @@ behaviour. This folder only records, types and draws.
 ## The keyboard's words
 
 `crates/yappr-phone/words` has a list for each language, which word follows which,
-the emoji and their names. This writes them again:
+the emoji and their names. This writes them again, or only those of the languages
+behind it:
 
 ```bash
 ../scripts/words.py
@@ -65,11 +66,24 @@ know and compare the numbers:
 cargo run --release -p yappr-phone --example how_well -- /tmp/sentences
 ```
 
-`FAST=1` only looks at what space does and is much quicker. `SHOW=1` prints what
-came out wrong.
+`LANGUAGES=fr,en` types these, German and English without it. `FAST=1` only looks at
+what space does and is much quicker. `SHOW=1` prints what came out wrong, and
+`GLIDE=1` glides the words.
 
-For another language, add its list there, its keys to `typing/layout.rs` and its
-sounds to `typing/sounds.rs`.
+### Another language
+
+1. Copy the file in `typing/languages` that is most like it, and add it to `Language`
+   in `mod.rs` there. It has the keys, accents, signs, endings and how letters sound.
+   `mod.rs` says what each is for.
+2. Add it to `LANGUAGES` in `scripts/words.py`: what Tatoeba, Common Voice and
+   Android call it. Everyday words that Android's list lacks go into `MORE`, and those
+   an emoji is offered for into `SUGGESTED`. Then run the script with its code.
+3. Measure it: `LANGUAGES=it,en`, first with `tune` behind the folder until it's good,
+   and once without. The others are in `docs/decisions.md` to compare with.
+4. Add its sentences to `crates/yappr-phone/tests/typing.rs`, and let someone who
+   speaks it use it for a day.
+
+The app, the globe and the APK find it by themselves.
 
 ## Building
 

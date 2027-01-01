@@ -3,7 +3,7 @@
 //! People rarely change the language in the middle of a sentence, sometimes after
 //! one, and often use a word of the other.
 
-use super::{guess::with_capital, words::Words};
+use super::{guess::with_capital, languages::Language, words::Words};
 
 /// How likely it is that the language changes after a word, and after a sentence.
 const AFTER_WORD: f32 = 0.003;
@@ -15,6 +15,8 @@ const NOT_LISTED: f32 = -2.;
 /// What it says if it's written without a capital there, or with one.
 const NO_CAPITAL: f32 = -0.7;
 const ODD_CAPITAL: f32 = -2.5;
+/// How common words such as l' are where there are any, as in the lists.
+const ELISION: f32 = 165.;
 /// So many words before the cursor are looked at.
 const MOST_WORDS: usize = 60;
 
@@ -37,7 +39,11 @@ pub fn steps(logarithm: f32) -> f32 {
 }
 
 /// How likely someone writes this word in this language, as a logarithm.
-fn likely(words: &Words, word: &str, begins: bool) -> f32 {
+fn likely((language, words): (Language, &Words), word: &str, begins: bool) -> f32 {
+    if language.is_elision(word) {
+        return logarithm(ELISION);
+    }
+    let word = word.trim_matches('\'');
     let shouted = word.chars().count() > 1 && !word.chars().any(char::is_lowercase);
     let known = words.spellings(word).map(|id| {
         let text = words.text(id);
@@ -49,9 +55,14 @@ fn likely(words: &Words, word: &str, begins: bool) -> f32 {
         };
         logarithm(words.common(id).into()) + odd
     });
-    known
-        .max_by(f32::total_cmp)
-        .unwrap_or_else(|| unknown(words, word))
+    known.max_by(f32::total_cmp).unwrap_or_else(|| {
+        let (short, rest) = language.shortened(word);
+        if short.is_empty() {
+            unknown(words, word)
+        } else {
+            likely((language, words), rest, false)
+        }
+    })
 }
 
 /// The same for a word that isn't in the list.
@@ -75,20 +86,20 @@ fn normal(all: &mut [f32]) {
 
 /// How likely each language is after this text, together 1. `first` is the same
 /// before it.
-pub fn after(lists: &[&Words], first: &[f32], text: &str) -> Vec<f32> {
+pub fn after(lists: &[(Language, &Words)], first: &[f32], text: &str) -> Vec<f32> {
     let mut all = first.to_vec();
     let pieces: Vec<&str> = text.split_inclusive(|c| !in_word(c)).collect();
     let pieces = &pieces[pieces.len().saturating_sub(MOST_WORDS)..];
     let mut begins = true;
     let mut changed = true;
     for piece in pieces {
-        let word = piece.trim_end_matches(|c| !in_word(c)).trim_matches('\'');
-        if !word.is_empty() {
+        let word = piece.trim_end_matches(|c| !in_word(c));
+        if !word.trim_matches('\'').is_empty() {
             if !changed {
                 change(&mut all, AFTER_WORD);
             }
             changed = false;
-            let likely: Vec<f32> = lists.iter().map(|l| likely(l, word, begins)).collect();
+            let likely: Vec<f32> = lists.iter().map(|&l| likely(l, word, begins)).collect();
             let most = likely.iter().copied().fold(f32::MIN, f32::max);
             for (one, likely) in all.iter_mut().zip(likely) {
                 // In every language someone may borrow the word.
@@ -183,7 +194,8 @@ mod tests {
     fn german(text: &str) -> f32 {
         static LISTS: std::sync::OnceLock<[Words; 2]> = std::sync::OnceLock::new();
         let [de, en] = LISTS.get_or_init(|| ["de", "en"].map(list));
-        after(&[de, en], &[0.5, 0.5], text)[0]
+        let lists = [(Language::German, de), (Language::English, en)];
+        after(&lists, &[0.5, 0.5], text)[0]
     }
 
     #[test]
