@@ -36,7 +36,7 @@ fn it_serves_until_it_is_stopped_and_knows_everyone_afterwards() {
     laptop.until_typed(FROM_SERVER);
 
     assert!(server.terminate(), "it ends well");
-    laptop.until_status("Transcribes on server (connecting)");
+    laptop.until_status("Transcribes on server (off)");
     server.serve();
     laptop.until_status("Transcribes on server (connected)");
     laptop.dictate(0.6);
