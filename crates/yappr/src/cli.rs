@@ -9,6 +9,7 @@ use std::{
 use yappr_core::{
     audio,
     catalog::{self, catalog},
+    clean_up,
     download::Store,
     engine::{self, CancelToken, LocalEngine},
     ipc::{self, Command},
@@ -131,6 +132,8 @@ fn dispatch(args: &[&str]) -> Result<()> {
             client: model(client),
             may: *may == "on",
         }),
+        // Not for people: the app starts itself with it, see `clean_up`.
+        [clean_up::COMMAND, model] => clean_up::help(Path::new(model)),
         ["help" | "--help" | "-h"] => {
             say!("{}", HELP.trim_end());
             Ok(())

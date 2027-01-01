@@ -1,12 +1,14 @@
 //! The process in the background. One thread owns every decision; slow work
 //! happens on others, which report back through the same queue.
 
+mod clean_up;
 mod gnome;
 mod handy;
 mod updates;
 
 use crate::{
     catalog::{LanguagePlan, catalog},
+    clean_up as model_for_clean_up,
     clock::ago,
     dictation::{Action, Id, Input, Machine as Dictation},
     download::{self, DownloadError, Stop, Store},
@@ -35,6 +37,9 @@ use crate::{
     vocab,
     worker::{Answer, Engine, Job, Problem, Request, Speeds, Transcriber, Worker},
 };
+use clean_up::For;
+pub use clean_up::{Get, Shown as CleanUp};
+
 use anyhow::{Context, Result};
 use semver::Version;
 use std::{
@@ -57,6 +62,8 @@ pub struct Parts {
     pub players: Box<dyn Players>,
     /// `None` is the real speech engine.
     pub engine: Option<Box<dyn Engine>>,
+    /// Cleans up texts, if the user wants that.
+    pub clean_up: Box<dyn model_for_clean_up::Model>,
     pub model_host: String,
     /// `None` if something else takes care of new versions.
     pub updater: Option<Updater>,
@@ -136,6 +143,8 @@ pub enum Do {
     /// Updates everything that still needs it.
     Update,
     UpdateLater,
+    /// Everything about the clean-up model.
+    CleanUp(Get),
     /// Takes over Handy's models, and its settings if asked to.
     TakeOver {
         settings: bool,
@@ -189,6 +198,7 @@ enum Event {
     Paired(Result<Paired, PairError>, PairAnswer),
     Autostart(bool),
     OldApp(bool),
+    CleanUp(clean_up::News),
     Gnome(crate::gnome::News),
     HandyFound(Option<Found>),
     /// In percent.
@@ -276,6 +286,8 @@ impl App {
         });
         let unload = unload_after(&settings);
         let worker = Worker::start(engine, settings.model.clone(), unload);
+        let clean_up =
+            clean_up::CleanUp::start(parts.clean_up, store.dir(), &parts.model_host, unload)?;
 
         let levels = Levels::default();
         let microphone = microphone_thread(parts.microphone, levels.clone(), events.clone());
@@ -300,6 +312,7 @@ impl App {
             autostart: false,
             old_app: false,
             gnome: None,
+            clean_up: Default::default(),
             updates: Default::default(),
             handy: Default::default(),
             quitting: false,
@@ -328,6 +341,7 @@ impl App {
             media,
             hushed: None,
             worker,
+            clean_up,
             speeds,
             store,
             agent: download::agent(),
@@ -539,6 +553,8 @@ struct Current {
     problem: Option<String>,
     /// The entry this came from, when trying again.
     entry: Option<i64>,
+    /// What it was before clean-up, if that changed it.
+    original: Option<String>,
 }
 
 /// Lets clients use this computer.
@@ -587,6 +603,7 @@ struct Hub {
     /// The recording that music and videos are paused for.
     hushed: Option<Id>,
     worker: Worker,
+    clean_up: clean_up::CleanUp,
     speeds: Speeds,
     store: Store,
     agent: ureq::Agent,
@@ -628,6 +645,7 @@ impl Hub {
             self.connect(server);
         }
         self.list_models();
+        self.find_clean_up_model();
         self.list_clients();
         if self.view.settings.computers.share {
             self.share(true);
@@ -684,6 +702,7 @@ impl Hub {
             .values()
             .filter_map(|j| j.limit)
             .chain(self.notice_until)
+            .chain(self.clean_up.next_deadline())
             .chain(self.updating.next_look())
             .min()
     }
@@ -705,6 +724,7 @@ impl Hub {
             }
             self.input(Input::LimitReached(id));
         }
+        self.look_at_clean_up();
         self.look_at_updates();
     }
 
@@ -783,7 +803,7 @@ impl Hub {
             Event::Got(version, result) => self.got(&version, result),
             Event::RemotesChanged => self.list_remotes(),
             Event::ClientsChanged => self.list_clients(),
-            Event::InsertHere(text, answer) => self.insert_here(&text, answer),
+            Event::InsertHere(text, answer) => self.insert_here(text, answer),
             Event::InsertedHere => self.last_use = Instant::now(),
             Event::Managed(what) => self.managed(what),
             Event::Paired(result, answer) => self.paired(result, answer),
@@ -794,6 +814,7 @@ impl Hub {
                 }
                 self.view.old_app = running;
             }
+            Event::CleanUp(news) => self.clean_up_news(news),
             Event::Gnome(news) => self.gnome_said(news),
             Event::HandyFound(found) => self.view.handy.found = found,
             Event::MovingIn(percent) => self.moving_in(percent),
@@ -877,6 +898,7 @@ impl Hub {
                 let _ = self.update_everything();
             }
             Do::UpdateLater => self.updating.later(),
+            Do::CleanUp(what) => self.get_clean_up(what),
             Do::TakeOver { settings } => self.take_over(settings),
             Do::StopTakingOver => self.stop_taking_over(),
             Do::Ready => self.updating.ready(),
@@ -887,6 +909,7 @@ impl Hub {
 
     fn quit(&mut self) {
         let _ = self.microphone.send(Hear::Stop { id: None });
+        self.keep_waiting_texts();
         self.jobs.values().for_each(|j| j.cancel.cancel());
         self.stops.values().for_each(Stop::stop);
         self.stop_taking_over();
@@ -922,6 +945,7 @@ impl Hub {
         if before.listen_for() != after.listen_for() {
             self.get_detector();
         }
+        self.clean_up_changed(&before, &after);
     }
 
     fn save(&self) {
@@ -1056,8 +1080,10 @@ impl Hub {
             local,
             problem: None,
             entry,
+            original: None,
         };
         self.request(id, &job, local);
+        self.prepare_clean_up();
         self.jobs.insert(id, job);
     }
 
@@ -1094,10 +1120,11 @@ impl Hub {
             return;
         }
         match answer {
-            Ok(text) => {
-                let text = text.map(|t| vocab::apply(&self.view.settings.vocabulary, &t).text);
-                self.input(Input::Transcribed { id, text });
+            Ok(Some(text)) => {
+                let cancel = job.cancel.clone();
+                self.clean_up(For::Dictation(id), text, &cancel);
             }
+            Ok(None) => self.input(Input::Transcribed { id, text: None }),
             Err(Problem::Cancelled) => {}
             // The questions say themselves that the model is on its way.
             Err(Problem::NoModel) if self.trying => {
@@ -1138,11 +1165,13 @@ impl Hub {
         let keep = self.view.settings.dictation.keep_history;
         let history = lock(&self.history);
         let result = match job.entry {
-            Some(entry) => history.resolve(entry, text, keep),
-            None => history
-                .add(job.started, &job.recording.pcm(), text, keep)
-                .map(drop),
+            Some(entry) => history.resolve(entry, text, keep).map(|()| Some(entry)),
+            None => history.add(job.started, &job.recording.pcm(), text, keep),
         };
+        let result = result.and_then(|entry| match (entry, &job.original) {
+            (Some(entry), Some(original)) => history.keep_original(entry, original),
+            _ => Ok(()),
+        });
         if let Err(e) = result {
             log::error!("the history can't be saved: {e:#}");
         }
@@ -1247,6 +1276,7 @@ impl Hub {
                 return;
             }
         };
+        self.prepare_clean_up();
         let events = self.events.clone();
         self.transcriber(local).transcribe(Request {
             recording: Recording::complete(pcm),
@@ -1271,19 +1301,12 @@ impl Hub {
             self.request_retry(entry, true);
             return;
         }
-        self.view.retrying.remove(&entry);
         let result = match answer {
-            Ok(text) => {
-                // Someone may have been quiet. Then there is nothing to keep.
-                let text = text.map(|t| vocab::apply(&self.view.settings.vocabulary, &t).text);
-                match text {
-                    Some(text) => {
-                        let keep = self.view.settings.dictation.keep_history;
-                        lock(&self.history).resolve(entry, &text, keep)
-                    }
-                    None => lock(&self.history).set_problem(entry, "nobody spoke"),
-                }
+            Ok(Some(text)) => {
+                return self.clean_up(For::Entry(entry), text, &CancelToken::new());
             }
+            // Someone may have been quiet. Then there is nothing to keep.
+            Ok(None) => lock(&self.history).set_problem(entry, "nobody spoke"),
             Err(problem) => {
                 let remote = self
                     .view
@@ -1294,6 +1317,23 @@ impl Hub {
                 lock(&self.history).set_problem(entry, &text)
             }
         };
+        self.retry_ended(entry, result);
+    }
+
+    /// The text of one that was tried again.
+    fn tried_again(&mut self, entry: i64, text: &str, original: Option<&str>) {
+        let keep = self.view.settings.dictation.keep_history;
+        let result = {
+            let history = lock(&self.history);
+            history
+                .resolve(entry, text, keep)
+                .and_then(|()| original.map_or(Ok(()), |o| history.keep_original(entry, o)))
+        };
+        self.retry_ended(entry, result);
+    }
+
+    fn retry_ended(&mut self, entry: i64, result: Result<()>) {
+        self.view.retrying.remove(&entry);
         if let Err(e) = result {
             log::warn!("{e:#}");
         }
@@ -1608,11 +1648,9 @@ impl Hub {
 
     /// What someone said into their phone goes to this computer's cursor. It
     /// isn't logged and doesn't go into the history: that's on the phone.
-    fn insert_here(&mut self, text: &str, answer: InsertAnswer) {
+    fn insert_here(&mut self, text: String, answer: InsertAnswer) {
         self.last_use = Instant::now();
-        let text = vocab::apply(&self.view.settings.vocabulary, text).text;
-        let way = Way::from(&self.view.settings.dictation);
-        let _ = self.inserter.send(Put::FromPhone { text, way, answer });
+        self.clean_up(For::Phone(answer), text, &CancelToken::new());
     }
 
     fn revoke(&mut self, client: &str) -> Result<bool> {
