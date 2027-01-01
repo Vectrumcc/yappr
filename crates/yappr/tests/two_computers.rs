@@ -5,6 +5,7 @@ mod common;
 
 use common::{Computer, free_port, until, wait};
 use std::fs;
+use yappr_core::settings::{self, Numbers};
 
 const FROM_DESKTOP: &str = "Words from desktop.";
 
@@ -52,6 +53,36 @@ fn the_desktop_writes_what_the_laptop_hears() {
         "nothing stays there"
     );
     assert!(!laptop.log().contains("Words from"));
+}
+
+#[test]
+fn spoken_symbols_are_up_to_the_computer_that_writes() {
+    let want = |computer: &Computer, on: bool| {
+        let (mut settings, _) = settings::load(&computer.paths()).unwrap();
+        settings.dictation.spoken_symbols = on;
+        settings.dictation.numbers = if on {
+            Numbers::Digits
+        } else {
+            Numbers::AsHeard
+        };
+        settings.save(&computer.paths().settings()).unwrap();
+    };
+    let said = "Look at slash home. We need three chairs.";
+    let mut desktop = desktop();
+    desktop.set("YAPPR_TEST_ENGINE", said);
+    want(&desktop, true);
+    desktop.start();
+    let mut laptop = connected(&desktop, "laptop");
+    laptop.dictate(0.6);
+    laptop.until_typed(said);
+
+    laptop.kill();
+    want(&laptop, true);
+    laptop
+        .start()
+        .until_status("Transcribes on desktop (connected)");
+    laptop.dictate(0.6);
+    laptop.until_typed(&format!("{said}Look at /home. We need 3 chairs."));
 }
 
 #[test]

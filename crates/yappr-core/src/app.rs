@@ -30,6 +30,7 @@ use crate::{
     recording::Recording,
     service,
     settings::{self, Origin, Refused, Settings},
+    spoken,
     update::Updater,
     view::{self, Keys, Notice, View, explain},
     vocab,
@@ -1095,7 +1096,7 @@ impl Hub {
         }
         match answer {
             Ok(text) => {
-                let text = text.map(|t| vocab::apply(&self.view.settings.vocabulary, &t).text);
+                let text = self.finished(text);
                 self.input(Input::Transcribed { id, text });
             }
             Err(Problem::Cancelled) => {}
@@ -1117,6 +1118,12 @@ impl Hub {
                 self.input(Input::TranscriptionFailed(id));
             }
         }
+    }
+
+    /// What gets written for what a model heard. `None` if that was nothing.
+    fn finished(&self, heard: Option<String>) -> Option<String> {
+        let heard = heard.filter(|text| !text.trim().is_empty())?;
+        Some(spoken::finish(&self.view.settings, &heard))
     }
 
     fn insert(&mut self, id: Id, text: String) -> Option<Input> {
@@ -1275,8 +1282,7 @@ impl Hub {
         let result = match answer {
             Ok(text) => {
                 // Someone may have been quiet. Then there is nothing to keep.
-                let text = text.map(|t| vocab::apply(&self.view.settings.vocabulary, &t).text);
-                match text {
+                match self.finished(text) {
                     Some(text) => {
                         let keep = self.view.settings.dictation.keep_history;
                         lock(&self.history).resolve(entry, &text, keep)
@@ -1610,7 +1616,13 @@ impl Hub {
     /// isn't logged and doesn't go into the history: that's on the phone.
     fn insert_here(&mut self, text: &str, answer: InsertAnswer) {
         self.last_use = Instant::now();
-        let text = vocab::apply(&self.view.settings.vocabulary, text).text;
+        // Nobody at the phone sees whether a line break would send something.
+        // "New line" alone stays as words, so the phone isn't told that
+        // something arrived when nothing did.
+        let text = match spoken::on_one_line(&spoken::finish(&self.view.settings, text)) {
+            line if line.is_empty() => text.to_owned(),
+            line => line,
+        };
         let way = Way::from(&self.view.settings.dictation);
         let _ = self.inserter.send(Put::FromPhone { text, way, answer });
     }

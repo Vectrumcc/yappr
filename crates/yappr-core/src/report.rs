@@ -77,6 +77,13 @@ pub fn write(view: &View) -> String {
         ),
     );
     line(
+        "Spoken symbols",
+        format!(
+            "{}, numbers {:?}",
+            s.dictation.spoken_symbols, s.dictation.numbers
+        ),
+    );
+    line(
         "Microphone",
         if s.dictation.microphone.is_some() {
             "chosen"
