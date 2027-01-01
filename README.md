@@ -267,6 +267,28 @@ On the Vocabulary page, add the words Yappr should get right.
 - **Replacements** change exactly what you enter, such as "k8" to "k8s". Use them
   for short words, and for whatever comes out wrong the same way every time.
 
+### Snippets
+
+A snippet is a text you get by saying a few words. Say "my address", and Yappr
+writes the whole address. Add them on the Vocabulary page as well. The text can
+have several lines, and comes out exactly as you saved it.
+
+- **Say only these words,** nothing before or after them. "Send it to my address"
+  stays an ordinary sentence.
+- Capitals, spaces and punctuation don't matter, so "My address." works too.
+- **Line breaks never press Enter,** because in a chat that would send the first
+  line on its own. Yappr pastes such a text, even if it types everything else.
+  In a terminal, all of it arrives on one line. On KDE and X11, Yappr can't tell
+  what a terminal is and pastes with Ctrl+V: in a terminal, paste it yourself
+  afterwards. A script of your own gets the lines as they are.
+- Snippets belong to the computer you speak on, also if another one does the work.
+  From a phone they work when the text goes to this computer's cursor, but not in
+  the phone's own apps. `yappr transcribe` prints what was said, without them.
+- **They are stored** in `~/.config/yappr/settings.toml`, which other users of the
+  computer can't read. It isn't encrypted, so a password doesn't belong there. What
+  you dictated is in your History as always, with the snippet's text. Neither the
+  log nor another computer gets to see it.
+
 ## Using a second computer
 
 A quick desktop can do the work for a slow laptop. Install Yappr on both.
@@ -342,11 +364,11 @@ Android 8 or newer and a computer with Yappr in the same network.
 
 **On a computer.** On the app's Dictation page, choose the computer at the top,
 then hold the button and speak. The text appears where the computer's cursor is,
-the same way as your own dictations and with your vocabulary. The computer has to
-allow that first: under Computers, turn on "Let … type here" for the phone. It's
-off at first, because whoever has the phone could then type on your computer.
-Nothing is typed while the screen is locked. The text is copied on the phone
-instead. The cross above the button throws a recording away.
+the same way as your own dictations and with your vocabulary and snippets. The
+computer has to allow that first: under Computers, turn on "Let … type here" for
+the phone. It's off at first, because whoever has the phone could then type on
+your computer. Nothing is typed while the screen is locked. The text is copied
+on the phone instead. The cross above the button throws a recording away.
 
 **With several computers**, such as one at your desk and one at the TV, pair each
 of them: in the app's Settings, under "Your computers", tap "Add a computer". All
@@ -498,7 +520,7 @@ port = 7411                        # for other computers
 | | |
 |---|---|
 | History, recordings, models, pairings | `~/.local/share/yappr` |
-| Settings | `~/.config/yappr` |
+| Settings, vocabulary, snippets | `~/.config/yappr` |
 | Log, when started by the service | `journalctl --user -u yappr` |
 
 ## Troubleshooting

@@ -8749,6 +8749,7 @@ dependencies = [
  "flate2",
  "futures-util",
  "handy-recorder",
+ "icu_normalizer",
  "if-addrs",
  "libc",
  "log",

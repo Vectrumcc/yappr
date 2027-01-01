@@ -54,6 +54,28 @@ fn the_desktop_writes_what_the_laptop_hears() {
     assert!(!laptop.log().contains("Words from"));
 }
 
+/// Settings for a snippet that everything the desktop hears is the name of.
+fn snippet(text: &str) -> String {
+    format!("[[vocabulary.snippets]]\nname = \"words from desktop\"\ntext = \"{text}\"")
+}
+
+#[test]
+fn the_snippets_of_the_computer_that_was_spoken_to_count() {
+    let mut desktop = desktop();
+    desktop.change_settings(&snippet("of the desktop"));
+    desktop.start();
+    let mut laptop = Computer::new("laptop");
+    laptop.change_settings(&snippet("1 Main Street"));
+    laptop.start().run(&["pair", &code(&desktop)]);
+    laptop.until_status("Transcribes on desktop (connected)");
+    laptop.dictate(1.);
+    laptop.until_typed("1 Main Street");
+    desktop.kill();
+    let nowhere: [std::path::PathBuf; 0] = [];
+    assert_eq!(desktop.files_with("1 Main Street"), nowhere);
+    assert!(!laptop.log().contains("Main Street"));
+}
+
 #[test]
 fn codes_work_once() {
     let mut desktop = desktop();

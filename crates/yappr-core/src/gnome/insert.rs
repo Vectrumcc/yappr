@@ -7,7 +7,7 @@
 
 use super::{fields::Focus, keyboard::Keyboard, memory::Memory};
 use crate::{
-    insert::{Environment, Outcome, tools::Keys},
+    insert::{Environment, Outcome, for_app, tools::Keys},
     settings::Insert,
 };
 use async_io::block_on;
@@ -93,6 +93,9 @@ impl Gnome {
         environment: &Environment,
         text: &str,
         how: Insert,
+        // It has line breaks that must not run anything in a terminal. Putting
+        // it into a text field never presses a key.
+        lines: bool,
         copy: &dyn Fn(&str) -> Result<(), String>,
     ) -> Outcome {
         let mut ways = Real {
@@ -100,6 +103,8 @@ impl Gnome {
             memory: &self.memory,
             keyboard: self.keyboard.take(),
             keys: Keys::chosen(how),
+            lines,
+            terminal: None,
             copy,
         };
         let outcome = insert(&mut ways, text, how);
@@ -122,6 +127,10 @@ struct Real<'a> {
     /// What the focused app pastes with. `None` until someone looked, unless
     /// the user chose the keys.
     keys: Option<Keys>,
+    /// See [`Gnome::insert`].
+    lines: bool,
+    /// Whether the focused app is one. `None` if nobody looked or knows.
+    terminal: Option<bool>,
     copy: &'a dyn Fn(&str) -> Result<(), String>,
 }
 
@@ -130,6 +139,7 @@ impl Ways for Real<'_> {
         block_on(async {
             match Focus::find(self.environment).await {
                 Ok(focus) => {
+                    self.terminal = Some(focus.terminal);
                     self.keys = Some(Keys::usual(focus.terminal));
                     focus.insert(text).await
                 }
@@ -146,10 +156,12 @@ impl Ways for Real<'_> {
             return Err("the user doesn't want that".into());
         }
         block_on(async {
-            if self.keys.is_none() {
+            if self.keys.is_none() || (self.lines && self.terminal.is_none()) {
                 // Before a question takes the keyboard away from the app.
                 let focus = Focus::find(self.environment).await;
-                self.keys = Some(Keys::usual(focus.is_ok_and(|f| f.terminal)));
+                self.terminal = focus.ok().map(|f| f.terminal);
+                let usual = Keys::usual(self.terminal.unwrap_or(false));
+                self.keys.get_or_insert(usual);
             }
             if let Some(keyboard) = self.keyboard.take()
                 && keyboard.is_open().await
@@ -163,7 +175,11 @@ impl Ways for Real<'_> {
     }
 
     fn copy(&mut self, text: &str) -> Result<(), String> {
-        (self.copy)(text)
+        if !self.lines {
+            return (self.copy)(text);
+        }
+        let keys = self.keys.unwrap_or(Keys::usual(false));
+        (self.copy)(&for_app(text, keys, self.terminal))
     }
 
     fn press_paste(&mut self) -> Tried {

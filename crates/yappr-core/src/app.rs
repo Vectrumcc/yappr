@@ -30,6 +30,7 @@ use crate::{
     recording::Recording,
     service,
     settings::{self, Origin, Refused, Settings},
+    snippets::{self, Written},
     update::Updater,
     view::{self, Keys, Notice, View, explain},
     vocab,
@@ -539,6 +540,8 @@ struct Current {
     problem: Option<String>,
     /// The entry this came from, when trying again.
     entry: Option<i64>,
+    /// Its text is a snippet.
+    snippet: bool,
 }
 
 /// Lets clients use this computer.
@@ -559,6 +562,8 @@ impl Host for Door {
     fn manage(&self, what: Manage) {
         let _ = lock(&self.events).send(Event::Managed(what));
     }
+    /// Without snippets, because a phone may send the text on. Then they are
+    /// looked for when it arrives here, and nothing private went to the phone.
     fn spell(&self, text: String) -> String {
         let Some(outside) = self.outside.upgrade() else {
             return text;
@@ -1056,6 +1061,7 @@ impl Hub {
             local,
             problem: None,
             entry,
+            snippet: false,
         };
         self.request(id, &job, local);
         self.jobs.insert(id, job);
@@ -1095,7 +1101,9 @@ impl Hub {
         }
         match answer {
             Ok(text) => {
-                let text = text.map(|t| vocab::apply(&self.view.settings.vocabulary, &t).text);
+                let written = text.map(|t| snippets::write(&self.view.settings.vocabulary, &t));
+                job.snippet = written.as_ref().is_some_and(|w| w.snippet);
+                let text = written.map(|w| w.text);
                 self.input(Input::Transcribed { id, text });
             }
             Err(Problem::Cancelled) => {}
@@ -1129,7 +1137,8 @@ impl Hub {
             self.drop_job(id);
             return Some(Input::Inserted(id));
         }
-        let way = Way::from(&self.view.settings.dictation);
+        let mut way = Way::from(&self.view.settings.dictation);
+        way.snippet = job.snippet;
         let _ = self.inserter.send(Put::Text { id, text, way });
         None
     }
@@ -1275,8 +1284,8 @@ impl Hub {
         let result = match answer {
             Ok(text) => {
                 // Someone may have been quiet. Then there is nothing to keep.
-                let text = text.map(|t| vocab::apply(&self.view.settings.vocabulary, &t).text);
-                match text {
+                let written = text.map(|t| snippets::write(&self.view.settings.vocabulary, &t));
+                match written.map(|w| w.text) {
                     Some(text) => {
                         let keep = self.view.settings.dictation.keep_history;
                         lock(&self.history).resolve(entry, &text, keep)
@@ -1610,8 +1619,9 @@ impl Hub {
     /// isn't logged and doesn't go into the history: that's on the phone.
     fn insert_here(&mut self, text: &str, answer: InsertAnswer) {
         self.last_use = Instant::now();
-        let text = vocab::apply(&self.view.settings.vocabulary, text).text;
-        let way = Way::from(&self.view.settings.dictation);
+        let Written { text, snippet } = snippets::write(&self.view.settings.vocabulary, text);
+        let mut way = Way::from(&self.view.settings.dictation);
+        way.snippet = snippet;
         let _ = self.inserter.send(Put::FromPhone { text, way, answer });
     }
 
