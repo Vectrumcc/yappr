@@ -9,8 +9,8 @@ Left out on purpose for now:
 
 - AI clean-up with S1-mini, and the check that compared its answer with the
   original. Only the part that removes a phrase repeated over and over is left.
-- Tray icon, and with it "Pause dictation". Closing the window leaves Yappr
-  running; "Quit" is in Settings.
+- "Pause dictation". It was in the menu of the old tray icon, and the new one has
+  no menu. Closing the window leaves Yappr running; "Quit" is in Settings.
 - The endpoint and plugin for OpenClaw.
 - Inserting through `libei`.
 - Per-app styles.
@@ -74,6 +74,11 @@ They are in the git history before 1.0. `data/` is untouched.
   history.
 - **The pill** opens a window only while it shows something, so an idle Yappr
   can't be in the way of anything.
+- **The tray icon** is the logo, an ear while recording and a brain until the text
+  is there. If a new recording starts before that, it's the ear. After a failure
+  it's the logo again, because the pill says what happened.
+- It looks the same on light and dark bars, since no bar says which one it is. A
+  click opens the window. Without a tray, nothing is missing but the icon.
 - **If the desktop goes away**, for example when you log out with lingering on,
   the process starts itself again without a window. GPUI can't move from one
   desktop to the next.

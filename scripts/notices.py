@@ -127,7 +127,7 @@ for name, file in (
     ("Nunito", "OFL-Nunito.txt"),
     ("Fredoka", "OFL-Fredoka.txt"),
     ("IBM Plex Mono", "OFL-IBMPlexMono.txt"),
-    ("Material Symbols Rounded, reduced to the icons in use", "LICENSE-MaterialSymbols.txt"),
+    ("Material Symbols Rounded, reduced to the icons in use, two of them in the tray icon", "LICENSE-MaterialSymbols.txt"),
 ):
     text = clean((assets / "fonts" / file).read_text())
     if "Version 2.0, January 2004" in text[:400]:

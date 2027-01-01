@@ -8755,6 +8755,7 @@ dependencies = [
  "minisign-verify",
  "rcgen",
  "regex",
+ "resvg",
  "rusqlite",
  "semver",
  "serde",

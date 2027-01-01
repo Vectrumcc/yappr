@@ -167,6 +167,10 @@ While you speak, a small black pill at the bottom of the screen shows that
 Yappr is listening. It never takes the keyboard. Anything shorter than 0.3
 seconds is ignored, and a recording ends by itself after 5 minutes.
 
+If your bar has a tray, Yappr's icon there turns into an ear while you speak and
+into a brain until the text is there. A click on it opens the window. GNOME has no
+tray of its own, so it needs an extension such as AppIndicator Support.
+
 "Pause music and videos" in Settings does that while you speak. Whatever was
 playing goes on as soon as the recording ends. It works with every player that
 the media keys of a desktop can control, browsers included.
@@ -431,8 +435,8 @@ for `yappr --toggle` and `yappr --cancel` keep working.
 Your old model files stay in `~/.local/share/yappr/models`. The new Yappr can't
 use them, so you can delete those folders to save space.
 
-The AI clean-up, the tray icon, themes, per-app styles, the OpenClaw connection
-and inserting through `libei` are gone.
+The AI clean-up, pausing from the tray icon, themes, per-app styles, the OpenClaw
+connection and inserting through `libei` are gone.
 [docs/decisions.md](docs/decisions.md) has the full list.
 
 ## Coming from Handy

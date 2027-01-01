@@ -26,6 +26,8 @@ libc = "0.2"
 minisign-verify = "0.3"
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring"] }
 regex = "1"
+# Draws the tray icon. The window brings it along anyway.
+resvg = { version = "0.49", default-features = false }
 rusqlite = { version = "0.44", features = ["bundled"] }
 semver = { version = "1", features = ["serde"] }
 sha2 = "0.11"
@@ -38,13 +40,12 @@ toml = "1"
 transcribe-cpp = { version = "0.6.0", default-features = false, features = ["dynamic-backends"] }
 ureq = { version = "3", default-features = false, features = ["platform-verifier", "rustls"] }
 # The version and the small runtime of its own that gpui-kit brings along anyway.
-zbus = { version = "6.3", default-features = false, features = ["default-rt"] }
+zbus = { version = "6.3", default-features = false, features = ["default-rt", "service"] }
 # The GNOME code uses the older one, which the window brings along as well.
 zbus5 = { package = "zbus", version = "5.19", default-features = false, features = ["async-io"] }
 
 [dev-dependencies]
 yappr-link = { path = "../yappr-link", features = ["testing"] }
-zbus = { version = "6.3", default-features = false, features = ["service"] }
 
 [lints]
 workspace = true
