@@ -30,6 +30,7 @@ pub enum Icon {
     Hold,
     Phone,
     Vocabulary,
+    File,
     Close,
     /// Between what is heard and what is written.
     Becomes,
@@ -62,6 +63,7 @@ impl Icon {
             Self::Retry => "\u{e042}",
             Self::Phone => "\u{e7ba}",
             Self::Vocabulary => "\u{f539}",
+            Self::File => "\u{e26c}",
             Self::Close => "\u{e5cd}",
             Self::Becomes => "\u{e5c8}",
         }

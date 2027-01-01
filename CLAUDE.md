@@ -45,6 +45,7 @@ The first build compiles the engine (18 minutes). Install `ccache` and set
 - `worker.rs` runs one transcription at a time and unloads idle models.
   `engine/` wraps `transcribe-cpp`: silence, splitting, language detection.
 - `recorder.rs`, `insert.rs`, `player.rs`: microphone, cursor, speakers.
+- `audio_file.rs` reads audio files of every kind. `app/files.rs` is the hub's part.
 - `desktop.rs` tells GNOME apart. `gnome/` is what only GNOME needs: `insert.rs`
   (the order of the ways, start here), `fields.rs` (AT-SPI), `portal.rs`,
   `keyboard.rs`, `shortcut.rs`, `notify.rs`. `pretended.rs` is a pretended GNOME
