@@ -22,7 +22,7 @@ cargo run -p yappr
 cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 YAPPR_TEST_MODELS=~/yappr-test-models cargo test --workspace -- --ignored  # real models, 5 GB
-cargo test -p yappr --test updates        # one of: one_computer, two_computers, phone, updates
+cargo test -p yappr --test updates        # one of: one_computer, two_computers, phone, plugins, updates
 scripts/package.sh                        # dist/yappr-<version>-x86_64-linux.tar.gz
 scripts/packages.sh                       # .deb, .rpm, Arch and AppImage from that, needs nfpm
 scripts/notices.py                        # after changing a dependency
@@ -53,6 +53,10 @@ The first build compiles the engine (18 minutes). Install `ccache` and set
 - `handy.rs` moves in from Handy: it finds and checks models, `handy/settings.rs`
   translates settings, `app/handy.rs` is the hub's part. Handy's files are only
   read.
+- `plugins.rs` sends a text through the user's own programs, on a thread of its
+  own. `plugins/run.rs` runs one and stops everything it started. The hub's part
+  is `app/plugins.rs`: every finished text goes through `write`, once, as the last
+  step. `docs/plugins.md` is what plugins rely on.
 - `net/`: `server.rs` and `identity.rs` (keys and who is paired). The rest is in
   `yappr-link`: `protocol.rs` (messages), `code.rs` (pairing codes), `client.rs`.
 - `update/`: `release.rs` (signature), `install.rs` (versions on disk),

@@ -31,6 +31,8 @@ pub enum Notice {
     /// It's there because the user wants it there.
     OnClipboard,
     Microphone,
+    /// The text went on without it, and without this many others.
+    Plugin(crate::plugins::Trouble, usize),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -153,6 +155,7 @@ pub struct View {
     pub gnome: Option<gnome::State>,
     pub updates: Updates,
     pub handy: crate::handy::Shown,
+    pub plugins: crate::plugins::Shown,
     pub quitting: bool,
     /// Quitting only to come back as another version.
     pub restarting: bool,

@@ -142,6 +142,13 @@ impl Main {
         }
     }
 
+    /// The text the way it was before the plugins.
+    fn copy_original(&mut self, id: i64, cx: &mut Context<Self>) {
+        if let Some(words) = self.history.entry(id).and_then(|e| e.original.clone()) {
+            self.copy(words, cx);
+        }
+    }
+
     pub fn play(&mut self, id: i64, cx: &mut Context<Self>) {
         if self.playing.take() == Some(id) {
             self.player.stop();
@@ -242,6 +249,14 @@ impl Main {
                     .icon(Icon::Copy)
                     .note("Ctrl C"),
             );
+            if entry.original.is_some() {
+                items.push(
+                    Item::new("Copy without plugins", move |this, _, cx| {
+                        this.copy_original(id, cx)
+                    })
+                    .icon(Icon::Copy),
+                );
+            }
         } else if entry.has_recording {
             items.push(
                 Item::new("Try again", move |this, _, cx| this.retry(id, false, cx))
@@ -525,7 +540,16 @@ impl Main {
                                         cx.listener(move |this, _, _, cx| this.copy_entry(id, cx)),
                                     ),
                             )
-                            .children(play),
+                            .children(play)
+                            .children(entry.original.is_some().then(|| {
+                                button("copy-original", Look::Plain, Fit::Large, t)
+                                    .child(parts::label("Copy without plugins"))
+                                    .on_click(
+                                        cx.listener(move |this, _, _, cx| {
+                                            this.copy_original(id, cx)
+                                        }),
+                                    )
+                            })),
                     )
             }
             None => {

@@ -216,6 +216,7 @@ impl Hub {
             || self.dictation.phase() != crate::view::Phase::Idle
             || !self.jobs.is_empty()
             || !self.view.retrying.is_empty()
+            || self.plugins.is_busy()
             || self.worker.is_busy()
             || lock(&self.outside.server)
                 .as_ref()

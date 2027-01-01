@@ -21,6 +21,12 @@ automatic tests.
       keyboard.
 - [ ] Unplug a USB microphone while speaking. What you said before arrives.
 - [ ] Switch the theme on Omarchy. The window follows, the pill stays black.
+- [ ] Copy the files in `examples/plugins` into `~/.config/yappr/plugins`. "Open the
+      folder" in Settings → Plugins opens it, and both show up, switched off.
+- [ ] Switch both on and dictate "um, this is a test". It comes without "um" and
+      without a full stop. Speak German and English in turn as well.
+- [ ] Add a script with `sleep 60` in it, switch it on and dictate. The text comes
+      after 5 seconds, and the pill names the script, on GNOME a notification.
 - [ ] Log out and in with "Start when I log in" on. The key works at once.
 - [ ] With Handy and one of its models on the computer, let the setup bring them.
       The model works, the microphone is the same, and Handy still starts.
