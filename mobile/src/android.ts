@@ -10,16 +10,32 @@ export interface Status {
   keyboardEnabled: boolean;
   keyboardSelected: boolean;
   bubbleEnabled: boolean;
+  voice: Voice;
+}
+
+/** How other keyboards get to Yappr, see voice.rs. */
+export interface Voice {
+  /** Yappr Voice is on in Android's list of keyboards. */
+  method: boolean;
+  /** Apps may ask Yappr for a text. */
+  requests: boolean;
+  /** The name of the keyboard in use, unless it's Yappr's own. */
+  keyboard: string | null;
+  reaches: "method" | "request" | "own" | "never" | "unknown";
+  /** Another voice input that is on, which may be found first. */
+  other: string | null;
 }
 
 /** What Yappr adds to other apps. */
-export type Part = "bubble" | "keyboard";
+export type Part = "bubble" | "keyboard" | "requests";
 
 interface SetupBridge {
   bottom(): number;
   status(): string;
   takeSetupRequest(): boolean;
   takeKeyboardRequest(): boolean;
+  takeVoiceRequest(): boolean;
+  openInputMethods(): void;
   requestPermission(which: "microphone" | "localNetwork"): void;
   turn(which: Part, on: boolean): boolean;
   openKeyboardSettings(): void;
@@ -58,6 +74,13 @@ const NOTHING: Status = {
   keyboardEnabled: false,
   keyboardSelected: false,
   bubbleEnabled: false,
+  voice: {
+    method: false,
+    requests: false,
+    keyboard: null,
+    reaches: "unknown",
+    other: null,
+  },
 };
 
 const read = (): Status => {

@@ -7,6 +7,7 @@
 pub mod history;
 pub mod taught;
 pub mod typing;
+pub mod voice;
 
 use anyhow::{Context, Result};
 use history::{Entry, History, Journal, SHORTEST, samples};
@@ -42,6 +43,10 @@ pub enum Place {
     App,
     Keyboard,
     Bubble,
+    /// Yappr Voice, which another keyboard changed to.
+    VoiceMethod,
+    /// The panel that another app asked for.
+    VoiceRequest,
 }
 
 /// Where the text should go.

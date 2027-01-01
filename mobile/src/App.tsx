@@ -5,6 +5,7 @@ import { Dictation } from "./pages/Dictation";
 import { History } from "./pages/History";
 import { Keyboard } from "./pages/Keyboard";
 import { Settings } from "./pages/Settings";
+import { Voice } from "./pages/Voice";
 import { chosenOf, useHistory, useSnapshot } from "./phone";
 import { Setup } from "./setup/Setup";
 import { Typing } from "./setup/Typing";
@@ -24,9 +25,10 @@ export const App = () => {
   const [open, setOpen] = useState<number | null>(null);
   const [typing, setTyping] = useState(false);
   const [keyboard, setKeyboard] = useState(false);
+  const [voice, setVoice] = useState(false);
   const [adding, setAdding] = useState(false);
 
-  // The bubble or the keyboard is missing something and sent someone here.
+  // The bubble or a keyboard is missing something and sent someone here.
   useEffect(() => {
     const look = () => {
       if (document.visibilityState !== "visible") return;
@@ -35,6 +37,12 @@ export const App = () => {
         setTyping(false);
         setTab("settings");
         setKeyboard(true);
+      }
+      if (setup?.takeVoiceRequest()) {
+        setTyping(false);
+        setKeyboard(false);
+        setTab("settings");
+        setVoice(true);
       }
     };
     look();
@@ -65,6 +73,8 @@ export const App = () => {
         </Page>
       ) : keyboard ? (
         <Keyboard now={now} onBack={() => setKeyboard(false)} />
+      ) : voice ? (
+        <Voice now={now} onBack={() => setVoice(false)} />
       ) : tab === "dictation" ? (
         <Dictation
           now={now}
@@ -83,6 +93,7 @@ export const App = () => {
           chosen={chosen}
           onTyping={() => setTyping(true)}
           onKeyboard={() => setKeyboard(true)}
+          onVoice={() => setVoice(true)}
           onAdd={() => setAdding(true)}
         />
       )}
@@ -95,6 +106,7 @@ export const App = () => {
             onClick={() => {
               setTyping(false);
               setKeyboard(false);
+              setVoice(false);
               setOpen(null);
               setTab(id);
             }}
