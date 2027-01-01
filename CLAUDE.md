@@ -44,6 +44,10 @@ The first build compiles the engine (18 minutes). Install `ccache` and set
   `app/updates.rs` is its part about updates.
 - `worker.rs` runs one transcription at a time and unloads idle models.
   `engine/` wraps `transcribe-cpp`: silence, splitting, language detection.
+- `clean_up.rs` is optional and has a language model take out fillers and fix the
+  grammar. `clean_up/helper.rs` runs it in a process of its own (`process.rs`), on
+  the speech engine's ggml (`qwen.cpp`). `check.rs` decides whether an answer may be
+  used, start there. `app/clean_up.rs` is the hub's part.
 - `recorder.rs`, `insert.rs`, `player.rs`: microphone, cursor, speakers.
 - `desktop.rs` tells GNOME apart. `gnome/` is what only GNOME needs: `insert.rs`
   (the order of the ways, start here), `fields.rs` (AT-SPI), `portal.rs`,

@@ -19,6 +19,10 @@ automatic tests.
       a browser and a terminal. The clipboard is the old one afterwards.
 - [ ] While you speak, the pill is visible and the app underneath keeps the
       keyboard.
+- [ ] Turn on "Clean up what I say" and download its model. Speak a few sentences in
+      English and German, with "um", repeated words and a correction. The text means
+      what you said, and the History has both versions.
+- [ ] The same on battery and while something else is busy. Is the wait still fine?
 - [ ] Unplug a USB microphone while speaking. What you said before arrives.
 - [ ] Switch the theme on Omarchy. The window follows, the pill stays black.
 - [ ] Log out and in with "Start when I log in" on. The key works at once.
