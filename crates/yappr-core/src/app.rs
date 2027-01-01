@@ -16,6 +16,7 @@ use crate::{
     insert::{Environment, Inserter, Outcome, Way},
     ipc::{self, Command},
     keeper::{self, News, Order, Said},
+    live::Words,
     machine,
     media::{Media, Players},
     net::{
@@ -34,7 +35,7 @@ use crate::{
     update::Updater,
     view::{self, Keys, Notice, View, explain},
     vocab,
-    worker::{Answer, Engines, Job, Problem, Request, Speeds, Transcriber, Worker},
+    worker::{Answer, Engines, Follow, Job, Problem, Request, Speeds, Transcriber, Worker},
 };
 use anyhow::{Context, Result};
 use semver::Version;
@@ -160,6 +161,8 @@ enum Event {
         local: bool,
         answer: Answer,
     },
+    /// What someone who is still speaking has said so far.
+    Live(Id, Option<Words>),
     Inserted {
         id: Id,
         outcome: Outcome,
@@ -321,6 +324,7 @@ impl App {
             keys: Keys::default(),
             show: 0,
             tried: None,
+            live: None,
             autostart: false,
             old_app: false,
             gnome: None,
@@ -373,6 +377,8 @@ impl App {
             listening: false,
             trying: false,
             notice_until: None,
+            live: None,
+            pill: true,
             gnome: None,
             real,
             last_use: Instant::now(),
@@ -594,6 +600,8 @@ struct Current {
     entry: Option<i64>,
     /// The history has the text, or is about to.
     kept: bool,
+    /// Ends live text.
+    spoken: CancelToken,
 }
 
 impl Current {
@@ -682,6 +690,10 @@ struct Hub {
     listening: bool,
     trying: bool,
     notice_until: Option<Instant>,
+    /// Whose words are being shown.
+    live: Option<Id>,
+    /// Whether this desktop can show the overlay, as far as is known.
+    pill: bool,
     gnome: Option<gnome::Gnome>,
     /// Whether the real speech engine is in use.
     real: bool,
@@ -808,6 +820,9 @@ impl Hub {
     /// Shows the world what changed.
     fn publish(&mut self) {
         self.view.phase = self.phase();
+        if self.live.is_some_and(|id| !self.jobs.contains_key(&id)) {
+            self.show_live(None);
+        }
         {
             let mut shown = self
                 .outside
@@ -853,6 +868,11 @@ impl Hub {
             Event::Captured(id) => self.captured(id),
             Event::Kept(news) => self.kept(news),
             Event::Answered { id, local, answer } => self.answered(id, local, answer),
+            Event::Live(id, words) => {
+                if self.live == Some(id) {
+                    self.view.live = words;
+                }
+            }
             Event::Inserted { id, outcome } => self.inserted(id, outcome),
             Event::Retried {
                 entry,
@@ -960,7 +980,10 @@ impl Hub {
             Do::SetUpKey => self.set_up_key(),
             Do::AllowTyping => self.allow_typing(),
             Do::LookAtGnome => self.look_at_gnome(),
-            Do::NoPill => self.no_pill(),
+            Do::NoPill => {
+                self.pill = false;
+                self.no_pill();
+            }
             Do::LetPlay => self.let_play_now(),
             Do::Update => {
                 let _ = self.update_everything();
@@ -976,7 +999,10 @@ impl Hub {
 
     fn quit(&mut self) {
         let _ = self.microphone.send(Hear::Stop { id: None });
-        self.jobs.values().for_each(|j| j.cancel.cancel());
+        self.jobs.values().for_each(|j| {
+            j.cancel.cancel();
+            j.spoken.cancel();
+        });
         self.stops.values().for_each(Stop::stop);
         self.stop_taking_over();
         // Nothing can be done about it once the program is gone.
@@ -1066,6 +1092,8 @@ impl Hub {
                 if let Some(job) = self.jobs.get_mut(&id) {
                     job.limit = None;
                     job.lasted = Some(job.since.elapsed());
+                    // The engine is needed for the whole of it now.
+                    job.spoken.cancel();
                 }
                 let _ = self.microphone.send(Hear::Stop { id: Some(id) });
             }
@@ -1116,6 +1144,7 @@ impl Hub {
     fn drop_job(&mut self, id: Id) {
         if let Some(job) = self.jobs.remove(&id) {
             job.cancel.cancel();
+            job.spoken.cancel();
             // Lets go of whoever still waits for the end.
             job.recording.finish();
             let _ = self.keeper.send(Order::Forget(id));
@@ -1155,9 +1184,39 @@ impl Hub {
             early: None,
             entry,
             kept: false,
+            spoken: CancelToken::new(),
         };
         self.request(id, &job, local);
         self.jobs.insert(id, job);
+        self.show_live(None);
+        self.write_along(id);
+    }
+
+    fn show_live(&mut self, id: Option<Id>) {
+        self.live = id;
+        self.view.live = None;
+    }
+
+    /// Shows what is being said while it is said, if this computer hears it.
+    fn write_along(&mut self, id: Id) {
+        let Some(job) = self.jobs.get(&id) else {
+            return;
+        };
+        let dictation = &self.view.settings.dictation;
+        let wanted = self.pill && dictation.overlay && dictation.live_text;
+        if !wanted || !job.local || !self.view.can_write_along() || job.recording.is_finished() {
+            return;
+        }
+        let events = self.events.clone();
+        self.worker.follow(Follow {
+            recording: job.recording.clone(),
+            languages: self.view.settings.listen_for(),
+            cancel: job.spoken.clone(),
+            tell: Arc::new(move |words| {
+                let _ = events.send(Event::Live(id, words));
+            }),
+        });
+        self.show_live(Some(id));
     }
 
     fn request(&self, id: Id, job: &Current, local: bool) {
@@ -1208,6 +1267,7 @@ impl Hub {
                 if let Some(job) = self.jobs.get(&id) {
                     self.request(id, job, true);
                 }
+                self.write_along(id);
                 return;
             }
             Err(problem) => {
