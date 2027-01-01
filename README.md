@@ -262,6 +262,11 @@ With more than five languages there is one grade for all of them.
 
 A few models may not be used for work. Yappr says so before it downloads one.
 
+If one text came out wrong, open it in the History and choose "Try another
+model". The list shows which of your installed models are more accurate for your
+languages. You see both texts and keep the one you like. Your usual model stays
+the same.
+
 ## Names and jargon
 
 On the Vocabulary page, add the words Yappr should get right.
@@ -302,7 +307,8 @@ yappr pair yappr:…
 
 If the desktop is off, the laptop can do the work itself. "Switch to this laptop
 when desktop is off" turns that on, and it needs a model of its own. Without
-one, the recording stays in your History with "Try again".
+one, the recording stays in your History with "Try again". "Try another model"
+in the History always uses the models of the computer you're sitting at.
 
 **Sharing without logging in.** Yappr's service normally runs while you're
 logged in. To let it start with the computer:

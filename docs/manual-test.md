@@ -24,6 +24,11 @@ automatic tests.
       Each time the recording is in the History afterwards, and "Try again" works.
 - [ ] Suspend the computer while speaking and wake it up. Nothing gets stuck, and
       what you said before is there.
+- [ ] In the History, choose "Try another model" for a long recording and dictate
+      while it writes. The dictation is as quick as always, and both texts are
+      there afterwards. Keep the new one.
+- [ ] The same with a model that hardly fits into memory. Either it works or it
+      says why not, and the next dictation works.
 - [ ] Switch the theme on Omarchy. The window follows, the pill stays black.
 - [ ] Log out and in with "Start when I log in" on. The key works at once.
 - [ ] With Handy and one of its models on the computer, let the setup bring them.

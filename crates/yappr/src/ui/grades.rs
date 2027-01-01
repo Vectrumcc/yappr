@@ -8,6 +8,7 @@ use super::{
     theme::{Theme, theme},
 };
 use gpui_kit::{prelude::*, *};
+use std::rc::Rc;
 use yappr_core::{
     catalog::{Model, catalog},
     grading::{self, Column, Grade, Letter, Shade},
@@ -58,7 +59,7 @@ impl Render for Hint {
 }
 
 /// What a grade says in words.
-fn explain(model: Option<&Model>, column: &Column, spoken: &[String]) -> String {
+pub fn explain(model: Option<&Model>, column: &Column, spoken: &[String]) -> String {
     if column.language.is_some() || column.grade != Grade::Unknown {
         return column.grade.meaning().into();
     }
@@ -193,7 +194,7 @@ impl Main {
                     cx,
                 );
                 if let Some(dialog) = &mut this.dialog {
-                    dialog.more = Some(legend);
+                    dialog.more = Some(Rc::new(|_, t, _| legend(t)));
                 }
             }))
     }

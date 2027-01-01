@@ -6,6 +6,8 @@ use crate::{
     audio,
     catalog::{LanguagePlan, Model, catalog},
     download::Store,
+    machine,
+    recommend::memory_needed,
     worker::{Engine, Speeds},
 };
 use std::{
@@ -19,6 +21,10 @@ static SAMPLE: &[u8] = include_bytes!("../../../../assets/speech/jfk.wav");
 
 /// A model that needs longer than this for the sample is slow enough.
 const LONGEST_MEASUREMENT: Duration = Duration::from_secs(30);
+
+/// Memory that stays free next to a model that is only needed once, so that
+/// other apps don't have to make room for it.
+const SPARE: u64 = 512 << 20;
 
 pub struct LocalEngine {
     store: Store,
@@ -193,6 +199,23 @@ impl Engine for LocalEngine {
             );
         }
         result
+    }
+
+    fn make_room(&mut self, model: &str) -> Result<(), EngineError> {
+        let model = self.find(model)?;
+        if self.loaded.as_ref().is_some_and(|(id, _)| *id == model.id) {
+            return Ok(());
+        }
+        // What it takes is only known to be free once it's gone.
+        self.loaded = None;
+        let needed = memory_needed(model) + SPARE;
+        match machine::free_ram() {
+            Some(free) if free < needed => {
+                log::warn!("{} needs {needed} bytes, {free} are free", model.id);
+                Err(EngineError::OutOfMemory)
+            }
+            _ => Ok(()),
+        }
     }
 
     fn unload(&mut self) {

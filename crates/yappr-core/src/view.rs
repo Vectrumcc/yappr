@@ -14,7 +14,7 @@ use crate::{
     worker::Problem,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// A short line in the overlay.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,6 +31,58 @@ pub enum Notice {
     /// It's there because the user wants it there.
     OnClipboard,
     Microphone,
+}
+
+/// How trying an entry again with another model goes. Two texts to choose from
+/// are in the history instead.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Attempt {
+    Working {
+        model: String,
+    },
+    /// It wrote what was there already.
+    Same {
+        model: String,
+    },
+    Failed {
+        model: String,
+        why: Trouble,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Trouble {
+    NoRecording,
+    /// The model was deleted.
+    ModelGone,
+    OutOfMemory,
+    /// It heard nobody speak.
+    Silent,
+    Failed,
+    NotSaved,
+}
+
+impl Attempt {
+    /// "Whisper Large wrote the same text"
+    pub fn explain(&self) -> String {
+        match self {
+            Self::Working { model } => format!("{} is writing", model_name(model)),
+            Self::Same { model } => format!("{} wrote the same text", model_name(model)),
+            Self::Failed { model, why } => {
+                let name = model_name(model);
+                match why {
+                    Trouble::NoRecording => "The recording is gone".into(),
+                    Trouble::ModelGone => format!("{name} isn’t installed any more"),
+                    Trouble::OutOfMemory => format!(
+                        "There isn’t enough free memory for {name}. Close other apps or pick a smaller model"
+                    ),
+                    Trouble::Silent => format!("{name} heard nobody speak"),
+                    Trouble::Failed => format!("{name} couldn’t transcribe this recording"),
+                    Trouble::NotSaved => "The new text couldn’t be saved".into(),
+                }
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -141,6 +193,8 @@ pub struct View {
     pub history: u64,
     /// Entries being transcribed again.
     pub retrying: HashSet<i64>,
+    /// The same with a model picked for it, and how that went.
+    pub attempts: HashMap<i64, Attempt>,
     pub keys: Keys,
     /// Counts up when someone asks for the window.
     pub show: u64,
@@ -216,6 +270,12 @@ impl View {
             && self
                 .chosen()
                 .is_some_and(|r| !matches!(r.link, Link::Connected | Link::Connecting))
+    }
+
+    /// Whether an entry is being transcribed again, in one way or the other.
+    pub fn is_trying(&self, entry: i64) -> bool {
+        self.retrying.contains(&entry)
+            || matches!(self.attempts.get(&entry), Some(Attempt::Working { .. }))
     }
 
     pub fn download(&self, model: &str) -> Option<&Download> {

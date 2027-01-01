@@ -1,6 +1,7 @@
 //! The process in the background. One thread owns every decision; slow work
 //! happens on others, which report back through the same queue.
 
+mod attempt;
 mod gnome;
 mod handy;
 mod updates;
@@ -117,6 +118,20 @@ pub enum Do {
     RetryAndInsert {
         entry: i64,
     },
+    /// Transcribes any entry's recording with a model just for it. The text
+    /// waits next to the entry's until [`Do::Settle`].
+    Attempt {
+        entry: i64,
+        model: String,
+    },
+    /// Cancels that, or forgets how it went.
+    EndAttempt {
+        entry: i64,
+    },
+    Settle {
+        entry: i64,
+        take_new: bool,
+    },
     /// Listens without recording, for the moving dots.
     Listen(bool),
     /// Keeps the text in the window instead of typing it.
@@ -158,6 +173,7 @@ enum Event {
     Answered {
         id: Id,
         local: bool,
+        model: Option<String>,
         answer: Answer,
     },
     Inserted {
@@ -167,7 +183,13 @@ enum Event {
     Retried {
         entry: i64,
         local: bool,
+        model: Option<String>,
         answer: Answer,
+    },
+    Attempted {
+        entry: i64,
+        number: u64,
+        answer: Option<Answer>,
     },
     Progress {
         model: String,
@@ -318,6 +340,7 @@ impl App {
             sharing_problem: None,
             history: 0,
             retrying: HashSet::new(),
+            attempts: HashMap::new(),
             keys: Keys::default(),
             show: 0,
             tried: None,
@@ -347,6 +370,7 @@ impl App {
             dictation: Dictation::new(),
             jobs: HashMap::new(),
             again: None,
+            attempts: attempt::Attempts::default(),
             keeper,
             saving: 0,
             microphone,
@@ -594,6 +618,8 @@ struct Current {
     entry: Option<i64>,
     /// The history has the text, or is about to.
     kept: bool,
+    /// What wrote the text, if it's known.
+    model: Option<String>,
 }
 
 impl Current {
@@ -602,6 +628,7 @@ impl Current {
             created: self.started,
             pcm: self.recording.pcm(),
             entry: self.entry,
+            model: self.model.clone(),
         }
     }
 
@@ -651,6 +678,7 @@ struct Hub {
     jobs: HashMap<Id, Current>,
     /// The entry the next `Input::Again` is about.
     again: Option<i64>,
+    attempts: attempt::Attempts,
     keeper: Sender<Order>,
     /// How many dictations are being written to the history.
     saving: usize,
@@ -852,13 +880,24 @@ impl Hub {
             Event::MicrophoneLost(id) => self.input(Input::MicrophoneFailed(id)),
             Event::Captured(id) => self.captured(id),
             Event::Kept(news) => self.kept(news),
-            Event::Answered { id, local, answer } => self.answered(id, local, answer),
+            Event::Answered {
+                id,
+                local,
+                model,
+                answer,
+            } => self.answered(id, local, model, answer),
             Event::Inserted { id, outcome } => self.inserted(id, outcome),
             Event::Retried {
                 entry,
                 local,
+                model,
                 answer,
-            } => self.retried(entry, local, answer),
+            } => self.retried(entry, local, model, answer),
+            Event::Attempted {
+                entry,
+                number,
+                answer,
+            } => self.attempt_answered(entry, number, answer),
             Event::Progress { model, have } => self.progress(&model, have),
             Event::Downloaded { model, result } => self.downloaded(&model, result),
             Event::Machine(machine) => self.view.machine = Some(machine),
@@ -941,7 +980,15 @@ impl Hub {
                 self.trying = on;
                 self.view.tried = None;
             }
-            Do::HistoryChanged => self.view.history += 1,
+            Do::Attempt { entry, model } => self.attempt(entry, model),
+            Do::EndAttempt { entry } => self.end_attempt(entry),
+            Do::Settle { entry, take_new } => {
+                let _ = self.keeper.send(Order::Settle { entry, take_new });
+            }
+            Do::HistoryChanged => {
+                self.view.history += 1;
+                self.look_for_attempts();
+            }
             Do::Autostart(on) => {
                 self.view.autostart = on;
                 let events = self.events.clone();
@@ -977,6 +1024,7 @@ impl Hub {
     fn quit(&mut self) {
         let _ = self.microphone.send(Hear::Stop { id: None });
         self.jobs.values().for_each(|j| j.cancel.cancel());
+        self.attempts.cancel_all();
         self.stops.values().for_each(Stop::stop);
         self.stop_taking_over();
         // Nothing can be done about it once the program is gone.
@@ -1155,6 +1203,7 @@ impl Hub {
             early: None,
             entry,
             kept: false,
+            model: None,
         };
         self.request(id, &job, local);
         self.jobs.insert(id, job);
@@ -1162,12 +1211,18 @@ impl Hub {
 
     fn request(&self, id: Id, job: &Current, local: bool) {
         let events = self.events.clone();
+        let model = self.model_of(local);
         let request = Request {
             recording: job.recording.clone(),
             languages: self.view.settings.listen_for(),
             cancel: job.cancel.clone(),
             answer: Box::new(move |answer| {
-                let _ = events.send(Event::Answered { id, local, answer });
+                let _ = events.send(Event::Answered {
+                    id,
+                    local,
+                    model,
+                    answer,
+                });
             }),
         };
         self.transcriber(local).transcribe(request);
@@ -1181,7 +1236,22 @@ impl Hub {
         }
     }
 
-    fn answered(&mut self, id: Id, local: bool, answer: Answer) {
+    /// The model that writes texts right now, here or on the other computer.
+    fn model_of(&self, local: bool) -> Option<String> {
+        match self.view.chosen() {
+            Some(remote) if !local => remote.status.model.clone(),
+            _ => self.view.settings.model.clone(),
+        }
+    }
+
+    /// The model asked for, unless someone chose another one before the
+    /// answer came. Then nobody knows.
+    fn writer(&self, local: bool, asked: Option<String>) -> Option<String> {
+        asked.filter(|m| self.model_of(local).as_ref() == Some(m))
+    }
+
+    fn answered(&mut self, id: Id, local: bool, model: Option<String>, answer: Answer) {
+        let model = self.writer(local, model);
         let noun = self.view.noun();
         let remote = self.view.chosen().map(|r| r.about.name.clone());
         let can_step_in = self.can_step_in();
@@ -1196,6 +1266,7 @@ impl Hub {
         // would be gone.
         let end = match answer {
             Ok(text) => {
+                job.model = model;
                 let text = text.map(|t| vocab::apply(&self.view.settings.vocabulary, &t).text);
                 Input::Transcribed { id, text }
             }
@@ -1272,6 +1343,7 @@ impl Hub {
                 entry,
                 text: String::new(),
                 keep: false,
+                model: None,
             },
         });
     }
@@ -1284,8 +1356,19 @@ impl Hub {
 
     fn kept(&mut self, news: News) {
         self.view.history += 1;
-        let News::Saved { entry, reason } = news else {
-            return;
+        let (entry, reason) = match news {
+            News::Saved { entry, reason } => (entry, reason),
+            News::Changed => return,
+            News::Attempted {
+                entry,
+                number,
+                result,
+            } => return self.attempt_saved(entry, number, result),
+            News::Gone(entries) => {
+                return entries
+                    .into_iter()
+                    .for_each(|entry| self.end_attempt(entry));
+            }
         };
         self.saving = self.saving.saturating_sub(1);
         if let Some(reason) = reason {
@@ -1371,9 +1454,12 @@ impl Hub {
     // --- Trying again from the history ---
 
     fn retry(&mut self, entry: i64, here: bool) {
-        if !self.view.retrying.insert(entry) {
+        if self.view.is_trying(entry) {
             return;
         }
+        self.view.retrying.insert(entry);
+        // Whatever another model said about it is old news.
+        self.view.attempts.remove(&entry);
         let local = here || self.view.chosen().is_none() || self.view.is_stepping_in();
         self.request_retry(entry, local);
     }
@@ -1390,6 +1476,7 @@ impl Hub {
             }
         };
         let events = self.events.clone();
+        let model = self.model_of(local);
         self.transcriber(local).transcribe(Request {
             recording: Recording::complete(pcm),
             languages: self.view.settings.listen_for(),
@@ -1398,13 +1485,15 @@ impl Hub {
                 let _ = events.send(Event::Retried {
                     entry,
                     local,
+                    model,
                     answer,
                 });
             }),
         });
     }
 
-    fn retried(&mut self, entry: i64, local: bool, answer: Answer) {
+    fn retried(&mut self, entry: i64, local: bool, model: Option<String>, answer: Answer) {
+        let model = self.writer(local, model);
         if let Err(problem) = &answer
             && !local
             && self.can_step_in()
@@ -1424,6 +1513,7 @@ impl Hub {
                         entry,
                         text,
                         keep: self.view.settings.dictation.keep_history,
+                        model,
                     },
                     None => problem("nobody spoke".into()),
                 }
@@ -1613,6 +1703,7 @@ impl Hub {
         self.store
             .delete(model)
             .with_context(|| format!("{} can't be deleted", model.name))?;
+        self.model_is_gone(id);
         self.list_models();
         if self.view.settings.model.as_deref() == Some(id) {
             let next = self.view.installed.first().cloned();

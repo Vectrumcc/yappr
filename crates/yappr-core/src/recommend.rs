@@ -5,7 +5,7 @@ use crate::languages;
 pub use yappr_link::protocol::Machine;
 
 /// Working memory on top of the file itself.
-fn memory_needed(model: &Model) -> u64 {
+pub(crate) fn memory_needed(model: &Model) -> u64 {
     model.file().size / 4 * 5 + (400 << 20)
 }
 
