@@ -333,6 +333,67 @@ They are in the git history before 1.0. `data/` is untouched.
 - Releases are drafts at first, so that you can try them before anyone gets
   them.
 
+## Updates of the phone app
+
+- **The APK has a second signature, with the desktop's minisign key.** Android's own
+  only says that someone with the Android key made it. This one is checked before
+  Android reads the file at all, names the version, and needs another key. It is made
+  on a machine of its own, so none ever has both keys.
+- **Versions without that signature aren't offered.** Those up to 1.4.0 have none, and
+  the APK joins a release later than the rest, after its signature. The app looks at
+  the last ten releases and takes the highest finished version that has both.
+- **It asks for the list of releases, not for the newest one,** which may have no APK
+  yet. It asks once a day, only while the app is open and set up. When it asks next is
+  written down before it does, so a crash doesn't make it ask again. If there was no
+  network, it tries again in an hour. If GitHub has had enough of an address, that
+  isn't a problem worth showing, and the next try is a day later.
+- **What's new** are the sentences in bold that begin a paragraph of the release's
+  text. If there are none, it's what was merged, or else the first sentence.
+- **Android asks before every update,** although newer versions would let an app
+  update itself without that. That way nothing is ever replaced without a tap.
+- **The app explains the permission, and Android asks for it.** Sending people to the
+  settings first was worse: every Android has other words there, and in 17 the usual
+  answer, "Ask every time", would have looked like a no. Whoever says no keeps the
+  downloaded file and the old way, by hand.
+- **Older Androids don't always answer.** Android 8 says nothing if someone doesn't
+  allow it, so the app takes it as a no once it has been in front again for a moment
+  and nothing has moved. Android 11 ends the app whenever that permission changes.
+  Nothing is lost by that: its question stays, and so does the downloaded file.
+- **The checked bytes are the ones Android gets.** The file is in a folder that only
+  Yappr can read. It's copied from there into Android's own storage and counted once
+  more on the way. Package, version, number and key are compared with the installed
+  app before. Another key is refused even if Android would accept it as a successor.
+- **It waits for a dictation,** also one in the keyboard or the bubble, because Android
+  ends the app to replace it. If the app isn't on the screen any more, nothing opens
+  in front of something else. The file waits for the next tap.
+- A download that broke off starts again. It is about 35 MB, and there is less to go
+  wrong.
+- **Google wants to know who makes an app** from 2027 on, also outside its store. On
+  phones with Google's services, an app nobody registered then can't be installed or
+  updated without a long way through the settings. The app has words for it, but only
+  the owner can register, see [releasing.md](releasing.md).
+
+### What F-Droid would still need
+
+As of December 2026, from its [inclusion policy](https://f-droid.org/docs/Inclusion_Policy/)
+and [anti-features](https://f-droid.org/docs/Anti-Features/):
+
+- **Another QR reader.** ML Kit isn't free software, and nothing like it may be in the
+  app, also not through `tauri-plugin-barcode-scanner`.
+- **No updates past F-Droid.** It only accepts them if people agree first and are told
+  that they go around its checks, and it counts even looking for them without asking
+  as tracking. `YAPPR_WITHOUT_UPDATES=1` builds the app without all of it: no code, no
+  permission, no switch. The same goes for any other store.
+- **A build on its machines,** from the source of a tag. Everything in it has to be
+  free: Rust, Bun and what `bun install` fetches, the NDK, and `dots.wasm`, which is
+  made during the build. No file made elsewhere may be in the repository or fetched,
+  except from the repositories F-Droid trusts.
+- **A decision about the key.** F-Droid signs with its own. An app from there can't
+  replace one from GitHub, or the other way round, without losing its history. Only a
+  build that comes out the same bit for bit may keep the project's signature.
+- A description, pictures and a list of changes in the repository, in the form that
+  F-Droid reads, and a request to add the app.
+
 ## Looks
 
 - **Dots are drawn as shapes, not as small boxes.** GPUI moves boxes to whole

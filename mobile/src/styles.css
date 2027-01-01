@@ -600,6 +600,29 @@ textarea.input {
   flex: 1 1 0;
   min-width: 0;
 }
+.card .bar {
+  display: block;
+  width: 100%;
+  height: 8px;
+  margin: 8px 0 6px;
+  border-radius: 4px;
+  background: var(--selected);
+  overflow: hidden;
+}
+.card .bar i {
+  display: block;
+  height: 100%;
+  border-radius: 4px;
+  background: var(--live);
+  transition: width 200ms;
+}
+.card .below:has(.bar) {
+  align-self: stretch;
+}
+.news {
+  display: grid;
+  gap: 4px;
+}
 .version {
   padding: 28px 0 8px;
   text-align: center;

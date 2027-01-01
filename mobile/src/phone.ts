@@ -43,6 +43,8 @@ export interface Settings {
   keep_history: boolean;
   to_computer: boolean;
   setup_done: boolean;
+  /** Looks for new versions of the app. */
+  updates: boolean;
   keyboard: Keyboard;
 }
 
@@ -130,6 +132,54 @@ export const useSnapshot = (): Snapshot | null => {
     return () => void stop.then((f) => f());
   }, []);
   return snapshot;
+};
+
+export type UpdateProblem =
+  | "offline"
+  | "busy"
+  | "gone"
+  | "space"
+  | "storage"
+  | "damaged"
+  | "not-genuine"
+  | "wrong-app"
+  | "other-key"
+  | "too-old"
+  | "blocked"
+  | "unverified"
+  | "android";
+
+export interface Update {
+  /** A newer version, in a few words. */
+  offer: { version: string; news: string[]; size: number } | null;
+  /** It is on the phone already. */
+  downloaded: boolean;
+  /** Someone doesn't want to hear about it now. */
+  later: boolean;
+  step: {
+    at: "downloading" | "checking" | "waiting" | "installing";
+    percent?: number;
+  } | null;
+  problem: UpdateProblem | null;
+  /** This version is new here, and nobody has seen that yet. */
+  updated: { version: string; news: string[] } | null;
+}
+
+export const updateLater = () => invoke<void>("update_later");
+export const updateSeen = () => invoke<void>("update_seen");
+
+/** Null if something else updates the app. */
+export const useUpdate = (): Update | null => {
+  const [update, setUpdate] = useState<Update | null>(null);
+  useEffect(() => {
+    const read = () => void invoke<Update | null>("update").then(setUpdate);
+    const stop = listen<Event>("phone", ({ payload }) => {
+      if (payload.type === "update") read();
+    });
+    void stop.then(read);
+    return () => void stop.then((f) => f());
+  }, []);
+  return update;
 };
 
 /** What `command` answers, again after each event of this type. */

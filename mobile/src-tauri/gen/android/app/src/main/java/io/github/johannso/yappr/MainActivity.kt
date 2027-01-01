@@ -33,6 +33,7 @@ class MainActivity : TauriActivity() {
     enableEdgeToEdge()
     // Before the screens, so that they find everything ready.
     Phone.open(this)
+    Updates.open(this)
     dictation = Dictation(this, Phone.Place.APP, ::render, ::say) { text ->
       // There is no cursor here.
       Phone.copy(text)
@@ -73,6 +74,7 @@ class MainActivity : TauriActivity() {
     // The page only ever loads the app's own bundled files.
     webView.addJavascriptInterface(SetupBridge(), "YapprSetup")
     webView.addJavascriptInterface(DictationBridge(), "YapprDictation")
+    Updates.bridge?.let { webView.addJavascriptInterface(it, "YapprUpdates") }
     page = webView
   }
 

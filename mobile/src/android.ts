@@ -36,13 +36,24 @@ interface DictationBridge {
   feel(): void;
 }
 
+/** From Updates.kt. Missing if something else updates the app. */
+interface UpdatesBridge {
+  /** Whether Android lets Yappr hand it apps, or asks about that first. */
+  allowed(): boolean;
+  /** Downloads the new version if it isn't here yet, and lets Android ask. */
+  install(): void;
+  cancel(): void;
+}
+
 const bridges = window as unknown as {
   YapprSetup?: SetupBridge;
   YapprDictation?: DictationBridge;
+  YapprUpdates?: UpdatesBridge;
 };
 
 export const setup = bridges.YapprSetup;
 export const dictation = bridges.YapprDictation;
+export const updates = bridges.YapprUpdates;
 
 const makeRoom = (pixels: number) =>
   document.documentElement.style.setProperty("--bottom", `${pixels}px`);

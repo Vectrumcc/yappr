@@ -42,7 +42,7 @@ fn place(number: jint) -> Place {
     }
 }
 
-fn text(env: &mut JNIEnv, string: &JString) -> Option<String> {
+pub(crate) fn text(env: &mut JNIEnv, string: &JString) -> Option<String> {
     env.get_string(string).ok().map(String::from)
 }
 
@@ -271,7 +271,7 @@ fn typing() -> Option<&'static Typing> {
     TYPING.get()
 }
 
-fn json(env: &JNIEnv, value: Option<impl serde::Serialize>) -> jstring {
+pub(crate) fn json(env: &JNIEnv, value: Option<impl serde::Serialize>) -> jstring {
     string(env, value.and_then(|v| serde_json::to_string(&v).ok()))
 }
 

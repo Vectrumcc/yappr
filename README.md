@@ -400,8 +400,14 @@ or by holding a word you just typed. Only these are shared. Your computers spell
 them right when you speak, and the phone knows those of your computers.
 
 If no computer is on, the recording stays in the phone's History with "Try
-again". Away from home it works through a VPN. The app doesn't update itself:
-install the new APK over the old one.
+again". Away from home it works through a VPN.
+
+**New versions** show up in the app, with what's new. It asks GitHub once a day and
+sends nothing about you. One tap on "Update" downloads the version, and Android asks
+whether to install it. The first time, Android also asks whether Yappr may install
+apps. Your history, settings and computers stay, and so do the keyboard and the
+bubble. You can turn it off in the Settings of the app, or install the new APK over the
+old one yourself. If your app is 1.4.0 or older, do that once.
 
 ## Updates
 
@@ -414,7 +420,8 @@ A package or an AppImage doesn't update itself. Get the new one from the
 [releases](https://github.com/johannSo/yappr/releases). Install the package over
 the old one, or start the new AppImage once.
 
-Only updates signed with this project's key are installed.
+Only updates signed with this project's key are installed. The phone has
+[its own way](#using-your-phone) to a new version.
 [docs/releasing.md](docs/releasing.md) explains how that works.
 
 ## Coming from the old Yappr

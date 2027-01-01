@@ -4,6 +4,7 @@ import { useRef } from "react";
 import { dictation, usePhase, useStatus } from "../android";
 import { Dots } from "../Dots";
 import { Button, Card, Icon, Page, Section } from "../parts";
+import { UpdateCard } from "../Update";
 import {
   changeSettings,
   choose,
@@ -196,6 +197,8 @@ export const Dictation = ({
           phone.
         </Card>
       )}
+
+      <UpdateCard quiet={link !== "phone-too-old"} />
 
       {today.length > 0 && (
         <>

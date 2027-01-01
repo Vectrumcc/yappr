@@ -1,9 +1,9 @@
 # Releasing a version
 
 GitHub builds the archive and the packages when you push a version tag, and
-signs the archive. Yappr only installs archives signed with your key, so you
-have to make one first. Until then it doesn't look for updates at all, and the
-release workflow stops before it builds anything.
+signs the archive and the phone app. Yappr only installs what is signed with
+your key, so you have to make one first. Until then it doesn't look for updates
+at all, and the release workflow stops before it builds anything.
 
 ## Once: make the key
 
@@ -52,7 +52,22 @@ base64 -w0 yappr-android.jks
 
 Keep the file and the password somewhere safe, outside this repository. If you
 lose them, everyone has to uninstall the app and loses its history before they
-can install a new version.
+can install a new version. A new key can't follow this one: phones refuse it.
+
+The phone app also needs the signature of the first key, `MINISIGN_KEY`, to update
+itself. So both have to be there.
+
+## Once: tell Google who you are
+
+From 2027 on, phones with Google's services only install apps whose maker is
+registered, also from outside its store. Without it, people could neither install nor
+update Yappr, except through a hidden setting with a day of waiting. Before that
+reaches the phones, [register](https://developer.android.com/developer-verification)
+the app ID `io.github.johannso.yappr` and the fingerprint of your Android key:
+
+```bash
+keytool -list -v -keystore yappr-android.jks -alias yappr
+```
 
 ## Each time
 
@@ -71,8 +86,10 @@ can install a new version.
    `yappr-1.1.0-x86_64-linux.tar.gz`, its `.minisig`, a package each for
    Ubuntu, Fedora and Arch, and an AppImage. All of them but the archive were
    started on a fresh system of every kind by then.
-4. Try the archive, then publish the draft. Only then do installed copies see
-   it.
+4. Write what's new into the draft. The phone app shows the first four sentences in
+   **bold** that begin a paragraph, so write them for the people who use it.
+5. Try the archive and the APK, then publish the draft. Only then do installed copies
+   see it.
 
 To add packages to a version that is out already, start the workflow by hand. It
 only adds what the release doesn't have yet. To replace a file, delete it from
@@ -86,12 +103,16 @@ A version that isn't finished, such as `1.1.0-beta.1`, is never offered as an
 update.
 
 `.github/workflows/android.yml` builds and signs the phone app for the same tag
-and adds `yappr-1.1.0-android.apk` to the draft. For a version that is out
-already:
+and adds `yappr-1.1.0-android.apk` and its `.minisig` to the draft. Phones only see
+versions that have both. If you publish before they are there, phones hear of it once
+they are. For a version that is out already:
 
 ```bash
 gh workflow run android.yml -f tag=v1.1.0
 ```
+
+It never replaces an APK. If one is broken, a new version is better, because phones
+that have it already don't take the same number twice.
 
 ## The packages and the AppImage
 
@@ -112,6 +133,10 @@ directory, and why.
   old archive can't pass as a new one.
 - The version has to be newer than the one running.
 - The new program has to start and say its version before anything changes.
+
+The phone app checks the same, only that the signed comment has to name `android`. In
+place of the last point, the APK has to be the same app with a higher number and the
+same Android key as the installed one.
 
 A paired computer that asks another one to update sends only a version number.
 The other one downloads and checks everything itself.
