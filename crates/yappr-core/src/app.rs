@@ -8,13 +8,14 @@ mod updates;
 use crate::{
     catalog::{LanguagePlan, catalog},
     clock::ago,
-    dictation::{Action, Id, Input, Machine as Dictation},
+    dictation::{Action, Id, Input, Machine as Dictation, SHORTEST},
     download::{self, DownloadError, Stop, Store},
     engine::{CancelToken, LocalEngine, Processor},
     handy::{Found, Outcome as FromHandy, Places},
-    history::History,
+    history::{self, History},
     insert::{Environment, Inserter, Outcome, Way},
     ipc::{self, Command},
+    keeper::{self, News, Order, Said},
     machine,
     media::{Media, Players},
     net::{
@@ -33,12 +34,13 @@ use crate::{
     update::Updater,
     view::{self, Keys, Notice, View, explain},
     vocab,
-    worker::{Answer, Engine, Job, Problem, Request, Speeds, Transcriber, Worker},
+    worker::{Answer, Engines, Job, Problem, Request, Speeds, Transcriber, Worker},
 };
 use anyhow::{Context, Result};
 use semver::Version;
 use std::{
     collections::{HashMap, HashSet},
+    panic::{AssertUnwindSafe, catch_unwind},
     sync::{
         Arc, Mutex, MutexGuard, PoisonError, RwLock, Weak,
         mpsc::{Receiver, RecvTimeoutError, Sender, channel},
@@ -56,7 +58,7 @@ pub struct Parts {
     pub inserter: Box<dyn Inserter>,
     pub players: Box<dyn Players>,
     /// `None` is the real speech engine.
-    pub engine: Option<Box<dyn Engine>>,
+    pub engine: Option<Engines>,
     pub model_host: String,
     /// `None` if something else takes care of new versions.
     pub updater: Option<Updater>,
@@ -152,6 +154,7 @@ enum Event {
     Command(Command, ipc::Answer),
     MicrophoneLost(Id),
     Captured(Id),
+    Kept(News),
     Answered {
         id: Id,
         local: bool,
@@ -234,7 +237,11 @@ impl App {
             }
             Origin::Loaded | Origin::New => {}
         }
-        let history = Arc::new(Mutex::new(History::open(&parts.paths)?));
+        let history = History::open_or_away(&parts.paths)?;
+        if !history.is_away() {
+            keeper::pick_up(&history, &parts.paths, &[]);
+        }
+        let history = Arc::new(Mutex::new(history));
         let identity_dir = parts.paths.identity();
         let identity = Arc::new(Identity::load_or_create(&identity_dir)?);
         let clients = Arc::new(Clients::load(&identity_dir)?);
@@ -272,13 +279,30 @@ impl App {
         let real = parts.engine.is_none();
         let engine = parts.engine.unwrap_or_else(|| {
             let cache = parts.paths.data.join("vad");
-            Box::new(LocalEngine::new(store.clone(), cache, speeds.clone()))
+            let (store, speeds) = (store.clone(), speeds.clone());
+            Box::new(move |stuck| {
+                let engine = LocalEngine::new(store.clone(), cache.clone(), speeds.clone());
+                Box::new(if stuck > 0 {
+                    engine.without_gpu()
+                } else {
+                    engine
+                })
+            })
         });
         let unload = unload_after(&settings);
         let worker = Worker::start(engine, settings.model.clone(), unload);
 
         let levels = Levels::default();
-        let microphone = microphone_thread(parts.microphone, levels.clone(), events.clone());
+        let tell = events.clone();
+        let keeper = keeper::start(history.clone(), &parts.paths, move |news| {
+            let _ = tell.send(Event::Kept(news));
+        });
+        let microphone = microphone_thread(
+            parts.microphone,
+            levels.clone(),
+            events.clone(),
+            keeper.clone(),
+        );
         let inserter = insert_thread(parts.inserter, events.clone());
         let media = Media::start(parts.players);
 
@@ -323,6 +347,8 @@ impl App {
             dictation: Dictation::new(),
             jobs: HashMap::new(),
             again: None,
+            keeper,
+            saving: 0,
             microphone,
             inserter,
             media,
@@ -428,6 +454,7 @@ fn microphone_thread(
     mut microphone: Box<dyn Microphone>,
     levels: Levels,
     events: Sender<Event>,
+    keeper: Sender<Order>,
 ) -> Sender<Hear> {
     let (tx, rx) = channel();
     let run = move || {
@@ -440,16 +467,17 @@ fn microphone_thread(
                 } => {
                     levels.clear();
                     let (meter, lost) = (levels.clone(), events.clone());
-                    let result = microphone.start(
-                        device.as_deref(),
-                        Box::new(move |pcm| {
-                            meter.push(pcm);
-                            recording.push(pcm);
-                        }),
-                        Box::new(move || {
-                            let _ = lost.send(Event::MicrophoneLost(id));
-                        }),
-                    );
+                    let keeper = keeper.clone();
+                    let hear = Box::new(move |pcm: &[f32]| {
+                        meter.push(pcm);
+                        recording.push(pcm);
+                        let pcm = pcm.to_vec();
+                        let _ = keeper.send(Order::Heard { id, pcm });
+                    });
+                    let lost = Box::new(move || {
+                        let _ = lost.send(Event::MicrophoneLost(id));
+                    });
+                    let result = guarded(|| microphone.start(device.as_deref(), hear, lost));
                     if let Err(e) = result {
                         log::warn!("the microphone can't be opened: {e:#}");
                         let _ = events.send(Event::MicrophoneLost(id));
@@ -459,12 +487,20 @@ fn microphone_thread(
                     levels.clear();
                     let meter = levels.clone();
                     let hear = Box::new(move |pcm: &[f32]| meter.push(pcm));
-                    if let Err(e) = microphone.start(device.as_deref(), hear, Box::new(|| {})) {
+                    let lost = Box::new(|| {});
+                    let result = guarded(|| microphone.start(device.as_deref(), hear, lost));
+                    if let Err(e) = result {
                         log::warn!("the microphone can't be opened: {e:#}");
                     }
                 }
                 Hear::Stop { id } => {
-                    microphone.stop();
+                    let stopped = guarded(|| {
+                        microphone.stop();
+                        Ok(())
+                    });
+                    if let Err(e) = stopped {
+                        log::warn!("the microphone can't be closed: {e:#}");
+                    }
                     if let Some(id) = id {
                         let _ = events.send(Event::Captured(id));
                     }
@@ -492,18 +528,30 @@ enum Put {
     Desktop(Environment),
 }
 
+/// A crash is only an error. Otherwise it would end the thread that others
+/// wait for.
+fn guarded<T>(f: impl FnOnce() -> Result<T>) -> Result<T> {
+    catch_unwind(AssertUnwindSafe(f)).unwrap_or_else(|_| Err(anyhow::anyhow!("it crashed")))
+}
+
 fn insert_thread(mut inserter: Box<dyn Inserter>, events: Sender<Event>) -> Sender<Put> {
     let (tx, rx) = channel();
+    let insert = move |inserter: &mut dyn Inserter, text: &str, way: &Way| {
+        guarded(|| Ok(inserter.insert(text, way))).unwrap_or_else(|e| {
+            log::error!("the text can't be inserted: {e:#}");
+            Outcome::Failed
+        })
+    };
     spawn("insert", move || {
         for order in rx {
             match order {
                 Put::Text { id, text, way } => {
-                    let outcome = inserter.insert(&text, &way);
+                    let outcome = insert(&mut *inserter, &text, &way);
                     let _ = events.send(Event::Inserted { id, outcome });
                 }
                 Put::FromPhone { text, way, answer } => {
                     let outcome = if inserter.is_locked() == Some(false) {
-                        match inserter.insert(&text, &way) {
+                        match insert(&mut *inserter, &text, &way) {
                             Outcome::Inserted => Inserted::Typed,
                             Outcome::OnClipboard | Outcome::Copied => Inserted::Copied,
                             Outcome::Failed => Inserted::Failed,
@@ -534,11 +582,33 @@ struct Current {
     cancel: CancelToken,
     started: i64,
     limit: Option<Instant>,
+    since: Instant,
+    /// How long it lasted, while the microphone is closing.
+    lasted: Option<Duration>,
     /// Transcribed on this computer.
     local: bool,
     problem: Option<String>,
+    /// How it ended, if that is certain before the recording is complete.
+    early: Option<Input>,
     /// The entry this came from, when trying again.
     entry: Option<i64>,
+    /// The history has the text, or is about to.
+    kept: bool,
+}
+
+impl Current {
+    fn said(&self) -> Said {
+        Said {
+            created: self.started,
+            pcm: self.recording.pcm(),
+            entry: self.entry,
+        }
+    }
+
+    /// When to stop waiting for the microphone.
+    fn closed_by(&self) -> Option<Instant> {
+        Some(self.since + self.lasted? + CLOSING)
+    }
 }
 
 /// Lets clients use this computer.
@@ -581,6 +651,9 @@ struct Hub {
     jobs: HashMap<Id, Current>,
     /// The entry the next `Input::Again` is about.
     again: Option<i64>,
+    keeper: Sender<Order>,
+    /// How many dictations are being written to the history.
+    saving: usize,
     microphone: Sender<Hear>,
     inserter: Sender<Put>,
     media: Media,
@@ -621,6 +694,11 @@ struct Hub {
 const NOTICE: Duration = Duration::from_secs(4);
 /// Long enough to reach for the mouse.
 const NOTICE_WITH_BUTTON: Duration = Duration::from_secs(8);
+/// Opening and closing a microphone gives up earlier than this by itself.
+const CLOSING: Duration = Duration::from_secs(25);
+/// Whoever holds the key this long said something. Some microphones need a
+/// second to wake up.
+const NOT_A_TAP: Duration = Duration::from_millis(1500);
 
 impl Hub {
     fn begin(&mut self) {
@@ -682,7 +760,8 @@ impl Hub {
     fn next_deadline(&self) -> Option<Instant> {
         self.jobs
             .values()
-            .filter_map(|j| j.limit)
+            .flat_map(|j| [j.limit, j.closed_by()])
+            .flatten()
             .chain(self.notice_until)
             .chain(self.updating.next_look())
             .min()
@@ -705,12 +784,30 @@ impl Hub {
             }
             self.input(Input::LimitReached(id));
         }
+        let stuck: Vec<Id> = self
+            .jobs
+            .iter()
+            .filter(|(_, j)| j.closed_by().is_some_and(|t| t <= now))
+            .map(|(id, _)| *id)
+            .collect();
+        for id in stuck {
+            log::error!("the microphone doesn't close; going on with what it heard");
+            self.captured(id);
+        }
         self.look_at_updates();
+    }
+
+    /// A dictation isn't over before it's written down.
+    fn phase(&self) -> view::Phase {
+        match self.dictation.phase() {
+            view::Phase::Idle if self.saving > 0 => view::Phase::Inserting,
+            phase => phase,
+        }
     }
 
     /// Shows the world what changed.
     fn publish(&mut self) {
-        self.view.phase = self.dictation.phase();
+        self.view.phase = self.phase();
         {
             let mut shown = self
                 .outside
@@ -753,16 +850,8 @@ impl Hub {
             Event::Do(what) => self.act(what),
             Event::Command(command, answer) => self.command(command, answer),
             Event::MicrophoneLost(id) => self.input(Input::MicrophoneFailed(id)),
-            Event::Captured(id) => {
-                let length = self
-                    .jobs
-                    .get(&id)
-                    .map_or(Duration::ZERO, |j| j.recording.length());
-                // Not a moment earlier, or the music would be recorded.
-                self.let_play(id);
-                self.input(Input::Captured { id, length });
-                self.listen_again();
-            }
+            Event::Captured(id) => self.captured(id),
+            Event::Kept(news) => self.kept(news),
             Event::Answered { id, local, answer } => self.answered(id, local, answer),
             Event::Inserted { id, outcome } => self.inserted(id, outcome),
             Event::Retried {
@@ -959,6 +1048,8 @@ impl Hub {
                 self.last_use = Instant::now();
                 let recording = Recording::new();
                 let limit = Duration::from_secs(self.view.settings.dictation.max_seconds.into());
+                let created = now();
+                let _ = self.keeper.send(Order::Begin { id, created });
                 self.hand_over(id, recording.clone(), Some(Instant::now() + limit), None);
                 let device = self.view.settings.dictation.microphone.clone();
                 let _ = self.microphone.send(Hear::Record {
@@ -974,6 +1065,7 @@ impl Hub {
             Action::FinishRecording(id) => {
                 if let Some(job) = self.jobs.get_mut(&id) {
                     job.limit = None;
+                    job.lasted = Some(job.since.elapsed());
                 }
                 let _ = self.microphone.send(Hear::Stop { id: Some(id) });
             }
@@ -985,17 +1077,19 @@ impl Hub {
             }
             Action::Transcribe(id) => {
                 if let Some(entry) = self.again.take() {
-                    let recording = lock(&self.history).recording(entry);
-                    match recording {
+                    match self.recording(entry) {
                         Ok(pcm) => self.hand_over(id, Recording::complete(pcm), None, Some(entry)),
                         Err(e) => {
                             log::warn!("{e:#}");
+                            let reason = "The recording is gone".to_owned();
+                            self.note(Notice::Failed { entry: 0, reason }, Some(NOTICE));
                             return Some(Input::Transcribed { id, text: None });
                         }
                     }
                 }
-                if let Some(job) = self.jobs.get(&id) {
+                if let Some(job) = self.jobs.get_mut(&id) {
                     job.recording.finish();
+                    return job.early.take();
                 }
             }
             Action::CancelTranscription(id) | Action::Drop(id) => self.drop_job(id),
@@ -1024,6 +1118,7 @@ impl Hub {
             job.cancel.cancel();
             // Lets go of whoever still waits for the end.
             job.recording.finish();
+            let _ = self.keeper.send(Order::Forget(id));
         }
         if self.view.notice == Some(Notice::UsingThis) {
             self.dismiss();
@@ -1053,9 +1148,13 @@ impl Hub {
             cancel: CancelToken::new(),
             started: now(),
             limit,
+            since: Instant::now(),
+            lasted: None,
             local,
             problem: None,
+            early: None,
             entry,
+            kept: false,
         };
         self.request(id, &job, local);
         self.jobs.insert(id, job);
@@ -1093,16 +1192,15 @@ impl Hub {
             // The other computer after all, but this one is already on it.
             return;
         }
-        match answer {
+        // Also if it says that someone cancelled it: nobody did, or the job
+        // would be gone.
+        let end = match answer {
             Ok(text) => {
                 let text = text.map(|t| vocab::apply(&self.view.settings.vocabulary, &t).text);
-                self.input(Input::Transcribed { id, text });
+                Input::Transcribed { id, text }
             }
-            Err(Problem::Cancelled) => {}
             // The questions say themselves that the model is on its way.
-            Err(Problem::NoModel) if self.trying => {
-                self.input(Input::Transcribed { id, text: None });
-            }
+            Err(Problem::NoModel) if self.trying => Input::Transcribed { id, text: None },
             Err(problem) if !local && can_step_in && problem != Problem::TooLong => {
                 log::info!("the other computer can't do it ({problem:?}); doing it here");
                 job.local = true;
@@ -1110,22 +1208,51 @@ impl Hub {
                 if let Some(job) = self.jobs.get(&id) {
                     self.request(id, job, true);
                 }
+                return;
             }
             Err(problem) => {
                 let on = remote.filter(|_| !local);
                 job.problem = Some(explain(&problem, on.as_deref(), noun));
-                self.input(Input::TranscriptionFailed(id));
+                Input::TranscriptionFailed(id)
             }
+        };
+        if job.recording.is_finished() {
+            self.input(end);
+        } else {
+            // It won't be asked again, but someone is still speaking.
+            job.early = Some(end);
         }
     }
 
+    /// The microphone is closed, or never will be.
+    fn captured(&mut self, id: Id) {
+        // Not a moment earlier, or the music would be recorded.
+        self.let_play(id);
+        if let Some(job) = self.jobs.get_mut(&id) {
+            let length = job.recording.length();
+            let lasted = job.lasted.take();
+            if length < SHORTEST
+                && lasted.is_some_and(|l| l >= NOT_A_TAP)
+                && self.view.notice != Some(Notice::Microphone)
+            {
+                self.note(Notice::Microphone, Some(NOTICE));
+            }
+            self.input(Input::Captured { id, length });
+        }
+        self.listen_again();
+    }
+
     fn insert(&mut self, id: Id, text: String) -> Option<Input> {
-        let job = self.jobs.get(&id)?;
-        // Saved first: whatever happens next, the text isn't lost.
-        self.remember(job, &text);
-        self.view.history += 1;
+        let job = self.jobs.get_mut(&id)?;
+        // Without a history the recording stays until the text has arrived.
+        job.kept = self.view.settings.dictation.keep_history;
+        if job.kept {
+            let (said, text) = (job.said(), text.clone());
+            self.keep(Order::Text { id, said, text });
+        }
         if self.trying {
             self.view.tried = Some(text);
+            self.done(id);
             self.drop_job(id);
             return Some(Input::Inserted(id));
         }
@@ -1134,58 +1261,79 @@ impl Hub {
         None
     }
 
-    fn remember(&self, job: &Current, text: &str) {
-        let keep = self.view.settings.dictation.keep_history;
-        let history = lock(&self.history);
-        let result = match job.entry {
-            Some(entry) => history.resolve(entry, text, keep),
-            None => history
-                .add(job.started, &job.recording.pcm(), text, keep)
-                .map(drop),
+    /// The text is where it belongs.
+    fn done(&mut self, id: Id) {
+        let Some(job) = self.jobs.get(&id).filter(|j| !j.kept) else {
+            return;
         };
-        if let Err(e) = result {
-            log::error!("the history can't be saved: {e:#}");
+        let _ = self.keeper.send(match job.entry {
+            None => Order::Forget(id),
+            Some(entry) => Order::Resolve {
+                entry,
+                text: String::new(),
+                keep: false,
+            },
+        });
+    }
+
+    /// Has a dictation written to the history, and hears how that went.
+    fn keep(&mut self, order: Order) {
+        self.saving += 1;
+        let _ = self.keeper.send(order);
+    }
+
+    fn kept(&mut self, news: News) {
+        self.view.history += 1;
+        let News::Saved { entry, reason } = news else {
+            return;
+        };
+        self.saving = self.saving.saturating_sub(1);
+        if let Some(reason) = reason {
+            // Without an entry there is nothing to try again yet.
+            let (entry, time) = match entry {
+                Some(entry) => (entry, NOTICE_WITH_BUTTON),
+                None => (0, NOTICE),
+            };
+            self.note(Notice::Failed { entry, reason }, Some(time));
         }
+    }
+
+    /// Doesn't wait for the history, which may be locked.
+    fn recording(&self, entry: i64) -> Result<Vec<f32>> {
+        history::read_recording(&self.paths.recordings(), entry)
     }
 
     fn inserted(&mut self, id: Id, outcome: Outcome) {
         self.last_use = Instant::now();
         // The first text may have led to a question.
         self.look_at_gnome();
+        let using_this = self.view.notice == Some(Notice::UsingThis);
         match outcome {
-            Outcome::Inserted => {}
-            Outcome::OnClipboard => self.note(Notice::OnClipboard, Some(NOTICE)),
-            Outcome::Copied => self.note(Notice::Copied, Some(NOTICE)),
+            Outcome::Inserted => self.done(id),
+            Outcome::OnClipboard => {
+                self.done(id);
+                self.note(Notice::OnClipboard, Some(NOTICE));
+            }
+            Outcome::Copied => {
+                self.done(id);
+                self.note(Notice::Copied, Some(NOTICE));
+            }
             Outcome::Failed => {
-                let job = self.jobs.get(&id);
-                let entry = job.and_then(|job| {
-                    let keeps = self.view.settings.dictation.keep_history;
-                    let reason = "the text couldn’t be typed or copied";
-                    // Without a history this is the only place left for it.
-                    (!keeps)
-                        .then(|| {
-                            lock(&self.history).add_failed(
-                                job.started,
-                                &job.recording.pcm(),
-                                reason,
-                            )
-                        })
-                        .and_then(Result::ok)
-                });
-                self.view.history += 1;
                 let reason = "Couldn’t type it".to_owned();
-                self.note(
-                    Notice::Failed {
-                        entry: entry.unwrap_or(0),
+                match self.jobs.get(&id).filter(|j| !j.kept).map(Current::said) {
+                    // Without a history this is the only place left for it.
+                    Some(said) => self.keep(Order::Failed {
+                        id,
+                        said,
+                        problem: "the text couldn’t be typed or copied".into(),
                         reason,
-                    },
-                    Some(NOTICE),
-                );
+                    }),
+                    None => self.note(Notice::Failed { entry: 0, reason }, Some(NOTICE)),
+                }
             }
         }
-        let using_this = self.view.notice == Some(Notice::UsingThis);
         self.jobs.remove(&id);
-        if using_this && self.jobs.is_empty() {
+        if using_this && self.jobs.is_empty() && self.view.notice == Some(Notice::UsingThis) {
             self.dismiss();
         }
         self.input(Input::Inserted(id));
@@ -1195,29 +1343,22 @@ impl Hub {
         let Some(job) = self.jobs.remove(&id) else {
             return;
         };
+        let said = job.said();
         let problem = job.problem.unwrap_or_else(|| "something went wrong".into());
-        let result = {
-            let history = lock(&self.history);
-            match job.entry {
-                Some(entry) => history.set_problem(entry, &problem).map(|()| entry),
-                None => history.add_failed(job.started, &job.recording.pcm(), &problem),
-            }
+        let off = self
+            .view
+            .chosen()
+            .filter(|r| !job.local && !r.is_connected());
+        let reason = match off {
+            Some(remote) => format!("{} is off", capital(&remote.about.name)),
+            None => capital(&problem),
         };
-        self.view.history += 1;
-        match result {
-            Ok(entry) => {
-                let off = self
-                    .view
-                    .chosen()
-                    .filter(|r| !job.local && !r.is_connected());
-                let reason = match off {
-                    Some(remote) => format!("{} is off", capital(&remote.about.name)),
-                    None => capital(&problem),
-                };
-                self.note(Notice::Failed { entry, reason }, Some(NOTICE_WITH_BUTTON));
-            }
-            Err(e) => log::error!("the recording can't be saved: {e:#}"),
-        }
+        self.keep(Order::Failed {
+            id,
+            said,
+            problem,
+            reason,
+        });
     }
 
     fn listen_again(&mut self) {
@@ -1238,12 +1379,13 @@ impl Hub {
     }
 
     fn request_retry(&mut self, entry: i64, local: bool) {
-        let recording = lock(&self.history).recording(entry);
-        let pcm = match recording {
+        let pcm = match self.recording(entry) {
             Ok(pcm) => pcm,
             Err(e) => {
                 log::warn!("{e:#}");
                 self.view.retrying.remove(&entry);
+                let problem = "the recording is gone".to_owned();
+                let _ = self.keeper.send(Order::Problem { entry, problem });
                 return;
             }
         };
@@ -1272,32 +1414,30 @@ impl Hub {
             return;
         }
         self.view.retrying.remove(&entry);
-        let result = match answer {
+        let problem = |problem| Order::Problem { entry, problem };
+        let order = match answer {
             Ok(text) => {
                 // Someone may have been quiet. Then there is nothing to keep.
                 let text = text.map(|t| vocab::apply(&self.view.settings.vocabulary, &t).text);
                 match text {
-                    Some(text) => {
-                        let keep = self.view.settings.dictation.keep_history;
-                        lock(&self.history).resolve(entry, &text, keep)
-                    }
-                    None => lock(&self.history).set_problem(entry, "nobody spoke"),
+                    Some(text) => Order::Resolve {
+                        entry,
+                        text,
+                        keep: self.view.settings.dictation.keep_history,
+                    },
+                    None => problem("nobody spoke".into()),
                 }
             }
-            Err(problem) => {
+            Err(why) => {
                 let remote = self
                     .view
                     .chosen()
                     .filter(|_| !local)
                     .map(|r| r.about.name.clone());
-                let text = explain(&problem, remote.as_deref(), self.view.noun());
-                lock(&self.history).set_problem(entry, &text)
+                problem(explain(&why, remote.as_deref(), self.view.noun()))
             }
         };
-        if let Err(e) = result {
-            log::warn!("{e:#}");
-        }
-        self.view.history += 1;
+        let _ = self.keeper.send(order);
     }
 
     // --- Models on this computer ---
@@ -1804,7 +1944,7 @@ impl Hub {
 
     fn describe(&self) -> String {
         let v = &self.view;
-        let phase = match self.dictation.phase() {
+        let phase = match self.phase() {
             view::Phase::Idle => "ready",
             view::Phase::Recording => "recording",
             view::Phase::Transcribing => "transcribing",
