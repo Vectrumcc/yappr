@@ -334,8 +334,9 @@ mod tests {
         let folder = Temp::new();
         let mut helper = pretend(&folder, &format!("{READY}\n{LOOP}"));
         let model = fs::File::create(folder.0.join("model")).unwrap();
-        // It has nothing in it and takes no space.
-        model.set_len(1 << 50).unwrap();
+        // It has nothing in it and takes no space. Some file systems allow no
+        // more than 16 TB.
+        model.set_len(1 << 43).unwrap();
         assert_eq!(ask(&mut helper, &folder, LONG), Err(Trouble::NoMemory));
     }
 }
