@@ -12,6 +12,7 @@ mod inserting;
 mod main_window;
 mod menu;
 mod models;
+mod output;
 mod overlay;
 mod parts;
 mod picker;

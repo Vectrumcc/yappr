@@ -25,6 +25,7 @@ use crate::{
         },
         server::{Host, InsertAnswer, Server},
     },
+    output,
     paths::Paths,
     recorder::{Levels, Microphone},
     recording::Recording,
@@ -1095,7 +1096,7 @@ impl Hub {
         }
         match answer {
             Ok(text) => {
-                let text = text.map(|t| vocab::apply(&self.view.settings.vocabulary, &t).text);
+                let text = text.map(|t| output::write(&self.view.settings, &t));
                 self.input(Input::Transcribed { id, text });
             }
             Err(Problem::Cancelled) => {}
@@ -1275,7 +1276,7 @@ impl Hub {
         let result = match answer {
             Ok(text) => {
                 // Someone may have been quiet. Then there is nothing to keep.
-                let text = text.map(|t| vocab::apply(&self.view.settings.vocabulary, &t).text);
+                let text = text.map(|t| output::write(&self.view.settings, &t));
                 match text {
                     Some(text) => {
                         let keep = self.view.settings.dictation.keep_history;
@@ -1610,7 +1611,7 @@ impl Hub {
     /// isn't logged and doesn't go into the history: that's on the phone.
     fn insert_here(&mut self, text: &str, answer: InsertAnswer) {
         self.last_use = Instant::now();
-        let text = vocab::apply(&self.view.settings.vocabulary, text).text;
+        let text = output::write(&self.view.settings, text);
         let way = Way::from(&self.view.settings.dictation);
         let _ = self.inserter.send(Put::FromPhone { text, way, answer });
     }

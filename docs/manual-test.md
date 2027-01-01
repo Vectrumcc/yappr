@@ -17,6 +17,9 @@ automatic tests.
 - [ ] Dictate into a browser, a terminal and an editor, with umlauts and accents.
 - [ ] Choose each way in Settings under "Put text into apps by" and dictate into
       a browser and a terminal. The clipboard is the old one afterwards.
+- [ ] Under "How text comes out", turn on everything and dictate twice in a row into
+      a browser, a terminal and an editor. There is one space between the texts.
+      Say "um" and "ähm" with your real model: they are gone.
 - [ ] While you speak, the pill is visible and the app underneath keeps the
       keyboard.
 - [ ] Unplug a USB microphone while speaking. What you said before arrives.
