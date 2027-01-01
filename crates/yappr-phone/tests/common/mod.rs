@@ -20,7 +20,8 @@ use yappr_core::{
     },
     worker::{Job, Worker, fake::Fixed},
 };
-use yappr_phone::{Event, Phone};
+use yappr_engine::catalog::catalog;
+use yappr_phone::{Event, Phone, own};
 
 pub struct Desk {
     worker: Worker,
@@ -141,7 +142,40 @@ pub fn folder() -> PathBuf {
 }
 
 pub fn listening(dir: &Path) -> (Phone, Events) {
-    let phone = Phone::open(&dir.join("phone"), "Pixel").unwrap();
+    watched(Phone::open(&dir.join("phone"), "Pixel").unwrap())
+}
+
+/// A phone that can have a model of its own, which always hears `words`. The
+/// last one is what its engine did.
+pub fn with_engine(dir: &Path, words: &str) -> (Phone, Events, Arc<Mutex<Vec<String>>>) {
+    with_engine_from(dir, words, "http://127.0.0.1:1")
+}
+
+/// The same, with models from this server.
+pub fn with_engine_from(
+    dir: &Path,
+    words: &str,
+    host: &str,
+) -> (Phone, Events, Arc<Mutex<Vec<String>>>) {
+    let dir = dir.join("phone");
+    let engine = Fixed::new(words, Duration::ZERO);
+    let log = engine.log.clone();
+    let own = Some((own::store_from(&dir, host), Box::new(engine) as _));
+    let (phone, events) = watched(Phone::open_with(&dir, "Pixel", own).unwrap());
+    (phone, events, log)
+}
+
+/// Puts a model on the phone, or something that looks like one.
+pub fn put_model(dir: &Path, id: &str, size: &str) -> PathBuf {
+    let file = &catalog().get(id).unwrap().files[size];
+    let store = own::store(&dir.join("phone"));
+    fs::create_dir_all(store.dir()).unwrap();
+    let path = store.dir().join(&file.filename);
+    fs::File::create(&path).unwrap().set_len(file.size).unwrap();
+    path
+}
+
+fn watched(phone: Phone) -> (Phone, Events) {
     let events = Arc::new(Mutex::new(Vec::new()));
     let seen = events.clone();
     phone.watch(move |e| seen.lock().unwrap().push(e.clone()));

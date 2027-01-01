@@ -28,6 +28,12 @@ log = "0.4"
 android_logger = { version = "0.15", default-features = false }
 jni = "0.21"
 
+# The engine for a model on the phone itself doesn't run on phones with 32 bits.
+# transcribe-cpp is only here to tell build.rs where its libraries are.
+[target.'cfg(all(target_os = "android", target_pointer_width = "64"))'.dependencies]
+yappr-engine = { path = "../../crates/yappr-engine", features = ["native"] }
+transcribe-cpp = { version = "0.6.0", default-features = false, features = ["dynamic-backends"] }
+
 [profile.release]
 lto = true
 codegen-units = 1

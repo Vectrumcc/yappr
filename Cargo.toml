@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/yappr-dots", "crates/yappr-link", "crates/yappr-core", "crates/yappr-phone", "crates/yappr"]
+members = ["crates/yappr-dots", "crates/yappr-link", "crates/yappr-engine", "crates/yappr-core", "crates/yappr-phone", "crates/yappr"]
 
 [workspace.package]
 edition = "2024"

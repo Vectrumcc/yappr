@@ -392,13 +392,18 @@ class YapprKeyboardService : InputMethodService(), KeysView.Listener, BarView.Li
     return true
   }
 
-  /** Why there may be no text soon. The recording is kept. */
+  /**
+   * Why there may be no text soon, or it may have more mistakes. The recording
+   * is kept.
+   */
   private fun problem(): String? {
     val name = Phone.computer ?: getString(R.string.your_computer)
     return when (Phone.link) {
       "phone-too-old" -> getString(R.string.phone_too_old)
       "computer-too-old" -> getString(R.string.computer_too_old, name)
       "off" -> getString(R.string.computer_off, name)
+      // Who has no computer knows that it's always the phone.
+      "phone" -> Phone.computer?.let { getString(R.string.phone_alone, it) }
       else -> null
     }
   }

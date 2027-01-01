@@ -12,6 +12,7 @@ on:
     paths:
       - "mobile/**"
       - "crates/yappr-dots/**"
+      - "crates/yappr-engine/**"
       - "crates/yappr-link/**"
       - "crates/yappr-phone/**"
       - "assets/**"
@@ -20,6 +21,7 @@ on:
     paths:
       - "mobile/**"
       - "crates/yappr-dots/**"
+      - "crates/yappr-engine/**"
       - "crates/yappr-link/**"
       - "crates/yappr-phone/**"
       - "assets/**"

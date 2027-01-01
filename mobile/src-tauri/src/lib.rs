@@ -14,7 +14,11 @@ use yappr_link::{
     languages::{self, Language},
     protocol::Refusal,
 };
-use yappr_phone::{Event, Phone, Settings, Snapshot, history::Entry, taught::Word, typing::Typing};
+#[cfg(all(target_os = "android", target_pointer_width = "64"))]
+use yappr_phone::own;
+use yappr_phone::{
+    Event, Phone, Settings, Snapshot, history::Entry, own::Offer, taught::Word, typing::Typing,
+};
 
 #[cfg(target_os = "android")]
 mod android;
@@ -24,7 +28,7 @@ fn open(dir: &Path, name: &str) -> Option<&'static Phone> {
     static OPENING: Mutex<()> = Mutex::new(());
     let _one_at_a_time = OPENING.lock().unwrap_or_else(PoisonError::into_inner);
     if PHONE.get().is_none() {
-        match Phone::open(dir, name) {
+        match Phone::open_with(dir, name, engine(dir)) {
             Ok(phone) => {
                 let _ = TYPING.set(Typing::open(dir));
                 know_words(&phone);
@@ -40,6 +44,24 @@ fn open(dir: &Path, name: &str) -> Option<&'static Phone> {
         }
     }
     PHONE.get()
+}
+
+type Own = Option<(yappr_phone::Store, Box<dyn yappr_phone::Engine>)>;
+
+/// What runs a model on the phone itself.
+#[cfg(all(target_os = "android", target_pointer_width = "64"))]
+fn engine(dir: &Path) -> Own {
+    use yappr_engine::{engine::LocalEngine, worker::Speeds};
+    let store = own::store(dir);
+    let engine = LocalEngine::new(store.clone(), own::cache(dir), Speeds::default());
+    Some((store, Box::new(engine.at_most(own::LONGEST_PIECE))))
+}
+
+/// It can't be built for phones with 32 bits, and a computer needs none to show
+/// the screens.
+#[cfg(not(all(target_os = "android", target_pointer_width = "64")))]
+fn engine(_: &Path) -> Own {
+    None
 }
 
 /// The keyboard suggests the words someone added and never corrects them.
@@ -191,6 +213,30 @@ fn levels() -> Result<Loudness> {
     Ok(Loudness { count, levels })
 }
 
+/// A short choice of models for the phone itself. Empty if there can't be one.
+#[tauri::command]
+fn models() -> Result<Vec<Offer>> {
+    Ok(phone()?.models())
+}
+
+#[tauri::command]
+fn download_model(id: String) -> Result<()> {
+    phone()?.download_model(&id);
+    Ok(())
+}
+
+#[tauri::command]
+fn cancel_model() -> Result<()> {
+    phone()?.cancel_model();
+    Ok(())
+}
+
+#[tauri::command]
+fn delete_model(id: String) -> Result<()> {
+    phone()?.delete_model(&id);
+    Ok(())
+}
+
 /// Every language, those most people look for first.
 #[tauri::command]
 fn languages() -> Vec<Language> {
@@ -240,6 +286,10 @@ pub fn run() {
             words,
             teach,
             unteach,
+            models,
+            download_model,
+            cancel_model,
+            delete_model,
             levels,
             languages,
         ])

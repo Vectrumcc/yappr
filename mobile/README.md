@@ -1,7 +1,8 @@
 # Yappr for Android
 
-Speak on the phone, and a paired computer with Yappr turns it into text. The
-text appears on the phone or at the computer's cursor. It started as a copy of
+Speak on the phone, and a paired computer with Yappr turns it into text, or a
+small model on the phone if no computer can be reached. The text appears on the
+phone or at the computer's cursor. It started as a copy of
 the phone app from [Handy-Mobile](https://github.com/johannSo/Handy-Mobile)
 0.13.1.
 
@@ -11,13 +12,16 @@ Yappr for Linux never needs Android.
 ## Map
 
 Everything is decided in `crates/yappr-phone`, which knows no Android: when to
-connect, what is saved, where a text goes. Start there for anything about
-behaviour. This folder only records, types and draws.
+connect, what is saved, where a text goes, which models the phone offers for
+itself (`own.rs`). Start there for anything about behaviour. This folder only
+records, types and draws.
 
 - `src/` are the screens, in React. `phone.ts` is their way to Rust, `android.ts`
   the one to Kotlin. `pages/` has a file per tab, `setup/` the first questions.
 - `src-tauri/src/lib.rs` has the commands of the screens, `android.rs` what Kotlin
   calls.
+- `src-tauri/build.rs` puts the libraries of the speech engine into the app.
+  `android.toolchain.cmake` and `.cargo/config.toml` say how they are built.
 - `dots/` makes WebAssembly from `crates/yappr-dots` for the screens.
 - `src-tauri/gen/android/` is the Android project. Despite its name it's edited by
   hand. In `app/src/main/java/io/github/johannso/yappr/`:
@@ -45,6 +49,10 @@ behaviour. This folder only records, types and draws.
 - **Nothing in `android.rs` may panic.** That would end the whole app.
 - Release builds are shrunk. What is only found by name needs a rule in
   `proguard-rules.pro`, or only the release breaks.
+- **Phones with 32 bits have no speech engine.** Whatever uses it has to build and
+  behave without it.
+- **A loaded model is the first thing to go.** Android ends the app that takes most
+  memory, and that is also the keyboard someone is typing on.
 - The screens have their words in place, the keyboard and the bubble in
   `res/values/strings.xml`.
 
@@ -71,10 +79,28 @@ came out wrong.
 For another language, add its list there, its keys to `typing/layout.rs` and its
 sounds to `typing/sounds.rs`.
 
+## The phone's own models
+
+`OFFERED` in `crates/yappr-phone/src/own.rs` is what the phone offers, the best one
+first, from the list in `assets/models/catalog.json`. docs/decisions.md says how
+they were chosen. To compare models, give each the same speech, a folder with WAV
+files and a `list.tsv` that has a file and what is said in it on each line:
+
+```bash
+cargo run --workspace --example small_models -- cohere-transcribe-2.0-nano-Q4_K_M.gguf speech/de de
+```
+
+It prints how many words were wrong, how fast it was and how much memory it took.
+`LONGEST=20` splits recordings as the phone does. The numbers in docs/decisions.md
+are from the first sentences of the test part of
+[FLEURS](https://huggingface.co/datasets/google/fleurs), which is under CC BY 4.0.
+Its files work as they are.
+
 ## Building
 
-You need Rust, [Bun](https://bun.sh), JDK 21 and the Android SDK with platform
-37 and an NDK.
+You need Rust, [Bun](https://bun.sh), CMake, JDK 21 and the Android SDK with
+platform 37 and an NDK. The first build compiles the speech engine, which takes a
+few minutes for each kind of processor.
 
 ```bash
 rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android wasm32-unknown-unknown
@@ -125,6 +151,9 @@ adb shell ime enable io.github.johannso.yappr/.YapprKeyboardService && adb shell
 ```bash
 adb shell settings put secure enabled_accessibility_services io.github.johannso.yappr/io.github.johannso.yappr.YapprBubbleService
 ```
+
+A model for the phone itself works there too, but more slowly than on the computer
+around it: emulators run without some of the instructions that make it fast.
 
 An emulator hears nothing. A debug build takes speech from a file instead, 16 kHz
 with 16 bits and one channel, without a header:

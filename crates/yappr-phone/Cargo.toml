@@ -6,6 +6,7 @@ license.workspace = true
 description = "Everything the phone app decides, without Android, so that it can be tested here"
 
 [dependencies]
+yappr-engine = { path = "../yappr-engine" }
 yappr-link = { path = "../yappr-link" }
 anyhow.workspace = true
 serde.workspace = true

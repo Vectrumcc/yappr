@@ -329,7 +329,8 @@ works on them. It never saves or logs them.
 
 With Yappr for Android you speak into the phone, and your computer turns it into
 text. The text appears on the phone or at the cursor of the computer. It needs
-Android 8 or newer and a computer with Yappr in the same network.
+Android 8 or newer and a computer with Yappr in the same network. It also
+[works without a computer](#without-a-computer), with a small model on the phone.
 
 <img src="docs/screenshots/phone/dictation.png" alt="Speaking to the computer" width="240"> <img src="docs/screenshots/phone/bubble.png" alt="The bubble next to a text field" width="240"> <img src="docs/screenshots/phone/keyboard.png" alt="The keyboard" width="240">
 
@@ -399,9 +400,25 @@ that off, or let it forget everything.
 or by holding a word you just typed. Only these are shared. Your computers spell
 them right when you speak, and the phone knows those of your computers.
 
-If no computer is on, the recording stays in the phone's History with "Try
-again". Away from home it works through a VPN. The app doesn't update itself:
-install the new APK over the old one.
+### Without a computer
+
+The phone can turn speech into text by itself, for when no computer can be
+reached or you have none. It needs a small model for that: in the app's Settings
+under "Without a computer", or in the first questions with "Go on without a
+computer". You see each model's size and languages before you download it, and can
+delete it again. The app checks what it downloaded.
+
+A computer is faster and can use larger models, so it still comes first whenever
+one is there. The app says when the phone does it, and so do the keyboard
+and the bubble. Text that was meant for a computer's cursor is copied on the phone,
+unless that computer is back by then. What you say doesn't leave the phone.
+
+Phones with only 32 bits can't do this. They need a computer.
+
+Without a model, the recording stays in the phone's History with "Try again". Away
+from home the computer can be reached through a VPN.
+
+The app doesn't update itself: install the new APK over the old one.
 
 ## Updates
 

@@ -56,12 +56,42 @@ export interface Computer {
   no_model: boolean;
 }
 
+/** What the phone can do without a computer. */
+export interface Own {
+  possible: boolean;
+  /** The name of the model that is here. */
+  model: string | null;
+  /** It does the work right now, because no computer can. */
+  working: boolean;
+}
+
+/** One that is offered for the phone itself, or is there. */
+export interface Model {
+  id: string;
+  name: string;
+  stage: "absent" | "loading" | "here";
+  /** In bytes, and how much of that has arrived. */
+  size: number;
+  have: number;
+  /** Their names, if they are few. */
+  languages: string[];
+  language_count: number;
+  /** What someone speaks that it doesn't know. */
+  lacks: string[];
+  best: boolean;
+  /** The text takes about as long as speaking did. */
+  slow: boolean;
+  problem: string | null;
+}
+
 export interface Snapshot {
   computers: Computer[];
   /** The one whose cursor is meant. */
   chosen: string | null;
-  /** The chosen one, or another while that one can't. */
+  /** The chosen one, or another while that one can't. None while the phone
+   * does it. */
   transcriber: string | null;
+  own: Own;
   settings: Settings;
   phone: string;
 }
@@ -110,6 +140,11 @@ export const forgetWords = () => invoke<void>("forget_words");
 /** Shows it to the computers, too. False if it can't be a word. */
 export const teach = (word: string) => invoke<boolean>("teach", { word });
 export const unteach = (word: string) => invoke<void>("unteach", { word });
+export const downloadModel = (id: string) =>
+  invoke<void>("download_model", { id });
+/** Also throws away what has arrived. */
+export const cancelModel = () => invoke<void>("cancel_model");
+export const deleteModel = (id: string) => invoke<void>("delete_model", { id });
 export const levels = () =>
   invoke<{ count: number; levels: number[] }>("levels");
 
@@ -148,3 +183,4 @@ const useList = <T,>(command: string, type: string): T[] | null => {
 
 export const useHistory = () => useList<Entry>("history", "history");
 export const useWords = () => useList<Word>("words", "words");
+export const useModels = () => useList<Model>("models", "models");

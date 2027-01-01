@@ -489,6 +489,11 @@ textarea.input {
   background: var(--raised);
   color: var(--ink-2);
 }
+.alone {
+  padding: 10px 10px 4px;
+  text-align: center;
+  color: var(--ink-2);
+}
 .card {
   display: flex;
   align-items: flex-start;
@@ -559,6 +564,36 @@ textarea.input {
 }
 
 /* Settings */
+.row.model {
+  flex-wrap: wrap;
+}
+.model .lines {
+  flex-basis: 180px;
+}
+.have {
+  flex: 1 1 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-bottom: 4px;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+progress {
+  flex: 1;
+  height: 8px;
+  appearance: none;
+  border: 0;
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--line-strong);
+}
+progress::-webkit-progress-bar {
+  background: var(--line-strong);
+}
+progress::-webkit-progress-value {
+  background: var(--live);
+}
 .pair {
   display: flex;
   align-items: flex-start;

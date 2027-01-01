@@ -5,7 +5,8 @@ import { useState } from "react";
 import { setup, useStatus } from "../android";
 import { Button, Icon, Round, Row, Tag } from "../parts";
 
-export const Typing = () => {
+/** `alone`: no computer is paired. */
+export const Typing = ({ alone }: { alone: boolean }) => {
   const status = useStatus();
   const [grey, setGrey] = useState(false);
   return (
@@ -106,8 +107,10 @@ export const Typing = () => {
         )}
       <p className="soft">
         Android warns about both. The bubble only looks at whether you’re in a
-        text field. What you type stays on this phone, and only your voice goes
-        out, to your own computer.
+        text field. What you type stays on this phone.{" "}
+        {alone
+          ? "What you say does too, until you connect a computer."
+          : "Only your voice goes out, to your own computer."}
       </p>
     </>
   );

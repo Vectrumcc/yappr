@@ -135,6 +135,17 @@ pub extern "system" fn Java_io_github_johannso_yappr_Phone_nativeReconnect<'l>(
     }
 }
 
+/// Android needs memory. A model takes a lot of it and is loaded again quickly.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_johannso_yappr_Phone_nativeFreeMemory<'l>(
+    _: JNIEnv<'l>,
+    _: JClass<'l>,
+) {
+    if let Some(phone) = phone() {
+        phone.free_memory();
+    }
+}
+
 /// The recording's number, or 0 if there can't be one.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_io_github_johannso_yappr_Phone_nativeStart<'l>(

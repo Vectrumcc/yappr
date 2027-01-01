@@ -5,11 +5,13 @@
 //! No text is ever logged.
 
 pub mod history;
+pub mod own;
 pub mod taught;
 pub mod typing;
 
 use anyhow::{Context, Result};
 use history::{Entry, History, Journal, SHORTEST, samples};
+use own::{Models, Offer, Own};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
@@ -20,6 +22,7 @@ use std::{
 };
 use taught::{Taught, Word};
 use typing::KeyboardSettings;
+pub use yappr_engine::{download::Store, worker::Engine};
 use yappr_link::{
     client::{self, Link, PairError, Put, Remote, View},
     files::write_private,
@@ -150,8 +153,9 @@ pub struct Snapshot {
     /// The id of the one whose cursor is meant. Only that one ever types.
     pub chosen: Option<String>,
     /// The id of the one that transcribes: the chosen one, or another while
-    /// that one can't.
+    /// that one can't. Nobody while the phone does it.
     pub transcriber: Option<String>,
+    pub own: Own,
     pub settings: Settings,
     pub phone: String,
 }
@@ -233,17 +237,36 @@ pub enum Event {
     History,
     /// The words someone added, see [`Phone::words`].
     Words,
+    /// The models for the phone itself, see [`Phone::models`].
+    Models,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Cant {
-    /// There is no computer to send it to.
+    /// There is no computer to send it to, and no model here.
     Unpaired,
     /// Something is being recorded already.
     Recording,
     /// The phone has no space left.
     Storage,
+}
+
+/// Who should have the text ready.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Turn {
+    /// By its id.
+    Computer(String),
+    Phone,
+}
+
+impl Turn {
+    fn computer(&self) -> Option<String> {
+        match self {
+            Self::Computer(id) => Some(id.clone()),
+            Self::Phone => None,
+        }
+    }
 }
 
 struct Job {
@@ -252,9 +275,16 @@ struct Job {
     /// Whose cursor it is for. Stays the same if someone chooses another one
     /// meanwhile.
     target: Option<Computer>,
-    /// The ids of those who were asked for the text, the current one last.
+    turn: Turn,
+    /// The ids of the computers that were asked for the text.
     asked: Vec<String>,
-    /// Why the first of them had none.
+    /// Those of them that had the whole recording, or can't do it at all. The
+    /// others may be back by the end of it.
+    failed: Vec<String>,
+    /// The phone has tried it too.
+    tried_here: bool,
+    /// Why there was no text: the phone's reason if it tried, or else that of
+    /// the first computer.
     problem: Option<String>,
     /// Said into a field that nothing should be remembered of.
     private: bool,
@@ -291,6 +321,8 @@ struct Shared {
     words_file: Mutex<()>,
     watchers: Mutex<Vec<Arc<Watcher>>>,
     levels: Levels,
+    /// None on phones the engine can't run on.
+    models: Option<Models>,
 }
 
 #[derive(Clone)]
@@ -306,6 +338,25 @@ fn milliseconds() -> u64 {
         .map_or(0, |d| d.as_millis() as u64)
 }
 
+/// What someone speaks into `place`.
+fn languages(settings: &Settings, place: Place) -> Vec<String> {
+    match place {
+        Place::Keyboard => settings.keyboard.spoken(&settings.languages),
+        _ => typing::listen_for(&settings.languages),
+    }
+}
+
+/// The same for the phone's own model. Someone with one language may speak any
+/// other to a computer, but a small model isn't good at telling them apart.
+fn languages_here(settings: &Settings, place: Place) -> Vec<String> {
+    let spoken = languages(settings, place);
+    if spoken.is_empty() {
+        settings.languages.clone()
+    } else {
+        spoken
+    }
+}
+
 /// What can't be saved is at least said in the log.
 fn saved(result: Result<()>) {
     if let Err(e) = result {
@@ -316,6 +367,21 @@ fn saved(result: Result<()>) {
 impl Phone {
     /// `name` is what the computer calls this phone.
     pub fn open(dir: &Path, name: &str) -> Result<Self> {
+        Self::open_with(dir, name, None)
+    }
+
+    /// The same for a phone that can have a model of its own. The engine runs
+    /// what is in the store, see [`own::store`].
+    pub fn open_with(
+        dir: &Path,
+        name: &str,
+        own: Option<(Store, Box<dyn Engine>)>,
+    ) -> Result<Self> {
+        let models = own.and_then(|(store, engine)| {
+            let opened = Models::open(store, engine);
+            // The rest of the app is worth having without it.
+            opened.map_err(|e| log::error!("{e:#}")).ok()
+        });
         let history = History::load(dir)?;
         let settings = fs::read(dir.join("settings.json"))
             .ok()
@@ -343,6 +409,7 @@ impl Phone {
             words_file: Mutex::default(),
             watchers: Mutex::default(),
             levels: Levels::default(),
+            models,
         })))
     }
 
@@ -402,6 +469,8 @@ impl Phone {
             return false;
         }
         inner.remotes.clear();
+        drop(inner);
+        self.free_memory();
         true
     }
 
@@ -465,6 +534,11 @@ impl Phone {
             computers,
             transcriber: chosen.clone(),
             chosen,
+            own: Own {
+                possible: self.0.models.is_some(),
+                model: self.0.models.as_ref().and_then(Models::name),
+                working: false,
+            },
             settings: inner.settings.clone(),
             phone: self.0.about.name.clone(),
         };
@@ -472,12 +546,23 @@ impl Phone {
         // the chance. Otherwise others would step in whenever the app opens.
         if snapshot
             .chosen()
-            .is_some_and(|c| c.link != State::Connecting)
-            && let Some(able) = snapshot.another(&[])
+            .is_some_and(|c| c.link == State::Connecting)
         {
+            return snapshot;
+        }
+        if let Some(able) = snapshot.another(&[]) {
             snapshot.transcriber = Some(able.id.clone());
+        } else if self.can_here(&inner.settings, Place::App) {
+            snapshot.transcriber = None;
+            snapshot.own.working = true;
         }
         snapshot
+    }
+
+    /// Whether the phone has a model that is any use for what is spoken there.
+    fn can_here(&self, settings: &Settings, place: Place) -> bool {
+        let models = self.0.models.as_ref();
+        models.is_some_and(|m| m.can(&languages_here(settings, place)))
     }
 
     fn tell_link(&self) {
@@ -597,6 +682,8 @@ impl Phone {
             saved(write_private(&self.0.dir.join("settings.json"), &bytes));
         }
         self.tell_link();
+        // Which models fit depends on the languages.
+        self.tell(Event::Models);
     }
 
     // --- Dictating ---
@@ -608,7 +695,7 @@ impl Phone {
         let id = {
             let mut inner = lock(&self.0.inner);
             let now = self.look(&inner);
-            let first = now.transcriber.clone().ok_or(Cant::Unpaired)?;
+            let turn = self.first(&inner, &now, place)?;
             if inner.recording.is_some() {
                 return Err(Cant::Recording);
             }
@@ -623,7 +710,10 @@ impl Phone {
                     place,
                     to,
                     target: now.chosen().filter(|_| to == To::Computer).cloned(),
-                    asked: vec![first],
+                    asked: turn.computer().into_iter().collect(),
+                    turn,
+                    failed: Vec::new(),
+                    tried_here: false,
                     problem: None,
                     private,
                     recording: Recording::new(),
@@ -639,32 +729,76 @@ impl Phone {
         Ok(id)
     }
 
-    /// Asks the computer whose turn it is for the text. Never while `inner` is
-    /// locked: the answer may come at once.
+    /// Whose turn it is at the beginning.
+    fn first(&self, inner: &Inner, now: &Snapshot, place: Place) -> Result<Turn, Cant> {
+        match &now.transcriber {
+            Some(id) => Ok(Turn::Computer(id.clone())),
+            None if self.can_here(&inner.settings, place) => Ok(Turn::Phone),
+            None => Err(Cant::Unpaired),
+        }
+    }
+
+    /// Asks whoever's turn it is for the text. Never while `inner` is locked:
+    /// the answer may come at once.
     fn ask(&self, id: u64) {
         let (remote, request) = {
             let inner = lock(&self.0.inner);
             let Some(job) = inner.jobs.get(&id) else {
                 return;
             };
-            let settings = &inner.settings;
-            let languages = match job.place {
-                Place::Keyboard => settings.keyboard.spoken(&settings.languages),
-                _ => typing::listen_for(&settings.languages),
+            let Turn::Computer(computer) = &job.turn else {
+                let recording = job.recording.clone();
+                drop(inner);
+                if let Some(models) = &self.0.models {
+                    models.prepare();
+                }
+                let phone = self.clone();
+                return recording.when_finished(move |_| phone.ask_here(id));
             };
-            let phone = self.clone();
-            let request = Request {
-                recording: job.recording.clone(),
-                languages,
-                cancel: job.cancel.clone(),
-                answer: Box::new(move |answer| phone.answered(id, answer)),
-            };
-            let remote = job.asked.last().and_then(|id| inner.remotes.get(id));
-            (remote.cloned(), request)
+            let remote = inner.remotes.get(computer).cloned();
+            let languages = languages(&inner.settings, job.place);
+            (remote, self.request(id, job, languages))
         };
         match remote {
             Some(remote) => remote.transcribe(request),
             None => (request.answer)(Err(Problem::Unreachable)),
+        }
+    }
+
+    fn request(&self, id: u64, job: &Job, languages: Vec<String>) -> Request {
+        let phone = self.clone();
+        Request {
+            recording: job.recording.clone(),
+            languages,
+            cancel: job.cancel.clone(),
+            answer: Box::new(move |answer| phone.answered(id, answer)),
+        }
+    }
+
+    /// The recording is complete and it's the phone's turn. But if a computer
+    /// is there by now, that one is still the better choice.
+    fn ask_here(&self, id: u64) {
+        let request = {
+            let mut inner = lock(&self.0.inner);
+            let now = self.look(&inner);
+            let Inner { jobs, settings, .. } = &mut *inner;
+            let Some(job) = jobs.get_mut(&id) else {
+                return;
+            };
+            if let Some(computer) = now.another(&job.failed) {
+                job.asked.push(computer.id.clone());
+                job.turn = Turn::Computer(computer.id.clone());
+                None
+            } else {
+                job.tried_here = true;
+                let languages = languages_here(settings, job.place);
+                Some(self.request(id, job, languages))
+            }
+        };
+        match (request, &self.0.models) {
+            (Some(request), Some(models)) => models.transcriber().transcribe(request),
+            (Some(request), None) => (request.answer)(Err(Problem::NoModel)),
+            (None, _) => self.ask(id),
         }
     }
 
@@ -753,16 +887,34 @@ impl Phone {
             && *problem != Problem::Cancelled
         {
             let now = self.look(&inner);
-            let name = now
-                .find(job.asked.last())
-                .map_or("the computer", |c| c.name.as_str());
-            job.problem.get_or_insert_with(|| problem.explain(name));
-            // Any of the computers may transcribe. The recording is complete
-            // here, or still growing, so another one gets all of it.
-            if *problem != Problem::TooLong
-                && let Some(other) = now.another(&job.asked)
-            {
-                job.asked.push(other.id.clone());
+            match &job.turn {
+                Turn::Computer(asked) => {
+                    let name = now
+                        .find(Some(asked))
+                        .map_or("the computer", |c| c.name.as_str());
+                    job.problem.get_or_insert_with(|| problem.explain(name));
+                    if *problem != Problem::Unreachable || job.recording.is_finished() {
+                        job.failed.push(asked.clone());
+                    }
+                }
+                Turn::Phone => job.problem = Some(problem.explain("this phone")),
+            }
+            // Any of the computers may transcribe, and the phone if none can.
+            // The recording is complete here, or still growing, so the next one
+            // gets all of it.
+            let next = match now.another(&job.asked) {
+                _ if *problem == Problem::TooLong => None,
+                Some(other) => {
+                    job.asked.push(other.id.clone());
+                    Some(Turn::Computer(other.id.clone()))
+                }
+                None if !job.tried_here && self.can_here(&inner.settings, job.place) => {
+                    Some(Turn::Phone)
+                }
+                None => None,
+            };
+            if let Some(turn) = next {
+                job.turn = turn;
                 inner.jobs.insert(id, job);
                 drop(inner);
                 return self.ask(id);
@@ -890,6 +1042,55 @@ impl Phone {
         self.tell(Event::History);
     }
 
+    // --- The phone's own model ---
+
+    /// A short choice of models for the languages someone speaks, or nothing if
+    /// the engine doesn't run on this phone.
+    pub fn models(&self) -> Vec<Offer> {
+        let spoken = lock(&self.0.inner).settings.languages.clone();
+        let models = self.0.models.as_ref();
+        models.map_or_else(Vec::new, |m| m.offers(&spoken))
+    }
+
+    /// Gets a model, which then takes the place of the one that is here.
+    pub fn download_model(&self, id: &str) {
+        let Some(models) = &self.0.models else {
+            return;
+        };
+        let shared = Arc::downgrade(&self.0);
+        models.download(id, move |done| {
+            let Some(phone) = shared.upgrade().map(Phone) else {
+                return;
+            };
+            phone.tell(Event::Models);
+            if done {
+                phone.tell_link();
+            }
+        });
+    }
+
+    /// Stops the download and throws away what has arrived.
+    pub fn cancel_model(&self) {
+        if let Some(models) = &self.0.models {
+            models.cancel();
+        }
+    }
+
+    pub fn delete_model(&self, id: &str) {
+        if let Some(models) = &self.0.models {
+            models.delete(id);
+            self.tell(Event::Models);
+            self.tell_link();
+        }
+    }
+
+    /// Android needs memory, or nobody is speaking any more.
+    pub fn free_memory(&self) {
+        if let Some(models) = &self.0.models {
+            models.free();
+        }
+    }
+
     // --- The history ---
 
     /// Newest first.
@@ -903,7 +1104,7 @@ impl Phone {
         self.connect();
         {
             let mut inner = lock(&self.0.inner);
-            let first = self.look(&inner).transcriber.ok_or(Cant::Unpaired)?;
+            let turn = self.first(&inner, &self.look(&inner), Place::App)?;
             if inner.jobs.contains_key(&id) {
                 return Err(Cant::Recording);
             }
@@ -914,7 +1115,10 @@ impl Phone {
                     place: Place::App,
                     to: To::History,
                     target: None,
-                    asked: vec![first],
+                    asked: turn.computer().into_iter().collect(),
+                    turn,
+                    failed: Vec::new(),
+                    tried_here: false,
                     problem: None,
                     private: false,
                     recording: Recording::complete(pcm),

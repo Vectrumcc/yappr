@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { setup, useStatus, useSwitch } from "../android";
 import { Dots } from "../Dots";
 import { Languages, nameOf } from "../Languages";
+import { Models } from "../Models";
 import {
   Button,
   Dialog,
@@ -40,7 +41,8 @@ export const Settings = ({
   onAdd,
 }: {
   now: Snapshot;
-  chosen: Computer;
+  /** There may be none if the phone does it itself. */
+  chosen?: Computer;
   onTyping: () => void;
   onKeyboard: () => void;
   onAdd: () => void;
@@ -50,12 +52,13 @@ export const Settings = ({
   const keyboard = useSwitch("keyboard", status.keyboardEnabled, onTyping);
   const [forgetting, setForgetting] = useState<Computer | null>(null);
   const [picking, setPicking] = useState(false);
+  const [alone, setAlone] = useState(false);
   const [spoken, setSpoken] = useState("");
   const [version, setVersion] = useState("");
   const { languages } = now.settings;
   useEffect(() => void nameOf(languages).then(setSpoken), [languages]);
   useEffect(() => void getVersion().then(setVersion), []);
-  const far = transcriberOf(now) ?? chosen;
+  const far = now.own.working ? undefined : (transcriberOf(now) ?? chosen);
 
   if (picking) {
     return (
@@ -73,6 +76,17 @@ export const Settings = ({
       </Page>
     );
   }
+  if (alone) {
+    return (
+      <Page
+        title="Without a computer"
+        below="With a model of its own, this phone transcribes when no computer can. A computer is faster, so it comes first whenever it’s there."
+        onBack={() => setAlone(false)}
+      >
+        <Models now={now} />
+      </Page>
+    );
+  }
   return (
     <Page title="Settings">
       <div className="field pair">
@@ -80,14 +94,23 @@ export const Settings = ({
         <div className="between">
           <Dots height={78} scene="link" />
         </div>
-        <Person
-          icon={far.laptop ? "laptop" : "computer"}
-          name={far.name}
-          below={
-            far.link === "connected" ? "Transcribes here" : LINKS[far.link][1]
-          }
-          far
-        />
+        {far ? (
+          <Person
+            icon={far.laptop ? "laptop" : "computer"}
+            name={far.name}
+            below={
+              far.link === "connected" ? "Transcribes here" : LINKS[far.link][1]
+            }
+            far
+          />
+        ) : (
+          <Person
+            icon="phone"
+            name={now.own.model ?? now.phone}
+            below="Transcribes on this phone"
+            far
+          />
+        )}
       </div>
 
       <Section>Your computers</Section>
@@ -135,6 +158,25 @@ export const Settings = ({
           />
         )}
       </div>
+
+      {now.own.possible && (
+        <>
+          <Section>On this phone</Section>
+          <div className="rows">
+            <Row
+              left={<Round name="phone" />}
+              title="Without a computer"
+              below={
+                now.own.model
+                  ? `${now.own.model} steps in when no computer can`
+                  : "Download a model for when no computer can be reached"
+              }
+              right={<Icon name="forward" size={24} />}
+              onClick={() => setAlone(true)}
+            />
+          </div>
+        </>
+      )}
 
       <Section>Speaking into other apps</Section>
       <div className="rows">

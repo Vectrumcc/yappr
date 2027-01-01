@@ -101,6 +101,15 @@ automatic tests.
       The text arrives, and nothing new is recorded.
 - [ ] Pair a second computer. Choose each and speak. Then turn the chosen one off:
       the text is on the phone's clipboard, and nothing is typed on the other.
+- [ ] Set the phone up without a computer and speak into the app, a chat with the
+      keyboard, and a chat with the bubble. Do it in each of your languages.
+- [ ] Watch a download of a model, cancel it, turn Wi-Fi off in the middle of
+      another, go on with it, and delete the model.
+- [ ] With a model on the phone, turn the computer off and speak for its cursor. The
+      app, the keyboard and the bubble say that the phone does it, the text is on
+      the phone's clipboard, and nothing is typed once the computer is back.
+- [ ] Speak for a minute with the phone's model and note how long the text takes.
+      Is the phone still smooth, and are the keyboard and other apps still there?
 - [ ] Take a call while it listens.
 - [ ] Leave the phone alone for an hour, then speak straight away.
 

@@ -129,12 +129,10 @@ impl Model {
         &self.files[&self.quant]
     }
 
-    pub fn url(&self, host: &str) -> String {
+    pub fn url(&self, host: &str, file: &File) -> String {
         format!(
             "{host}/{}/resolve/{}/{}",
-            self.repository,
-            self.revision,
-            self.file().filename
+            self.repository, self.revision, file.filename
         )
     }
 

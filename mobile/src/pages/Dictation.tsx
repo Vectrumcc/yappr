@@ -29,17 +29,25 @@ export const Dictation = ({
   onOpen,
 }: {
   now: Snapshot;
-  chosen: Computer;
+  /** There may be none if the phone does it itself. */
+  chosen?: Computer;
   entries: Entry[];
   onOpen: (id: number) => void;
 }) => {
   const phase = usePhase();
   const status = useStatus();
-  const { name, link } = chosen;
-  const there = now.settings.to_computer && canType(chosen);
-  // Another computer transcribes while the chosen one can't.
+  const { name = "", link } = chosen ?? {};
+  const there = !!chosen && now.settings.to_computer && canType(chosen);
+  // Another computer transcribes while the chosen one can't, or the phone.
+  const { own } = now;
   const transcriber = transcriberOf(now);
-  const helper = transcriber?.id === chosen.id ? undefined : transcriber?.name;
+  const helper = own.working
+    ? "this phone"
+    : transcriber?.id === now.chosen
+      ? undefined
+      : transcriber?.name;
+  // Nobody is there who could do it.
+  const lost = !chosen && !own.working;
   const today = entries
     // What is being said right now is in the title already.
     .filter((e) => dayOf(e.id) === "Today" && !(e.busy && phase !== "idle"))
@@ -64,45 +72,54 @@ export const Dictation = ({
   const [title, below] = {
     idle: [
       "Hold and speak",
-      there
+      there && !own.working
         ? `The text appears on ${name}`
         : "The text is copied on this phone",
     ],
     recording: ["Listening", "Let go when you’re done"],
-    writing: ["Writing", "Your text is on its way"],
+    writing: [
+      "Writing",
+      own.working ? "This phone needs a moment" : "Your text is on its way",
+    ],
   }[phase];
 
   return (
     <Page title={title} below={below}>
-      <div className="where" role="radiogroup" aria-label="Where the text goes">
-        {/* What is being said goes where it was meant to go at the start. */}
-        {now.computers.map((c) => (
+      {chosen && (
+        <div
+          className="where"
+          role="radiogroup"
+          aria-label="Where the text goes"
+        >
+          {/* What is being said goes where it was meant to go at the start. */}
+          {now.computers.map((c) => (
+            <button
+              key={c.id}
+              type="button"
+              role="radio"
+              aria-checked={there && c.id === chosen.id}
+              disabled={phase !== "idle" || !canType(c)}
+              onClick={() => void choose(c.id)}
+            >
+              <Icon name={c.laptop ? "laptop" : "computer"} size={18} />
+              <span>{c.name}</span>
+              {c.link === "off" && <small>off</small>}
+            </button>
+          ))}
           <button
-            key={c.id}
             type="button"
             role="radio"
-            aria-checked={there && c.id === chosen.id}
-            disabled={phase !== "idle" || !canType(c)}
-            onClick={() => void choose(c.id)}
+            aria-checked={!there}
+            disabled={phase !== "idle"}
+            onClick={() =>
+              void changeSettings(now.settings, { to_computer: false })
+            }
           >
-            <Icon name={c.laptop ? "laptop" : "computer"} size={18} />
-            <span>{c.name}</span>
-            {c.link === "off" && <small>off</small>}
+            <Icon name="phone" size={18} />
+            <span>This phone</span>
           </button>
-        ))}
-        <button
-          type="button"
-          role="radio"
-          aria-checked={!there}
-          disabled={phase !== "idle"}
-          onClick={() =>
-            void changeSettings(now.settings, { to_computer: false })
-          }
-        >
-          <Icon name="phone" size={18} />
-          <span>This phone</span>
-        </button>
-      </div>
+        </div>
+      )}
       <div className="field">
         <Dots
           height={150}
@@ -135,7 +152,7 @@ export const Dictation = ({
           onPointerUp={up}
           onPointerCancel={up}
           onContextMenu={(e) => e.preventDefault()}
-          disabled={phase === "writing"}
+          disabled={phase === "writing" || lost}
         >
           <Icon name="mic" size={26} />
           <span>
@@ -148,6 +165,15 @@ export const Dictation = ({
         </button>
       </div>
 
+      {/* What is said about a computer that is off tells it already. */}
+      {own.working && !(link === "off" && status.localNetwork) && (
+        <p className="alone">This phone transcribes by itself</p>
+      )}
+      {lost && (
+        <Card title={`${own.model} doesn’t know your languages`}>
+          Download another model in Settings, or connect a computer.
+        </Card>
+      )}
       {link === "off" && (
         <Card
           title={`${name} is off`}
@@ -161,7 +187,7 @@ export const Dictation = ({
             ? "This phone may not look for it. Allow nearby devices in Settings."
             : helper
               ? `Until it’s back, ${helper} turns speech into text${there ? ", and the text is copied on this phone" : ""}.`
-              : "Turn it on, or check the network. Until then your recordings wait here."}
+              : `Turn it on, or check the network. Until then your recordings wait here.${own.possible && !own.model ? " With a model on this phone they needn’t: look in Settings." : ""}`}
         </Card>
       )}
       {(link === "not-paired" || link === "wrong-computer") && (
@@ -177,20 +203,20 @@ export const Dictation = ({
       {link === "computer-too-old" && (
         <Card title={`${name} needs a newer Yappr`}>Update it there.</Card>
       )}
-      {link === "connected" && chosen.no_model && !helper && (
+      {link === "connected" && chosen?.no_model && !helper && (
         <Card title={`${name} has no model yet`}>
           Open Yappr there and download one.
         </Card>
       )}
       {link === "connected" &&
         now.settings.to_computer &&
-        chosen.typing === "not-allowed" && (
+        chosen?.typing === "not-allowed" && (
           <Card title={`${name} doesn’t let this phone type yet`}>
             Open Yappr there, go to Computers, and turn on “Let {now.phone} type
             here”. Until then the text is copied on this phone.
           </Card>
         )}
-      {link === "connected" && chosen.typing === "impossible" && (
+      {link === "connected" && chosen?.typing === "impossible" && (
         <Card title={`${name} can’t type for you yet`}>
           It needs a newer Yappr for that. Until then the text is copied on this
           phone.

@@ -11,6 +11,7 @@ import { useEffect, useRef, useState } from "react";
 import { setup, useStatus } from "../android";
 import { useBack } from "../back";
 import { Languages, ownLanguages } from "../Languages";
+import { Models } from "../Models";
 import { Button, Face } from "../parts";
 import {
   changeSettings,
@@ -34,7 +35,10 @@ const PROBLEMS: Record<PairProblem, string> = {
   refused: "The computer said no. Make a new code there and try again.",
 };
 
-type Step = "welcome" | "languages" | "connect" | "connected" | "typing";
+type Step =
+  "welcome" | "languages" | "connect" | "connected" | "alone" | "typing";
+/** What is part of connecting. */
+const CONNECT: Step[] = ["connected", "alone"];
 const DOTS: Step[] = ["languages", "connect", "typing"];
 
 /** With `onDone` it only adds another computer. */
@@ -48,7 +52,11 @@ export const Setup = ({
   useBack(() => onDone?.(), onDone !== undefined);
   const computer = chosenOf(now);
   const [step, setStep] = useState<Step>(
-    now.settings.setup_done ? "connect" : computer ? "typing" : "welcome",
+    now.settings.setup_done
+      ? "connect"
+      : computer || now.own.model
+        ? "typing"
+        : "welcome",
   );
   const { languages } = now.settings;
 
@@ -91,7 +99,12 @@ export const Setup = ({
           </>
         )}
         {step === "connect" && (
-          <Connect onPaired={() => setStep("connected")} />
+          <Connect
+            onPaired={() => setStep("connected")}
+            onWithout={
+              now.own.possible && !onDone ? () => setStep("alone") : undefined
+            }
+          />
         )}
         {step === "connected" && (
           <>
@@ -104,11 +117,21 @@ export const Setup = ({
             </p>
           </>
         )}
+        {step === "alone" && (
+          <>
+            <Says>I can do it alone, too</Says>
+            <h1>Which model should this phone get?</h1>
+            <p>
+              A computer is faster. You can connect one later in Settings.
+            </p>
+            <Models now={now} />
+          </>
+        )}
         {step === "typing" && (
           <>
             <Says>I can type here too</Says>
             <h1>Speak into other apps</h1>
-            <Typing />
+            <Typing alone={now.computers.length === 0} />
           </>
         )}
       </div>
@@ -126,12 +149,19 @@ export const Setup = ({
             look="plain"
             style={{
               visibility:
-                step === "connected" || now.settings.setup_done
+                step === "connected" ||
+                (now.settings.setup_done && step !== "alone")
                   ? "hidden"
                   : undefined,
             }}
             onClick={() =>
-              setStep(step === "connect" ? "languages" : "welcome")
+              setStep(
+                step === "connect"
+                  ? "languages"
+                  : step === "alone"
+                    ? "connect"
+                    : "welcome",
+              )
             }
           >
             Back
@@ -143,7 +173,7 @@ export const Setup = ({
               <i
                 key={d}
                 className={
-                  d === (step === "connected" ? "connect" : step) ? "on" : ""
+                  d === (CONNECT.includes(step) ? "connect" : step) ? "on" : ""
                 }
               />
             ))}
@@ -151,11 +181,14 @@ export const Setup = ({
         <Button
           look="main"
           style={{ visibility: step === "connect" ? "hidden" : undefined }}
-          disabled={step === "languages" && languages.length === 0}
+          disabled={
+            (step === "languages" && languages.length === 0) ||
+            (step === "alone" && !now.own.model)
+          }
           onClick={() =>
             step === "languages"
               ? setStep("connect")
-              : step === "connected" && !now.settings.setup_done
+              : CONNECT.includes(step) && !now.settings.setup_done
                 ? setStep("typing")
                 : (onDone ?? finish)()
           }
@@ -174,7 +207,14 @@ const Says = ({ children }: { children: React.ReactNode }) => (
   </div>
 );
 
-const Connect = ({ onPaired }: { onPaired: () => void }) => {
+const Connect = ({
+  onPaired,
+  onWithout,
+}: {
+  onPaired: () => void;
+  /** Missing if the phone can't do it by itself. */
+  onWithout?: () => void;
+}) => {
   const status = useStatus();
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
@@ -249,6 +289,11 @@ const Connect = ({ onPaired }: { onPaired: () => void }) => {
       </div>
     );
   }
+  const without = onWithout && (
+    <Button look="plain" onClick={onWithout}>
+      Go on without a computer
+    </Button>
+  );
   // Without this every connection only times out, as if nobody was there.
   if (status.localNetworkNeeded && !status.localNetwork) {
     return (
@@ -265,6 +310,7 @@ const Connect = ({ onPaired }: { onPaired: () => void }) => {
         >
           Allow
         </Button>
+        {without}
       </>
     );
   }
@@ -301,6 +347,7 @@ const Connect = ({ onPaired }: { onPaired: () => void }) => {
         </Button>
       </form>
       {problem && <p className="problem">{problem}</p>}
+      {without}
     </>
   );
 };

@@ -44,8 +44,10 @@ export const App = () => {
 
   if (!now || !entries) return null;
   const chosen = chosenOf(now);
-  if (!chosen || !now.settings.setup_done || adding) {
-    const another = chosen && now.settings.setup_done;
+  // Something has to turn speech into text.
+  const ready = (chosen || now.own.model) && now.settings.setup_done;
+  if (!ready || adding) {
+    const another = ready;
     return (
       <>
         <Setup
@@ -61,7 +63,7 @@ export const App = () => {
     <div className="app">
       {typing ? (
         <Page title="Speak into other apps" onBack={() => setTyping(false)}>
-          <Typing />
+          <Typing alone={now.computers.length === 0} />
         </Page>
       ) : keyboard ? (
         <Keyboard now={now} onBack={() => setKeyboard(false)} />

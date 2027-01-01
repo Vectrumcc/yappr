@@ -25,6 +25,7 @@
     <string name="phone_too_old">This phone needs a newer Yappr</string>
     <string name="computer_too_old">%1$s needs a newer Yappr</string>
     <string name="computer_off">%1$s is off. Recordings wait in Yappr</string>
+    <string name="phone_alone">Without %1$s, this phone transcribes</string>
 
     <!-- The keyboard (YapprKeyboardService.kt). -->
     <string name="keyboard_name" translatable="false">Yappr</string>
@@ -70,6 +71,6 @@
     <!-- The bubble (YapprBubbleService.kt). -->
     <string name="bubble_name" translatable="false">Yappr Bubble</string>
     <string name="bubble_summary">A floating microphone next to text fields</string>
-    <string name="bubble_description">Shows a microphone at the side of the screen while you’re in a text field. Tap or hold it to speak. Your computer turns it into text, which is typed into the field.\n\nYappr uses this access only to notice that you’re in a text field and to type what you said. It doesn’t read or send anything else on your screen.</string>
+    <string name="bubble_description">Shows a microphone at the side of the screen while you’re in a text field. Tap or hold it to speak. Your computer or this phone turns it into text, which is typed into the field.\n\nYappr uses this access only to notice that you’re in a text field and to type what you said. It doesn’t read or send anything else on your screen.</string>
     <string name="bubble_dictate">Speak with Yappr</string>
 </resources>

@@ -1,7 +1,10 @@
 //! Runs the models in the store: picks the processor, falls back to the CPU,
 //! and measures.
 
-use super::{CancelToken, Detector, EngineError, LoadedModel, Processor, Vad, gpu, transcribe};
+use super::{
+    CancelToken, EngineError, Processor,
+    native::{Detector, LoadedModel, Vad, gpu, transcribe},
+};
 use crate::{
     audio,
     catalog::{LanguagePlan, Model, catalog},
@@ -29,6 +32,8 @@ pub struct LocalEngine {
     loaded: Option<(String, LoadedModel)>,
     /// Models that failed on the graphics card since the app started.
     not_on_gpu: HashSet<String>,
+    /// Longer stretches are split, in seconds, whatever the model allows.
+    longest: f64,
 }
 
 impl LocalEngine {
@@ -41,7 +46,15 @@ impl LocalEngine {
             detector: None,
             loaded: None,
             not_on_gpu: HashSet::new(),
+            longest: f64::INFINITY,
         }
+    }
+
+    /// Never gives a model more than this at once. Some need memory for every
+    /// second, and a phone has little of it.
+    pub fn at_most(mut self, seconds: f64) -> Self {
+        self.longest = seconds;
+        self
     }
 
     fn find(&self, id: &str) -> Result<&'static Model, EngineError> {
@@ -123,7 +136,8 @@ impl LocalEngine {
         let (Some(vad), Some((_, loaded))) = (&mut self.vad, &mut self.loaded) else {
             return Err(EngineError::Failed("nothing is loaded".into()));
         };
-        let limit = model.max_audio_seconds;
+        let limit = model.max_audio_seconds.unwrap_or(f64::INFINITY);
+        let limit = Some(limit.min(self.longest)).filter(|l| l.is_finite());
         transcribe(
             loaded,
             vad,

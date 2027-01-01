@@ -55,12 +55,13 @@ impl Stop {
 }
 
 pub fn agent() -> ureq::Agent {
+    #[cfg(not(target_os = "android"))]
+    let trusted = ureq::tls::RootCerts::PlatformVerifier;
+    // Asking Android itself takes Kotlin. The checksums are what counts.
+    #[cfg(target_os = "android")]
+    let trusted = ureq::tls::RootCerts::WebPki;
     ureq::Agent::config_builder()
-        .tls_config(
-            ureq::tls::TlsConfig::builder()
-                .root_certs(ureq::tls::RootCerts::PlatformVerifier)
-                .build(),
-        )
+        .tls_config(ureq::tls::TlsConfig::builder().root_certs(trusted).build())
         .user_agent("yappr")
         .timeout_connect(Some(Duration::from_secs(20)))
         .timeout_recv_response(Some(Duration::from_secs(60)))
@@ -83,13 +84,16 @@ pub fn free_space(path: &Path) -> u64 {
     }
     // SAFETY: filled in, since the call succeeded.
     let stat = unsafe { stat.assume_init() };
-    stat.f_bavail * stat.f_frsize
+    // With 32 bits these are smaller numbers.
+    #[allow(clippy::unnecessary_cast)]
+    let (blocks, size) = (stat.f_bavail as u64, stat.f_frsize as u64);
+    blocks * size
 }
 
 /// How often a broken connection is picked up again before giving up.
 const ATTEMPTS: u32 = 5;
 /// Space left over for everything else on the computer.
-pub(crate) const RESERVE: u64 = 200 << 20;
+pub const RESERVE: u64 = 200 << 20;
 
 /// Downloads `url` to `target`, which appears only once size and checksum
 /// match. What an interrupted download already has is kept for next time.
@@ -330,11 +334,29 @@ impl Store {
         stop: &Stop,
         progress: &mut dyn FnMut(u64),
     ) -> Result<(), DownloadError> {
+        self.download_file(agent, model, model.file(), stop, progress)
+    }
+
+    /// The same for one of a model's other sizes.
+    pub fn download_file(
+        &self,
+        agent: &ureq::Agent,
+        model: &Model,
+        file: &File,
+        stop: &Stop,
+        progress: &mut dyn FnMut(u64),
+    ) -> Result<(), DownloadError> {
         if self.is_installed(model) {
             return Ok(());
         }
-        let url = model.url(&self.host);
-        fetch(agent, &url, model.file(), &self.path(model), stop, progress)
+        let url = model.url(&self.host, file);
+        let target = self.dir.join(&file.filename);
+        fetch(agent, &url, file, &target, stop, progress)
+    }
+
+    /// How much of a file is here, from a download that isn't finished.
+    pub fn arrived(&self, file: &File) -> u64 {
+        fs::metadata(part_path(&self.dir.join(&file.filename))).map_or(0, |m| m.len())
     }
 
     /// Deletes a model, or what an interrupted download left.
@@ -355,7 +377,7 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::paths::testing::Temp;
+    use crate::testing::Temp;
     use std::{
         io::{BufRead, BufReader},
         net::TcpListener,
