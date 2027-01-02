@@ -1,11 +1,12 @@
-//! Everything the phone app decides. The app, its keyboard and its bubble run
-//! in one process and share one [`Phone`]: one connection to each paired
+//! Everything the phone app decides. The app, its keyboard, its bubble and its
+//! tile run in one process and share one [`Phone`]: one connection to each paired
 //! computer, one history. Android's part only records, types and draws.
 //!
 //! No text is ever logged.
 
 pub mod history;
 pub mod taught;
+pub mod tile;
 pub mod typing;
 
 use anyhow::{Context, Result};
@@ -16,7 +17,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use taught::{Taught, Word};
 use typing::KeyboardSettings;
@@ -42,6 +43,8 @@ pub enum Place {
     App,
     Keyboard,
     Bubble,
+    /// The one in Quick Settings, see [`tile`].
+    Tile,
 }
 
 /// Where the text should go.
@@ -52,7 +55,7 @@ pub enum To {
     Phone,
     /// The cursor of the computer that is chosen when speaking starts.
     Computer,
-    /// Only the history, when trying again.
+    /// Only the history: a note, or when trying again.
     History,
 }
 
@@ -217,6 +220,11 @@ pub enum Event {
         how: Ended,
         text: Option<String>,
     },
+    /// A note is in the history, which is all that was wanted.
+    Saved {
+        id: u64,
+        place: Place,
+    },
     /// Nobody spoke, or only for a moment.
     Nothing {
         id: u64,
@@ -258,6 +266,8 @@ struct Job {
     problem: Option<String>,
     /// Said into a field that nothing should be remembered of.
     private: bool,
+    /// It was in the history before, and someone tries it again.
+    again: bool,
     recording: Arc<Recording>,
     cancel: CancelToken,
     journal: Option<Journal>,
@@ -275,6 +285,11 @@ struct Inner {
     arrivals: u64,
     jobs: HashMap<u64, Job>,
     recording: Option<u64>,
+    /// The computers that said they don't know this phone any more. Being off
+    /// afterwards doesn't change that.
+    forgotten: HashSet<String>,
+    /// When the tile last began or ended a note.
+    noted: Option<Instant>,
 }
 
 type Watcher = Box<dyn Fn(&Event) + Send + Sync>;
@@ -338,6 +353,8 @@ impl Phone {
                 arrivals: 0,
                 jobs: HashMap::new(),
                 recording: None,
+                forgotten: HashSet::new(),
+                noted: None,
             }),
             taught: Mutex::new(Taught::load(dir)),
             words_file: Mutex::default(),
@@ -452,7 +469,13 @@ impl Phone {
             .into_iter()
             .map(|server| {
                 let view = inner.remotes.get(&server.id).map(|r| r.view());
-                Computer::new(server, view)
+                let mut computer = Computer::new(server, view);
+                if matches!(computer.link, State::Connecting | State::Off)
+                    && inner.forgotten.contains(&computer.id)
+                {
+                    computer.link = State::NotPaired;
+                }
+                computer
             })
             .collect();
         let wanted = inner.settings.computer.as_ref();
@@ -481,8 +504,23 @@ impl Phone {
     }
 
     fn tell_link(&self) {
+        self.remember_refusals();
         self.share_words();
         self.tell(Event::Link(Box::new(self.snapshot())));
+    }
+
+    fn remember_refusals(&self) {
+        let mut inner = lock(&self.0.inner);
+        let Inner {
+            remotes, forgotten, ..
+        } = &mut *inner;
+        for (id, remote) in remotes {
+            match remote.view().link {
+                Link::Refused(Refusal::NotPaired) => forgotten.insert(id.clone()),
+                Link::Connected => forgotten.remove(id),
+                _ => false,
+            };
+        }
     }
 
     // --- Words ---
@@ -548,7 +586,11 @@ impl Phone {
         let id = server.id.clone();
         saved(self.0.servers.put(server));
         // If it was paired before, that connection has the old key.
-        let old = lock(&self.0.inner).remotes.remove(&id);
+        let old = {
+            let mut inner = lock(&self.0.inner);
+            inner.forgotten.remove(&id);
+            inner.remotes.remove(&id)
+        };
         drop(old);
         self.connect();
         self.change_settings(|s| s.computer = Some(id));
@@ -604,6 +646,12 @@ impl Phone {
     /// Begins a recording. It works without a connection too: a computer may be
     /// back before the end, and otherwise the recording is kept.
     pub fn start(&self, place: Place, to: To, private: bool) -> Result<u64, Cant> {
+        // Nobody chose a cursor for a note, whatever is asked for.
+        let to = if place == Place::Tile {
+            To::History
+        } else {
+            to
+        };
         self.connect();
         let id = {
             let mut inner = lock(&self.0.inner);
@@ -617,6 +665,9 @@ impl Phone {
                 Cant::Storage
             })?;
             inner.recording = Some(id);
+            if place == Place::Tile {
+                inner.noted = Some(Instant::now());
+            }
             inner.jobs.insert(
                 id,
                 Job {
@@ -626,6 +677,7 @@ impl Phone {
                     asked: vec![first],
                     problem: None,
                     private,
+                    again: false,
                     recording: Recording::new(),
                     cancel: CancelToken::new(),
                     journal: Some(journal),
@@ -708,7 +760,11 @@ impl Phone {
                 return;
             };
             job.journal = None;
-            (job.recording.clone(), job.place)
+            let (recording, place) = (job.recording.clone(), job.place);
+            if place == Place::Tile {
+                inner.noted = Some(Instant::now());
+            }
+            (recording, place)
         };
         if recording.length().as_secs_f64() < SHORTEST {
             self.cancel(id);
@@ -730,8 +786,7 @@ impl Phone {
             let Some(job) = inner.jobs.remove(&id) else {
                 return;
             };
-            if job.to == To::History {
-                // It was there before.
+            if job.again {
                 saved(inner.history.change(id, |e| e.busy = false));
             } else {
                 saved(inner.history.remove(id));
@@ -753,10 +808,14 @@ impl Phone {
             && *problem != Problem::Cancelled
         {
             let now = self.look(&inner);
-            let name = now
-                .find(job.asked.last())
-                .map_or("the computer", |c| c.name.as_str());
-            job.problem.get_or_insert_with(|| problem.explain(name));
+            let asked = now.find(job.asked.last());
+            let name = asked.map_or("the computer", |c| c.name.as_str());
+            job.problem.get_or_insert_with(|| match asked {
+                Some(c) if c.link == State::NotPaired => {
+                    format!("{name} doesn’t know this phone any more")
+                }
+                _ => problem.explain(name),
+            });
             // Any of the computers may transcribe. The recording is complete
             // here, or still growing, so another one gets all of it.
             if *problem != Problem::TooLong
@@ -819,7 +878,7 @@ impl Phone {
         let remote = target.as_ref().and_then(|t| inner.remotes.get(&t.id));
         let remote = remote.cloned();
         // Still a job, so that the connection stays and `typed` knows it.
-        let to = job.to;
+        let (to, again) = (job.to, job.again);
         job.private = forget;
         if to != To::History {
             inner.jobs.insert(id, job);
@@ -828,7 +887,9 @@ impl Phone {
         events.push(Event::History);
         events.into_iter().for_each(|e| self.tell(e));
         match to {
-            To::History => {}
+            // Kept even without a history: the text is nowhere else.
+            To::History if again => {}
+            To::History => self.tell(Event::Saved { id, place }),
             To::Phone => self.tell(Event::Text { id, place, text }),
             To::Computer => {
                 let computer = target.map_or_else(|| "the computer".to_owned(), |t| t.name);
@@ -917,6 +978,7 @@ impl Phone {
                     asked: vec![first],
                     problem: None,
                     private: false,
+                    again: true,
                     recording: Recording::complete(pcm),
                     cancel: CancelToken::new(),
                     journal: None,

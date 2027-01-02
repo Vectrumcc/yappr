@@ -37,12 +37,14 @@ export const Settings = ({
   chosen,
   onTyping,
   onKeyboard,
+  onTile,
   onAdd,
 }: {
   now: Snapshot;
   chosen: Computer;
   onTyping: () => void;
   onKeyboard: () => void;
+  onTile: () => void;
   onAdd: () => void;
 }) => {
   const status = useStatus();
@@ -170,6 +172,17 @@ export const Settings = ({
         />
       </div>
 
+      <Section>Notes</Section>
+      <div className="rows">
+        <Row
+          left={<Round name="mic" />}
+          title="A tile for notes"
+          below="In Quick Settings. Speak one from any app"
+          right={<Icon name="forward" size={24} />}
+          onClick={onTile}
+        />
+      </div>
+
       <Section>Dictation</Section>
       <div className="rows">
         <Row
@@ -180,7 +193,7 @@ export const Settings = ({
         />
         <Row
           title="Keep a history"
-          below="Only on this phone. Without it, only recordings that failed are kept"
+          below="Only on this phone. Without it, only notes and recordings that failed are kept"
           right={
             <Toggle
               on={now.settings.keep_history}

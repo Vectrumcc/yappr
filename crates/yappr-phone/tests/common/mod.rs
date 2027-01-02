@@ -117,6 +117,12 @@ impl Computer {
         self.clients.let_type(&phone, true).unwrap();
     }
 
+    /// As if someone removed it in the window.
+    pub fn forget_phone(&self) {
+        let phone = self.clients.list()[0].id.clone();
+        self.server.as_ref().unwrap().revoke(&phone).unwrap();
+    }
+
     pub fn turn_off(&mut self) {
         self.server = None;
     }
@@ -168,6 +174,7 @@ pub fn end(events: &Events, id: u64) -> Event {
         let end = events.iter().find(|e| match e {
             Event::Text { id: i, .. }
             | Event::There { id: i, .. }
+            | Event::Saved { id: i, .. }
             | Event::Nothing { id: i, .. }
             | Event::Failed { id: i, .. } => *i == id,
             _ => false,
