@@ -3,6 +3,7 @@
 
 mod gnome;
 mod handy;
+mod plugins;
 mod updates;
 
 use crate::{
@@ -26,6 +27,7 @@ use crate::{
         server::{Host, InsertAnswer, Server},
     },
     paths::Paths,
+    plugins::for_the_cursor,
     recorder::{Levels, Microphone},
     recording::Recording,
     service,
@@ -37,6 +39,7 @@ use crate::{
     worker::{Answer, Engine, Job, Problem, Request, Speeds, Transcriber, Worker},
 };
 use anyhow::{Context, Result};
+use plugins::Whose;
 use semver::Version;
 use std::{
     collections::{HashMap, HashSet},
@@ -130,6 +133,8 @@ pub enum Do {
     AllowTyping,
     /// The user may have changed something in GNOME.
     LookAtGnome,
+    /// Something may have changed in the plugins folder.
+    LookAtPlugins,
     /// The window system can't show the pill.
     NoPill,
     /// The music goes on, even in the middle of a recording.
@@ -198,6 +203,7 @@ enum Event {
     MovingIn(u32),
     /// `None` if it was stopped.
     MovedIn(Option<Box<FromHandy>>),
+    Plugins(plugins::News),
 }
 
 type Watcher = Box<dyn Fn() + Send + Sync>;
@@ -289,6 +295,8 @@ impl App {
             let _ = tell.send(Event::Do(Do::Show));
         });
 
+        let plugins = plugins::Plugins::start(&parts.paths);
+
         let view = View {
             about: parts.about,
             phase: view::Phase::Idle,
@@ -309,6 +317,7 @@ impl App {
             gnome: None,
             updates: Default::default(),
             handy: Default::default(),
+            plugins: plugins.shown(),
             quitting: false,
             restarting: false,
             settings,
@@ -352,6 +361,7 @@ impl App {
             updating,
             handy: parts.handy,
             moving_in: None,
+            plugins,
             listening: false,
             trying: false,
             notice_until: None,
@@ -547,6 +557,8 @@ struct Current {
     problem: Option<String>,
     /// The entry this came from, when trying again.
     entry: Option<i64>,
+    /// The text without plugins, from when they get it until it's saved.
+    before: Option<String>,
 }
 
 /// Lets clients use this computer.
@@ -615,6 +627,7 @@ struct Hub {
     handy: Places,
     /// Stops taking over from Handy, while that runs.
     moving_in: Option<Stop>,
+    plugins: plugins::Plugins,
     listening: bool,
     trying: bool,
     notice_until: Option<Instant>,
@@ -808,6 +821,7 @@ impl Hub {
             Event::HandyFound(found) => self.view.handy.found = found,
             Event::MovingIn(percent) => self.moving_in(percent),
             Event::MovedIn(outcome) => self.moved_in(outcome),
+            Event::Plugins(news) => self.plugins_said(news),
         }
     }
 
@@ -882,6 +896,7 @@ impl Hub {
             Do::SetUpKey => self.set_up_key(),
             Do::AllowTyping => self.allow_typing(),
             Do::LookAtGnome => self.look_at_gnome(),
+            Do::LookAtPlugins => self.look_at_plugins(),
             Do::NoPill => self.no_pill(),
             Do::LetPlay => self.let_play_now(),
             Do::Update => {
@@ -902,6 +917,7 @@ impl Hub {
         self.jobs.values().for_each(|j| j.cancel.cancel());
         self.stops.values().for_each(Stop::stop);
         self.stop_taking_over();
+        self.stop_plugins();
         // Nothing can be done about it once the program is gone.
         self.media.finish();
         self.view.quitting = true;
@@ -915,6 +931,7 @@ impl Hub {
             return;
         }
         self.save();
+        self.plugins_changed(&after);
         if before.dictation.microphone != after.dictation.microphone {
             self.listen_again();
         }
@@ -1068,6 +1085,7 @@ impl Hub {
             local,
             problem: None,
             entry,
+            before: None,
         };
         self.request(id, &job, local);
         self.jobs.insert(id, job);
@@ -1105,11 +1123,16 @@ impl Hub {
             // The other computer after all, but this one is already on it.
             return;
         }
+        if job.before.is_some() {
+            // Only the first answer counts, and the plugins have that.
+            return;
+        }
         match answer {
-            Ok(text) => {
-                let text = text.map(|t| vocab::apply(&self.view.settings.vocabulary, &t).text);
-                self.input(Input::Transcribed { id, text });
+            Ok(Some(text)) => {
+                let text = vocab::apply(&self.view.settings.vocabulary, &text).text;
+                self.write(Whose::Dictation(id), text);
             }
+            Ok(None) => self.input(Input::Transcribed { id, text: None }),
             Err(Problem::Cancelled) => {}
             // The questions say themselves that the model is on its way.
             Err(Problem::NoModel) if self.trying => {
@@ -1132,9 +1155,9 @@ impl Hub {
     }
 
     fn insert(&mut self, id: Id, text: String) -> Option<Input> {
-        let job = self.jobs.get(&id)?;
+        let before = self.jobs.get_mut(&id)?.before.take();
         // Saved first: whatever happens next, the text isn't lost.
-        self.remember(job, &text);
+        self.remember(&self.jobs[&id], &text, before.as_deref());
         self.view.history += 1;
         if self.trying {
             self.view.tried = Some(text);
@@ -1142,19 +1165,26 @@ impl Hub {
             return Some(Input::Inserted(id));
         }
         let way = Way::from(&self.view.settings.dictation);
+        let text = match before {
+            Some(_) => for_the_cursor(&text, &way).into_owned(),
+            None => text,
+        };
         let _ = self.inserter.send(Put::Text { id, text, way });
         None
     }
 
-    fn remember(&self, job: &Current, text: &str) {
+    /// `before` is the text without plugins, if it went through any.
+    fn remember(&self, job: &Current, text: &str, before: Option<&str>) {
         let keep = self.view.settings.dictation.keep_history;
         let history = lock(&self.history);
         let result = match job.entry {
-            Some(entry) => history.resolve(entry, text, keep),
-            None => history
-                .add(job.started, &job.recording.pcm(), text, keep)
-                .map(drop),
+            Some(entry) => history.resolve(entry, text, keep).map(|()| Some(entry)),
+            None => history.add(job.started, &job.recording.pcm(), text, keep),
         };
+        let result = result.and_then(|entry| match (entry, before) {
+            (Some(entry), Some(before)) => history.set_original(entry, before),
+            _ => Ok(()),
+        });
         if let Err(e) = result {
             log::error!("the history can't be saved: {e:#}");
         }
@@ -1283,19 +1313,14 @@ impl Hub {
             self.request_retry(entry, true);
             return;
         }
+        if let Ok(Some(text)) = &answer {
+            let text = vocab::apply(&self.view.settings.vocabulary, text).text;
+            return self.write(Whose::Entry(entry), text);
+        }
         self.view.retrying.remove(&entry);
         let result = match answer {
-            Ok(text) => {
-                // Someone may have been quiet. Then there is nothing to keep.
-                let text = text.map(|t| vocab::apply(&self.view.settings.vocabulary, &t).text);
-                match text {
-                    Some(text) => {
-                        let keep = self.view.settings.dictation.keep_history;
-                        lock(&self.history).resolve(entry, &text, keep)
-                    }
-                    None => lock(&self.history).set_problem(entry, "nobody spoke"),
-                }
-            }
+            // Someone may have been quiet. Then there is nothing to keep.
+            Ok(_) => lock(&self.history).set_problem(entry, "nobody spoke"),
             Err(problem) => {
                 let remote = self
                     .view
@@ -1623,8 +1648,7 @@ impl Hub {
     fn insert_here(&mut self, text: &str, answer: InsertAnswer) {
         self.last_use = Instant::now();
         let text = vocab::apply(&self.view.settings.vocabulary, text).text;
-        let way = Way::from(&self.view.settings.dictation);
-        let _ = self.inserter.send(Put::FromPhone { text, way, answer });
+        self.write(Whose::Phone(answer), text);
     }
 
     fn revoke(&mut self, client: &str) -> Result<bool> {

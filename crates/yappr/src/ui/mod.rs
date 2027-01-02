@@ -15,6 +15,7 @@ mod models;
 mod overlay;
 mod parts;
 mod picker;
+mod plugins;
 mod qr;
 mod settings;
 mod setup;

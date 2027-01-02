@@ -97,6 +97,47 @@ They are in the git history before 1.0. `data/` is untouched.
   music to be back.
 - If a browser speaks for itself, its Plasma helper isn't told as well.
 
+## Plugins
+
+- **A plugin is a program, not a library:** the text goes in, the changed one
+  comes out. Any language will do, and whatever goes wrong stays outside Yappr.
+  There is no store, nothing is downloaded, and none can change the window.
+- **New ones are off.** The settings only list the names of those that are on, so
+  a new file can't switch itself on. A changed file with the same name stays on:
+  whoever can write there can already run programs as you.
+- **They come last,** after the vocabulary. They run once for each text, on the
+  computer whose user switched them on, so nobody else can start them from
+  outside.
+- **What another computer or a phone gets has no plugins of this one.** They
+  belong to the person, not to the model. What a phone sends to this computer's
+  cursor does go through them, because it ends up in this user's apps.
+- **`yappr transcribe` has none.** It prints what the model heard, also without
+  the vocabulary, and a pipe does the same.
+- **One thread runs them all,** one text after another, so a plugin with a file of
+  its own never meets itself. The hub waits for nothing. Without plugins a text
+  doesn't even go there.
+- **5 seconds each, 10 together, and none later than 25 after the text was
+  ready.** A phone waits 45 seconds for its text to be typed.
+- **An empty answer counts as a failure.** A plugin that forgot to print looks the
+  same as one that means it, and guessing wrong would lose what was said.
+- **A plugin that fails stays on.** The next text may work, for instance once the
+  network is back. The pill names it each time.
+- **Stopping one stops everything it started.** Its process group isn't enough,
+  because a program can leave that. All carry a variable that Yappr looks for in
+  `/proc`. Whoever removes it on purpose gets away. If a plugin answers properly,
+  what it left running may go on.
+- **It only learns the languages** besides the text. The app that is being typed
+  into isn't known on every desktop, and may be another one by the time the text
+  is there. More variables can be added later.
+- **What it prints as an error goes nowhere,** because it could quote the text. The
+  log has the plugin's name and what went wrong.
+- **Line breaks and tabs from a plugin become spaces** wherever Yappr presses
+  keys. They could send a message or run a command. The clipboard alone, a script
+  of your own and the History get them.
+- **The History keeps the finished text,** and the one from before if it was
+  another. That one is in a table of its own, so an older Yappr can still use the
+  database. If you quit while a plugin works, the text from before is saved.
+
 ## GNOME
 
 - **Text goes into the focused field through AT-SPI first,** then by pasting with

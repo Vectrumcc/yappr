@@ -19,6 +19,7 @@ pub mod media;
 pub mod net;
 pub mod paths;
 pub mod player;
+pub mod plugins;
 pub mod recommend;
 pub mod recorder;
 pub mod repetition;

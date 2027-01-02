@@ -4,6 +4,8 @@ use crate::{
     audio,
     paths::{Paths, private_dir},
 };
+mod original;
+
 use anyhow::{Context, Result};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf};
@@ -22,6 +24,8 @@ pub struct Entry {
     /// What to tell the user about a failed one.
     pub problem: Option<String>,
     pub has_recording: bool,
+    /// The text without plugins, if they changed it.
+    pub original: Option<String>,
 }
 
 /// A deleted entry, for undoing.
@@ -36,7 +40,8 @@ pub struct History {
     recordings: PathBuf,
 }
 
-const COLUMNS: &str = "id, created, seconds, text, problem, recording";
+const COLUMNS: &str = "id, created, seconds, text, problem, recording,
+    (SELECT o.text FROM original o WHERE o.id = dictation.id)";
 
 impl History {
     pub fn open(paths: &Paths) -> Result<Self> {
@@ -69,6 +74,7 @@ impl History {
                  COMMIT;",
             )?;
         }
+        original::create(&db)?;
         private_dir(&paths.recordings())?;
         let history = Self {
             db,
@@ -242,7 +248,9 @@ impl History {
                 deleted.recording.is_some()
             ],
         )?;
-        Ok(())
+        e.original
+            .as_ref()
+            .map_or(Ok(()), |text| self.set_original(e.id, text))
     }
 
     /// Deletes everything, including failed dictations.
@@ -325,6 +333,7 @@ fn read(row: &Row) -> rusqlite::Result<Entry> {
         text: row.get(3)?,
         problem: row.get(4)?,
         has_recording: row.get(5)?,
+        original: row.get(6)?,
     })
 }
 

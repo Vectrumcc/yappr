@@ -76,6 +76,7 @@ pub fn write(view: &View) -> String {
             found("wl-copy")
         ),
     );
+    line("Plugins", format!("{} on", s.plugins.on.len()));
     line(
         "Microphone",
         if s.dictation.microphone.is_some() {
