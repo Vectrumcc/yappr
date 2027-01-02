@@ -204,16 +204,18 @@ export const Choices = <T extends string>({
 
 /** Something to know right now. */
 export const Card = ({
+  face = "upset",
   title,
   children,
   action,
 }: {
+  face?: keyof typeof FACES;
   title: string;
   children: ReactNode;
   action?: ReactNode;
 }) => (
   <div className="card">
-    <Face which="upset" size={40} />
+    <Face which={face} size={40} />
     <span className="lines">
       <span className="title">{title}</span>
       <span className="below">{children}</span>
@@ -226,6 +228,7 @@ export const Dialog = ({
   title,
   children,
   yes,
+  no = "Cancel",
   look = "danger",
   busy,
   onYes,
@@ -234,6 +237,7 @@ export const Dialog = ({
   title: string;
   children: ReactNode;
   yes: string;
+  no?: string;
   look?: "main" | "danger";
   /** It can't be a yes yet. */
   busy?: boolean;
@@ -253,7 +257,7 @@ export const Dialog = ({
         {typeof children === "string" ? <p>{children}</p> : children}
         <div className="choices">
           <Button look="plain" onClick={onNo}>
-            Cancel
+            {no}
           </Button>
           <Button look={look} busy={busy} onClick={onYes}>
             {yes}

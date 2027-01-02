@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What the app needs to update itself. An app without that hasn't got this
+     either, see mobile/README.md. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- To hand a new version to Android's installer. Someone still has to
+         allow it once, and to confirm each update. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
+    <application>
+        <!-- Android says here how an installation goes. -->
+        <receiver
+            android:name=".UpdateReceiver"
+            android:exported="false" />
+    </application>
+</manifest>

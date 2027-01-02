@@ -8999,10 +8999,16 @@ name = "yappr-phone"
 version = "1.4.0"
 dependencies = [
  "anyhow",
+ "libc",
  "log",
+ "minisign",
+ "minisign-verify",
+ "semver",
  "serde",
  "serde_json",
+ "sha2 0.11.0",
  "tokio",
+ "ureq",
  "yappr-core",
  "yappr-link",
 ]

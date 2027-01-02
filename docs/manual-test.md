@@ -104,6 +104,14 @@ automatic tests.
       The text arrives, and nothing new is recorded.
 - [ ] Pair a second computer. Choose each and speak. Then turn the chosen one off:
       the text is on the phone's clipboard, and nothing is typed on the other.
+- [ ] Update the app from the last version, on a phone with Google's services and on
+      one by another maker. Android asks, then the app says what's new. The keyboard
+      and the bubble work without being turned on again, and the computer is still
+      paired.
+- [ ] Tap "Update" and say no when Android asks: nothing is lost, and "Install" is
+      there. Also cancel a download, and turn Wi-Fi off during one.
+- [ ] Speak into the keyboard while an update downloads. Android only asks once the
+      text is there and Yappr is on the screen.
 - [ ] Take a call while it listens.
 - [ ] Leave the phone alone for an hour, then speak straight away.
 

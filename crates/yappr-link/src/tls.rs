@@ -14,10 +14,13 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-// Its key exchange isn't safe from quantum computers. The provider that has
-// one needs far more to build, and this only guards a home network.
+/// The one cryptography of everything here.
+///
+/// Its key exchange isn't safe from quantum computers. The provider that has
+/// one needs far more to build, and this only guards a home network and the
+/// phone app's way to its public releases.
 #[allow(deprecated)]
-fn provider() -> Arc<CryptoProvider> {
+pub fn provider() -> Arc<CryptoProvider> {
     static PROVIDER: OnceLock<Arc<CryptoProvider>> = OnceLock::new();
     PROVIDER
         .get_or_init(|| Arc::new(rustls::crypto::ring::default_provider()))

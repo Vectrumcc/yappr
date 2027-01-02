@@ -12,8 +12,16 @@ serde.workspace = true
 serde_json.workspace = true
 log.workspace = true
 tokio = { version = "1", features = ["rt-multi-thread", "time"] }
+# Updates of the app.
+libc = "0.2"
+minisign-verify = "0.3"
+semver = { version = "1", features = ["serde"] }
+sha2 = "0.11"
+# Uses the cryptography of yappr-link, and brings its own list of authorities.
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
 
 [dev-dependencies]
+minisign = "0.11"
 yappr-core = { path = "../yappr-core", default-features = false }
 
 [lints]

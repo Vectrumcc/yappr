@@ -7,6 +7,7 @@
 pub mod history;
 pub mod taught;
 pub mod typing;
+pub mod update;
 
 use anyhow::{Context, Result};
 use history::{Entry, History, Journal, SHORTEST, samples};
@@ -67,6 +68,8 @@ pub struct Settings {
     /// gone, it is the one paired first.
     pub computer: Option<String>,
     pub setup_done: bool,
+    /// Looks for new versions of the app, see [`update`].
+    pub updates: bool,
     pub keyboard: KeyboardSettings,
 }
 
@@ -78,6 +81,7 @@ impl Default for Settings {
             to_computer: true,
             computer: None,
             setup_done: false,
+            updates: true,
             keyboard: KeyboardSettings::default(),
         }
     }
@@ -233,6 +237,8 @@ pub enum Event {
     History,
     /// The words someone added, see [`Phone::words`].
     Words,
+    /// There is news about an update, see [`update::Updates::view`].
+    Update,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -372,6 +378,17 @@ impl Phone {
         }
         self.connect();
         self.tell_link();
+    }
+
+    /// Whether someone looks at the app itself.
+    fn is_open(&self) -> bool {
+        lock(&self.0.inner).places.contains(&Place::App)
+    }
+
+    /// Whether someone speaks, or waits for their text.
+    fn is_dictating(&self) -> bool {
+        let inner = lock(&self.0.inner);
+        inner.recording.is_some() || !inner.jobs.is_empty()
     }
 
     /// The connections end a little later, unless someone else needs them.

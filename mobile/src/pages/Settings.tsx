@@ -1,6 +1,6 @@
 import { getVersion } from "@tauri-apps/api/app";
 import { useEffect, useState } from "react";
-import { setup, useStatus, useSwitch } from "../android";
+import { setup, updates, useStatus, useSwitch } from "../android";
 import { Dots } from "../Dots";
 import { Languages, nameOf } from "../Languages";
 import {
@@ -14,6 +14,7 @@ import {
   Tag,
   Toggle,
 } from "../parts";
+import { UpdateCard } from "../Update";
 import {
   changeSettings,
   transcriberOf,
@@ -192,6 +193,27 @@ export const Settings = ({
           }
         />
       </div>
+      {updates && (
+        <>
+          <Section>This app</Section>
+          <div className="rows">
+            <Row
+              title="Look for new versions"
+              below="Once a day on GitHub, while Yappr is open. You decide what is installed"
+              right={
+                <Toggle
+                  on={now.settings.updates}
+                  label="Look for new versions"
+                  onChange={(on) =>
+                    void changeSettings(now.settings, { updates: on })
+                  }
+                />
+              }
+            />
+          </div>
+          <UpdateCard />
+        </>
+      )}
       <p className="version">Yappr {version}</p>
 
       {forgetting && (

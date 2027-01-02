@@ -26,6 +26,11 @@ val keystoreProperties = Properties().apply {
     }
 }
 
+// Whether the app can update itself. A store that does that builds it with
+// YAPPR_WITHOUT_UPDATES=1, which `src-tauri/build.rs` reads as well: then there
+// is no code for it, and no permission.
+val updates = !providers.environmentVariable("YAPPR_WITHOUT_UPDATES").isPresent
+
 android {
     compileSdk = 37
     namespace = "io.github.johannso.yappr"
@@ -84,6 +89,13 @@ android {
     sourceSets.getByName("main").assets.srcDir("../../../../../assets/fonts")
     // The words and emoji for the keyboard.
     sourceSets.getByName("main").assets.srcDir("../../../../../crates/yappr-phone/words")
+    val folder = if (updates) "src/updates" else "src/withoutUpdates"
+    sourceSets.getByName("main").java.srcDir("$folder/java")
+    if (updates) {
+        listOf("debug", "release").forEach {
+            sourceSets.getByName(it).manifest.srcFile("$folder/AndroidManifest.xml")
+        }
+    }
 }
 
 kotlin {

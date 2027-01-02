@@ -32,6 +32,9 @@ behaviour. This folder only records, types and draws.
     words fit (`crates/yappr-phone/src/typing`).
   - `YapprBubbleService.kt` is the bubble next to a text field, an accessibility
     service. `Blob.kt` draws it and moves it.
+  - `Updates.kt` hands a new version of the app to Android. It's in `src/updates`,
+    and `src/withoutUpdates` has the one that does nothing, see below. What may be
+    installed and when is in `crates/yappr-phone/src/update`.
   - `MainActivity.kt` tells the screens which permissions are there and opens
     Android's settings.
   - `Theme.kt` is written by a test, as is `src/theme.css`. The colours are in
@@ -43,6 +46,9 @@ behaviour. This folder only records, types and draws.
   for another app. The Kotlin package and the names of the functions in
   `android.rs` contain it as well.
 - **Nothing in `android.rs` may panic.** That would end the whole app.
+- **Android gets no new version that wasn't checked.** The signature comes first, then
+  package, version and key, and the bytes that Android gets are counted once more
+  on their way. Only debug builds may get versions from somewhere else than GitHub.
 - Release builds are shrunk. What is only found by name needs a rule in
   `proguard-rules.pro`, or only the release breaks.
 - The screens have their words in place, the keyboard and the bubble in
@@ -114,6 +120,13 @@ keyAlias=yappr
 Every update has to be signed with the same key, so keep it safe. It never
 belongs in the repository.
 
+A store that updates its apps itself doesn't want them to do it too. With this, the
+app has nothing of it, neither the permission to install apps nor GitHub's address:
+
+```bash
+YAPPR_WITHOUT_UPDATES=1 bun run tauri android build --target aarch64 --target armv7 --apk
+```
+
 ## On the emulator
 
 Turning on the keyboard and the bubble without going through the settings:
@@ -132,3 +145,42 @@ with 16 bits and one channel, without a header:
 ```bash
 tail -c +45 ../assets/speech/jfk.wav > /tmp/speech.pcm && adb push /tmp/speech.pcm /data/local/tmp/ && adb shell "run-as io.github.johannso.yappr sh -c 'mkdir -p files; cat /data/local/tmp/speech.pcm > files/speech.pcm'"
 ```
+
+## Trying an update
+
+A debug build can get its versions from a pretended GitHub. A release build doesn't
+have that code. You need two versions signed with the same key, which debug builds on
+one computer are:
+
+```bash
+bun run tauri android build --debug --target x86_64 --apk --config '{"version":"9.9.9"}'
+```
+
+1. Put that APK into a folder as `download/v9.9.9/yappr-9.9.9-android.apk`, and sign
+   it with a minisign key made for this, never the real one:
+
+   ```bash
+   minisign -G -E -W -p test.pub -s test.key && minisign -S -s test.key -m yappr-9.9.9-android.apk -t "yappr 9.9.9 android"
+   ```
+
+2. Next to `download`, make a file `releases` like the answer of GitHub, with the size
+   of both files in bytes:
+
+   ```json
+   [{"tag_name": "v9.9.9", "body": "**Something new.**", "assets": [
+     {"name": "yappr-9.9.9-android.apk", "size": 123},
+     {"name": "yappr-9.9.9-android.apk.minisig", "size": 123}]}]
+   ```
+
+3. Serve that folder, and let the emulator get there:
+
+   ```bash
+   python3 -m http.server 5599 --bind 127.0.0.1 & adb reverse tcp:5599 tcp:5599
+   ```
+
+4. Tell the app, with the second line of `test.pub`, and start it again. Without
+   `update.json` it looks right away:
+
+   ```bash
+   echo '{"address": "http://127.0.0.1:5599", "key": "RW…"}' | adb shell "run-as io.github.johannso.yappr sh -c 'cat > yappr/update-source.json; rm -f yappr/update.json'"
+   ```

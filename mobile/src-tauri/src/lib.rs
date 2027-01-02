@@ -18,6 +18,8 @@ use yappr_phone::{Event, Phone, Settings, Snapshot, history::Entry, taught::Word
 
 #[cfg(target_os = "android")]
 mod android;
+#[cfg(updates)]
+mod updates;
 
 /// Opens it the first time, whoever comes first.
 fn open(dir: &Path, name: &str) -> Option<&'static Phone> {
@@ -178,6 +180,34 @@ fn unteach(word: String) -> Result<()> {
     Ok(())
 }
 
+/// How it stands with a new version of the app. Nothing if something else
+/// updates it.
+#[tauri::command]
+fn update() -> Option<serde_json::Value> {
+    #[cfg(updates)]
+    return updates::get().and_then(|u| serde_json::to_value(u.view()).ok());
+    #[cfg(not(updates))]
+    None
+}
+
+/// Not now.
+#[tauri::command]
+fn update_later() {
+    #[cfg(updates)]
+    if let Some(updates) = updates::get() {
+        updates.later();
+    }
+}
+
+/// Someone read that this version is new.
+#[tauri::command]
+fn update_seen() {
+    #[cfg(updates)]
+    if let Some(updates) = updates::get() {
+        updates.seen();
+    }
+}
+
 #[derive(Serialize)]
 struct Loudness {
     count: u64,
@@ -240,6 +270,9 @@ pub fn run() {
             words,
             teach,
             unteach,
+            update,
+            update_later,
+            update_seen,
             levels,
             languages,
         ])
