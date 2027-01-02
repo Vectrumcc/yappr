@@ -5,7 +5,14 @@ import { Dictation } from "./pages/Dictation";
 import { History } from "./pages/History";
 import { Keyboard } from "./pages/Keyboard";
 import { Settings } from "./pages/Settings";
-import { chosenOf, useHistory, useSnapshot } from "./phone";
+import { Shared } from "./pages/Shared";
+import {
+  chosenOf,
+  closeShown,
+  useHistory,
+  useShown,
+  useSnapshot,
+} from "./phone";
 import { Setup } from "./setup/Setup";
 import { Typing } from "./setup/Typing";
 
@@ -19,6 +26,7 @@ const TABS: [Tab, string, IconName][] = [
 export const App = () => {
   const now = useSnapshot();
   const entries = useHistory();
+  const shown = useShown();
   const phase = usePhase();
   const [tab, setTab] = useState<Tab>("dictation");
   const [open, setOpen] = useState<number | null>(null);
@@ -44,7 +52,7 @@ export const App = () => {
 
   if (!now || !entries) return null;
   const chosen = chosenOf(now);
-  if (!chosen || !now.settings.setup_done || adding) {
+  if (!chosen || !now.settings.setup_done || (adding && !shown)) {
     const another = chosen && now.settings.setup_done;
     return (
       <>
@@ -59,7 +67,14 @@ export const App = () => {
   }
   return (
     <div className="app">
-      {typing ? (
+      {shown ? (
+        <Shared
+          key={shown.id}
+          shown={shown}
+          entry={entries.find((e) => e.id === shown.id)}
+          onBack={() => void closeShown(shown.id)}
+        />
+      ) : typing ? (
         <Page title="Speak into other apps" onBack={() => setTyping(false)}>
           <Typing />
         </Page>
@@ -91,8 +106,9 @@ export const App = () => {
           <button
             key={id}
             type="button"
-            aria-current={tab === id && !typing ? "page" : undefined}
+            aria-current={tab === id && !typing && !shown ? "page" : undefined}
             onClick={() => {
+              if (shown) void closeShown(shown.id);
               setTyping(false);
               setKeyboard(false);
               setOpen(null);
