@@ -285,6 +285,65 @@ They are in the git history before 1.0. `data/` is untouched.
   app's screens. The phone shows as many columns around the cursor as fit.
 - It's in English only, like the desktop app.
 
+### Without a computer
+
+- **The phone is the last one to be asked,** after every paired computer, so a
+  computer is always first when there is one. A computer that fails hands the
+  recording on to the phone, as it would to the next computer.
+- **Text for a cursor follows the same rules as ever,** whoever transcribed it. If the
+  computer it was meant for is back when the text is ready, it's typed there, once.
+  Otherwise it's copied on the phone. It never goes to another computer, and nothing
+  is typed later.
+- **Without a model nothing changes:** the recording waits in the History. "Try
+  again" uses whoever can do it then, and that can be the phone.
+- **The engine is the desktop's,** in `yappr-engine`, with the list of models, the
+  downloads and their checksums. It has its own crate so that nothing of the desktop
+  gets into the phone. What the phone does with it is decided in `yappr-phone`.
+- **Phones with 32 bits have no engine.** It doesn't compile there, because its code
+  for ARM needs instructions that only 64 bits have. These phones have the app as it
+  was, and it doesn't mention models.
+- **Two or three models to choose from,** first the best one that knows all languages
+  someone speaks, then only smaller ones. One is on the phone at a time. The others
+  in the list are too large, or a smaller one is as good.
+- **They were measured** with the first 25 sentences of each language in FLEURS, on a
+  computer from 2010 with 6 cores. Its processor lacks what makes phones of today
+  fast at this, so only compare the speeds with each other:
+
+  | Model | Download | Memory | Wrong words | Speed in German |
+  | --- | --- | --- | --- | --- |
+  | Cohere Transcribe 2 Nano | 335 MB | 690 MB | German 3.0 %, English 6.3 %, French 8.7 %, Spanish 1.4 %, Polish 6.4 % | 2.8 × |
+  | Parakeet TDT 0.6B v3 | 485 MB | 1080 MB | German 4.5 %, English 6.5 %, French 9.1 %, Spanish 2.1 %, Polish 7.3 % | 2.0 × |
+  | Parakeet 110M | 90 MB | 350 MB | English 9.4 % | English 9.5 × |
+  | Whisper Small | 172 MB | 440 MB | German 9.2 % | 1.0 × |
+  | Whisper Base | 64 MB | 240 MB | German 19.2 %, English 12.2 %, French 33.3 %, Spanish 9.6 %, Polish 38.1 % | 3.6 × |
+
+- **Parakeet v3 is for languages Cohere's model doesn't know,** like Czech or Swedish.
+  Where both know a language, it's larger and no better.
+- **Whisper Base is offered although it makes many mistakes,** because it's the
+  smallest that knows so many languages, and Whisper Small may take as long as the
+  speaking did. The app says so for both. For English, Moonshine Base (13.0 %) and
+  Whisper Base.en (9.8 %) were no better than Parakeet.
+- **Canary 180M Flash isn't offered,** although it's half as large as Cohere's model
+  and faster. In German it leaves out about half of all numbers without a trace:
+  "since 1966" becomes "since". Nobody notices that in a text they send.
+- **A model may take a fifth of a phone's memory at most.** Otherwise it would hardly
+  ever find that much free. A phone with 4 GB still gets Cohere's model, one with less
+  gets the smaller ones.
+- **Recordings are split after 20 seconds at most,** at pauses, because models need
+  more memory for each second they hear at once. With Canary, 20 seconds took 630 MB,
+  30 took 750, and a minute and a half in one piece took 1.6 GB and got half of the
+  words wrong. Split like this, Cohere's model got 5.0 % wrong in long recordings.
+- **Memory is given back quickly:** after 30 seconds without use, when app, keyboard
+  and bubble are gone, and whenever Android asks for it. Loading again takes less
+  than a second. A model isn't loaded at all if there is less room than it needs.
+  Otherwise Android would end apps, maybe the keyboard someone is typing on. The
+  recording then waits in the History.
+- **A download that breaks off goes on where it stopped.** Cancelling it deletes what
+  has arrived. It ends with the app's process, so there is no notification for it.
+- **The libraries are packed in the APK and unpacked by Android,** because the engine
+  looks through a folder for the module that suits the processor. Of the modules for
+  ARM, two are left out: phones they are for can use another one nearly as well.
+
 ## Setup
 
 - Someone who already paired a computer isn't asked for a code.

@@ -1,14 +1,12 @@
-//! Speech to text on this computer, with transcribe.cpp.
+//! Everything that touches transcribe.cpp itself.
 
-mod local;
-pub mod segments;
-
-pub use local::LocalEngine;
-
+use super::{
+    CancelToken, EngineError, Processor,
+    segments::{self, Span},
+};
 use crate::audio;
 use crate::catalog::LanguagePlan;
 use anyhow::Result;
-use segments::Span;
 use std::path::Path;
 use std::sync::OnceLock;
 use transcribe_cpp::{
@@ -16,22 +14,8 @@ use transcribe_cpp::{
     ModelOptions, RunOptions, Session, SessionOptions, VadOptions, VadSession,
 };
 
-pub use yappr_link::request::CancelToken;
-
 /// Silero VAD, about 1 MB, always available.
 static VAD_MODEL: &[u8] = include_bytes!("../../../../assets/models/silero-vad-v6.2-F32.gguf");
-
-#[derive(Debug, thiserror::Error)]
-pub enum EngineError {
-    #[error("cancelled")]
-    Cancelled,
-    #[error("there isn't enough memory for this model")]
-    OutOfMemory,
-    #[error("the model file can't be used: {0}")]
-    BadModel(String),
-    #[error("{0}")]
-    Failed(String),
-}
 
 impl From<NativeError> for EngineError {
     fn from(e: NativeError) -> Self {
@@ -55,13 +39,6 @@ pub fn init() -> Result<()> {
     })
     .clone()
     .map_err(|e| anyhow::anyhow!("the speech engine can't start: {e}"))
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Processor {
-    Cpu,
-    Gpu,
 }
 
 /// Mesa's software renderers show up as Vulkan devices. They are the CPU in
@@ -145,6 +122,9 @@ pub fn threads() -> i32 {
     static THREADS: OnceLock<i32> = OnceLock::new();
     *THREADS.get_or_init(|| {
         let logical = std::thread::available_parallelism().map_or(4, |n| n.get());
+        if cfg!(target_os = "android") {
+            return strong_cores(&core_speeds()).clamp(2, 8).min(logical) as i32;
+        }
         let physical = std::fs::read_to_string("/proc/cpuinfo")
             .map(|info| count_cores(&info))
             .unwrap_or(0);
@@ -155,6 +135,28 @@ pub fn threads() -> i32 {
         };
         cores.clamp(1, 16) as i32
     })
+}
+
+/// The highest frequency of each core.
+fn core_speeds() -> Vec<u64> {
+    let speed = |core: usize| {
+        let file = format!("/sys/devices/system/cpu/cpu{core}/cpufreq/cpuinfo_max_freq");
+        std::fs::read_to_string(file).ok()?.trim().parse().ok()
+    };
+    (0..64).map_while(speed).collect()
+}
+
+/// Without the slowest kind of core: each step waits for the last thread, so
+/// the small cores of a phone would hold up its large ones.
+fn strong_cores(speeds: &[u64]) -> usize {
+    let Some(slowest) = speeds.iter().min() else {
+        // Nothing is known. Half of a phone's cores are usually small.
+        return 4;
+    };
+    match speeds.iter().filter(|s| *s > slowest).count() {
+        0 => speeds.len(),
+        strong => strong,
+    }
 }
 
 fn count_cores(cpuinfo: &str) -> usize {
@@ -266,8 +268,8 @@ impl Vad {
         let path = cache_dir.join("silero-vad-v6.2.gguf");
         let current = std::fs::metadata(&path).is_ok_and(|m| m.len() == VAD_MODEL.len() as u64);
         if !current {
-            crate::paths::private_dir(cache_dir)?;
-            crate::paths::write_private(&path, VAD_MODEL)?;
+            crate::files::private_dir(cache_dir)?;
+            crate::files::write_private(&path, VAD_MODEL)?;
         }
         let model = Model::load_with(
             &path,
@@ -414,5 +416,21 @@ mod tests {
         let info: String = [cpu(0, 0), cpu(0, 1), cpu(0, 0), cpu(0, 1)].concat();
         assert_eq!(count_cores(&info), 2);
         assert_eq!(count_cores("processor : 0\n\n"), 0);
+    }
+
+    #[test]
+    fn a_phones_small_cores_are_left_out() {
+        let of = |kinds: &[(usize, u64)]| {
+            let speeds: Vec<u64> = kinds
+                .iter()
+                .flat_map(|(n, speed)| std::iter::repeat_n(*speed, *n))
+                .collect();
+            strong_cores(&speeds)
+        };
+        assert_eq!(of(&[(4, 1_803_000), (3, 2_400_000), (1, 2_840_000)]), 4);
+        assert_eq!(of(&[(6, 2_000_000), (2, 2_200_000)]), 2);
+        // An emulator, or a phone with one kind only.
+        assert_eq!(of(&[(4, 2_000_000)]), 4);
+        assert_eq!(of(&[]), 4);
     }
 }

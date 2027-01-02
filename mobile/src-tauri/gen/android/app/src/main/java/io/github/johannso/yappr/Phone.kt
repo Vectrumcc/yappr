@@ -3,7 +3,9 @@ package io.github.johannso.yappr
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
+import android.content.ComponentCallbacks2
 import android.content.Context
+import android.content.res.Configuration
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -38,10 +40,12 @@ object Phone {
   /**
    * How it stands with the computer that transcribes: `connecting`,
    * `connected`, `off` and so on, or `unpaired` without any. While the chosen
-   * one is off, that is another one if there is one.
+   * one is off, that is another one if there is one, or `phone` if this phone
+   * does it itself.
    */
   var link = "connecting"
     private set
+  /** Its name, or that of the chosen one while this phone does it. */
   var computer: String? = null
     private set
   /** The keyboard's settings as Rust wrote them, only to see when they change. */
@@ -61,6 +65,12 @@ object Phone {
     started = true
     Typing.speak(app)
     nativeSnapshot()?.let { remember(JSONObject(it)) }
+    app.registerComponentCallbacks(object : ComponentCallbacks2 {
+      override fun onTrimMemory(level: Int) = nativeFreeMemory()
+      @Deprecated("Android still asks for it")
+      override fun onLowMemory() = nativeFreeMemory()
+      override fun onConfigurationChanged(new: Configuration) {}
+    })
     Thread({
       while (true) {
         val event = JSONObject(nativeNextEvent() ?: break)
@@ -88,11 +98,13 @@ object Phone {
 
   private fun remember(snapshot: JSONObject) {
     val computers = snapshot.optJSONArray("computers")
-    val transcriber = (0 until (computers?.length() ?: 0))
+    val alone = snapshot.optJSONObject("own")?.optBoolean("working") == true
+    val id = snapshot.optString(if (alone) "chosen" else "transcriber")
+    val found = (0 until (computers?.length() ?: 0))
       .mapNotNull { computers?.optJSONObject(it) }
-      .find { it.optString("id") == snapshot.optString("transcriber") }
-    link = transcriber?.optString("link") ?: "unpaired"
-    computer = transcriber?.optString("name")
+      .find { it.optString("id") == id }
+    link = if (alone) "phone" else found?.optString("link") ?: "unpaired"
+    computer = found?.optString("name")
     keyboard = snapshot.optJSONObject("settings")?.optString("keyboard") ?: ""
   }
 
@@ -163,6 +175,7 @@ object Phone {
   @JvmStatic private external fun nativeEnter(place: Int)
   @JvmStatic private external fun nativeLeave(place: Int)
   @JvmStatic private external fun nativeReconnect()
+  @JvmStatic private external fun nativeFreeMemory()
   @JvmStatic private external fun nativeStart(place: Int, toComputer: Boolean, private: Boolean): Long
   @JvmStatic private external fun nativeAudio(id: Long, pcm: ByteArray)
   @JvmStatic private external fun nativeStop(id: Long)

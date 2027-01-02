@@ -28,6 +28,7 @@ scripts/packages.sh                       # .deb, .rpm, Arch and AppImage from t
 scripts/notices.py                        # after changing a dependency
 scripts/words.py                          # word lists and emoji of the phone's keyboard
 cargo run --release -p yappr-phone --example how_well -- /tmp/sentences  # how well it types, see mobile/README.md
+cargo run --workspace --example small_models -- …  # how well small models hear, see mobile/README.md
 ```
 
 The first build compiles the engine (18 minutes). Install `ccache` and set
@@ -42,15 +43,13 @@ The first build compiles the engine (18 minutes). Install `ccache` and set
 - `app.rs` is the hub: one thread that owns all state and handles one `Event`
   after another. It publishes a `View` (`view.rs`) that the window draws.
   `app/updates.rs` is its part about updates.
-- `worker.rs` runs one transcription at a time and unloads idle models.
-  `engine/` wraps `transcribe-cpp`: silence, splitting, language detection.
 - `recorder.rs`, `insert.rs`, `player.rs`: microphone, cursor, speakers.
 - `tray.rs` is the icon in the desktop's tray. Its pictures are in `assets/tray`.
 - `desktop.rs` tells GNOME apart. `gnome/` is what only GNOME needs: `insert.rs`
   (the order of the ways, start here), `fields.rs` (AT-SPI), `portal.rs`,
   `keyboard.rs`, `shortcut.rs`, `notify.rs`. `pretended.rs` is a pretended GNOME
   on a private bus for tests. `app/gnome.rs` is the hub's part.
-- `catalog.rs`, `recommend.rs`, `grading.rs`, `machine.rs`, `download.rs`: models.
+- `recommend.rs`, `grading.rs`, `machine.rs`: which model suits this computer.
 - `handy.rs` moves in from Handy: it finds and checks models, `handy/settings.rs`
   translates settings, `app/handy.rs` is the hub's part. Handy's files are only
   read.
@@ -67,6 +66,12 @@ The first build compiles the engine (18 minutes). Install `ccache` and set
 with a file per page. `ui/theme.rs` has every colour, `ui/parts.rs` the
 building blocks.
 
+`crates/yappr-engine` turns speech into text, for both apps: `catalog.rs` and
+`download.rs` have the models. `worker.rs` runs one transcription at a time and
+unloads idle models. `engine/` wraps `transcribe-cpp`: silence, splitting, language
+detection. Without its feature `native` it builds for phones with 32 bits, which
+the engine can't run on.
+
 `crates/yappr-link` is what both apps share: messages, codes, the client, files,
 recordings, languages. `crates/yappr-dots` has the dot displays.
 
@@ -75,6 +80,7 @@ Its `typing/` is the keyboard: `typist.rs` is what a key does (start there),
 `guess.rs` and `glide.rs` find words, `tongue.rs` tells the language, `pairs.rs`
 knows which word follows which, `sounds.rs` finds those that sound alike,
 `learned.rs` remembers them. `taught.rs` shares added words with the computers.
+`own.rs` is the model on the phone itself.
 `mobile/` is the app around it: Tauri with screens in React, a keyboard and a
 bubble in Kotlin. A project of its own, see `mobile/README.md`. Its colours come
 from `theme.rs`: `YAPPR_WRITE_THEME=1 cargo test -p yappr the_phone_has`.

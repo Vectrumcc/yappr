@@ -139,7 +139,7 @@ class MainActivity : TauriActivity() {
 
   // From Android 17 on, an app can't reach anything on the local network
   // until the user allows it: connections just time out, as if the computer
-  // were off. Ask up front, since nothing in this app works without it.
+  // were off. Ask up front, since no computer can be reached without it.
   private fun requestLocalNetworkAccess() {
     if (Build.VERSION.SDK_INT < 37) return
     if (checkSelfPermission(LOCAL_NETWORK) != PackageManager.PERMISSION_GRANTED) {

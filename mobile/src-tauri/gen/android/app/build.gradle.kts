@@ -80,6 +80,11 @@ android {
     buildFeatures {
         buildConfig = true
     }
+    // The speech engine looks through a real folder for the module that suits
+    // the processor, so Android has to unpack the libraries.
+    packaging {
+        jniLibs.useLegacyPackaging = true
+    }
     // The desktop's fonts, for the keyboard and the bubble.
     sourceSets.getByName("main").assets.srcDir("../../../../../assets/fonts")
     // The words and emoji for the keyboard.

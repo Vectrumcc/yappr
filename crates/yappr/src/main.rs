@@ -9,7 +9,8 @@ mod ui;
 
 fn main() -> std::process::ExitCode {
     env_logger::Builder::from_env(
-        env_logger::Env::default().default_filter_or("warn,yappr=info,yappr_core=info"),
+        env_logger::Env::default()
+            .default_filter_or("warn,yappr=info,yappr_core=info,yappr_engine=info"),
     )
     .format_timestamp(None)
     .init();

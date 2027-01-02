@@ -129,7 +129,10 @@ impl Computer {
             set("XDG_DATA_HOME", at("data")),
             set("XDG_STATE_HOME", at("state")),
             set("XDG_RUNTIME_DIR", at("run")),
-            set("RUST_LOG", "warn,yappr=trace,yappr_core=trace".into()),
+            set(
+                "RUST_LOG",
+                "warn,yappr=trace,yappr_core=trace,yappr_engine=trace".into(),
+            ),
             set("RUST_BACKTRACE", "1".into()),
             set("YAPPR_TEST_NAME", name.into()),
             set(

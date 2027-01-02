@@ -481,6 +481,9 @@ class YapprBubbleService : AccessibilityService() {
     holding = dictation.start() && hold
     if (holding && Phone.link == "off") {
       say(getString(R.string.computer_off, Phone.computer ?: getString(R.string.your_computer)))
+    } else if (holding && Phone.link == "phone") {
+      // Who has no computer knows that it's always the phone.
+      Phone.computer?.let { say(getString(R.string.phone_alone, it)) }
     }
   }
 

@@ -1,0 +1,5 @@
+# How the speech engine is built for Android. Its build script asks for a
+# toolchain file by the name of the target.
+[env]
+CMAKE_TOOLCHAIN_FILE_aarch64_linux_android = { value = "android.toolchain.cmake", relative = true }
+CMAKE_TOOLCHAIN_FILE_x86_64_linux_android = { value = "android.toolchain.cmake", relative = true }
