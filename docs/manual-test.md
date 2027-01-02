@@ -19,6 +19,9 @@ automatic tests.
       a browser and a terminal. The clipboard is the old one afterwards.
 - [ ] While you speak, the pill is visible and the app underneath keeps the
       keyboard.
+- [ ] With a tray in the bar, the ghost is there. It turns into an ear while you
+      speak, into a brain until the text is there, and back. Restart the bar: the
+      icon comes back. A click on it opens the window.
 - [ ] Unplug a USB microphone while speaking. What you said before arrives.
 - [ ] Switch the theme on Omarchy. The window follows, the pill stays black.
 - [ ] Log out and in with "Start when I log in" on. The key works at once.

@@ -517,7 +517,7 @@ DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 
-### Material Symbols Rounded, reduced to the icons in use
+### Material Symbols Rounded, reduced to the icons in use, two of them in the tray icon
 
 Under the Apache licence 2.0, which is further down.
 

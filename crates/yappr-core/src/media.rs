@@ -6,6 +6,7 @@
 mod bus;
 
 pub use bus::Bus;
+pub(crate) use bus::address_in;
 
 use crate::insert::Environment;
 use std::{

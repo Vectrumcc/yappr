@@ -7,6 +7,7 @@ license.workspace = true
 [features]
 default = ["vulkan"]
 vulkan = ["yappr-core/vulkan"]
+hot-reload = ["gpui-kit/hot-reload"]
 
 [dependencies]
 yappr-dots = { path = "../yappr-dots" }

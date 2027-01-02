@@ -30,6 +30,7 @@ use crate::{
     recording::Recording,
     service,
     settings::{self, Origin, Refused, Settings},
+    tray::Tray,
     update::Updater,
     view::{self, Keys, Notice, View, explain},
     vocab,
@@ -143,6 +144,8 @@ pub enum Do {
     StopTakingOver,
     /// The window system is up, or there is none.
     Ready,
+    /// Opens the window.
+    Show,
     Dismiss,
     Quit,
 }
@@ -281,6 +284,10 @@ impl App {
         let microphone = microphone_thread(parts.microphone, levels.clone(), events.clone());
         let inserter = insert_thread(parts.inserter, events.clone());
         let media = Media::start(parts.players);
+        let tell = events.clone();
+        let tray = Tray::start(move || {
+            let _ = tell.send(Event::Do(Do::Show));
+        });
 
         let view = View {
             about: parts.about,
@@ -326,6 +333,7 @@ impl App {
             microphone,
             inserter,
             media,
+            tray,
             hushed: None,
             worker,
             speeds,
@@ -584,6 +592,7 @@ struct Hub {
     microphone: Sender<Hear>,
     inserter: Sender<Put>,
     media: Media,
+    tray: Tray,
     /// The recording that music and videos are paused for.
     hushed: Option<Id>,
     worker: Worker,
@@ -711,6 +720,7 @@ impl Hub {
     /// Shows the world what changed.
     fn publish(&mut self) {
         self.view.phase = self.dictation.phase();
+        self.tray.show(self.view.phase);
         {
             let mut shown = self
                 .outside
@@ -866,6 +876,7 @@ impl Hub {
             Do::Desktop(environment) => {
                 self.desktop_appeared(&environment);
                 self.media.set_environment(environment.clone());
+                self.tray.set_environment(&environment);
                 let _ = self.inserter.send(Put::Desktop(environment));
             }
             Do::SetUpKey => self.set_up_key(),
@@ -880,6 +891,7 @@ impl Hub {
             Do::TakeOver { settings } => self.take_over(settings),
             Do::StopTakingOver => self.stop_taking_over(),
             Do::Ready => self.updating.ready(),
+            Do::Show => self.view.show += 1,
             Do::Dismiss => self.dismiss(),
             Do::Quit => self.quit(),
         }

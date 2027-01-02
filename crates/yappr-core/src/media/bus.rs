@@ -64,7 +64,7 @@ impl Default for Bus {
 }
 
 /// Where the session's bus is, according to these variables.
-fn address_in(variable: impl Fn(&str) -> Option<String>) -> Option<String> {
+pub(crate) fn address_in(variable: impl Fn(&str) -> Option<String>) -> Option<String> {
     let get = |name| variable(name).filter(|v| !v.is_empty());
     match get("DBUS_SESSION_BUS_ADDRESS") {
         // There may be several ways to the same bus.

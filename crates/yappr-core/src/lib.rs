@@ -28,6 +28,7 @@ pub mod settings;
 pub mod setup;
 pub mod shortcuts;
 pub mod subprocess;
+pub mod tray;
 pub mod update;
 pub mod view;
 pub mod vocab;
