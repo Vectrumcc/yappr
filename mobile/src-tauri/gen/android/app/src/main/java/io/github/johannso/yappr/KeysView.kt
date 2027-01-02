@@ -199,7 +199,7 @@ class KeysView(context: Context, private val look: Theme, private val on: Listen
       Typing.Does.SPACE -> {
         text.textSize = dp(14)
         text.color = look.ink3
-        // Two languages may be too long for it.
+        // Several languages may be too long for it.
         val room = (box.width() - dp(12)) / text.measureText(label(key))
         if (room < 1) text.textSize *= room
         write(canvas, label(key), box.centerX(), box.centerY())
@@ -208,7 +208,7 @@ class KeysView(context: Context, private val look: Theme, private val on: Listen
         text.textSize = if (label(key).length > 1) dp(16) else dp(22)
         text.color = look.ink
         write(canvas, label(key), box.centerX(), box.centerY())
-        key.hold(shift).firstOrNull()?.takeIf { it[0].isDigit() }?.let {
+        key.hold(shift).firstOrNull { it[0].isDigit() }?.let {
           text.textSize = dp(10)
           text.color = look.ink3
           write(canvas, it, box.right - dp(7), box.top + dp(9))

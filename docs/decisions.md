@@ -233,9 +233,10 @@ They are in the git history before 1.0. `data/` is untouched.
   follows. Then both are looked at together, the bar shows both, and Delete brings
   both back. Only the last word is, never one that someone picked or put back, and
   only where the field says what is in it.
-- **Pairs and threes of words, and no neural network.** The lists add about 6 MB to
-  the download. Twice as many made hardly a difference, and all threes together
-  brought 0.2 points, so a network wouldn't have changed much either.
+- **Pairs and threes of words, and no neural network.** The lists add 4 to 5 MB to
+  the download for each language. Twice as many made hardly a difference, and all
+  threes together brought 0.2 points, so a network wouldn't have changed much either.
+  Only the languages in use are loaded. Each takes 15 to 22 MB of memory.
 - **An unknown word is only corrected if the other one is likelier than a new word
   with these letters.** So names and slang stay, and more so with a capital.
 - **What the finger nearly hit counts,** not only which key it was.
@@ -255,7 +256,27 @@ They are in the git history before 1.0. `data/` is untouched.
   that is hardly possible any more is ruled out: nothing of it is suggested or
   corrected into. Its words still aren't mistakes, so a Meeting stays one. A single
   borrowed word changes nothing, but several do, and a new sentence may be in the
-  other language.
+  other language. With three or four languages it's the same, but as each
+  is less likely to begin with, the limit for ruling one out is lower.
+- **All that is special about a language is in one file,** in `typing/languages`, and
+  all about its word list in one line of `scripts/words.py`. Every other part asks
+  these, so that a new language needs no code.
+- **French and Spanish accents that were left out come back.** Whoever types quickly
+  writes "etre" and "manana". If the word without them is one as well, such as "a" and
+  "à" or "esta" and "está", the other one has to be far likelier after the words
+  before, or together with the next one. If in doubt, it stays as it was typed. An
+  accent that someone held a key for is never taken away there.
+- **French "l'", "qu'" and the like are words of their own** that the next one follows
+  without a space. So "qu'il" needs no entry in the list, "l'ecole" becomes "l'école",
+  and what follows them is known. "jai" becomes "j'ai" only if it's no word itself.
+- **The keyboard keeps the space before a French "?", "!", ":" and ";" but never adds
+  one.** Canadians and most people in chats write none. It also never adds a Spanish
+  "¿" or "¡", since many leave them out in messages. If one is there, a sentence begins
+  after it, and "que" becomes "qué" more easily. Both are on the first page of signs
+  and behind the full stop.
+- **AZERTY has the apostrophe next to the n,** as French phones do, and Spanish has a
+  key for the ñ. Their own accents come first when a letter is held, and the digit
+  behind them, where the accents are needed in nearly every sentence.
 - **A new text likely goes on in the language of the last one in the same app.** Only
   the app and the language are written down, never a word of it, and nothing in
   private tabs. Which chat it is, Android doesn't say.
@@ -263,7 +284,15 @@ They are in the git history before 1.0. `data/` is untouched.
   language that was ruled out is left out too.
 - **Changes to this are measured,** not guessed: `examples/how_well.rs` types
   sentences that the lists were not made from, with shaky fingers, and counts what
-  comes out wrong.
+  comes out wrong. A new language should come close to these, each measured together
+  with English, and German for English itself:
+
+  | | Wrong words | Mistakes put right | Right words spoiled | Wrong when gliding |
+  | --- | --- | --- | --- | --- |
+  | English | 1.6% | 95.1% | 0.22% | 6.9% |
+  | German | 3.1% | 91.4% | 0.33% | 9.1% |
+  | French | 3.1% | 92.0% | 0.43% | 10.4% |
+  | Spanish | 3.5% | 90.4% | 0.50% | 10.2% |
 - **The globe's choice also counts for speaking into the keyboard,** and only there.
   One language is told to the computer as it is, since someone just chose it. With
   both, the languages from the settings count too. The keys stay with both, so

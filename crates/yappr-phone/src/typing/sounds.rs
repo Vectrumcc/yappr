@@ -2,11 +2,15 @@
 //! sounds, roughly. Those with the same consonants are looked at, and the vowels
 //! say how close they are.
 
-use super::{layout::Language, words::Words};
+use super::{
+    languages::{Language, Rule},
+    words::Words,
+};
 use std::{collections::HashSet, sync::LazyLock};
 
-/// `y` for ei, `W` for eu, `Q` for au.
-const VOWELS: &str = "aeiouöüyWQ";
+/// `y` for ei, `W` for eu, `Q` for au. The other capitals are what French says
+/// through the nose, as in sans, vin and bon.
+const VOWELS: &str = "aeiouöüyWQAIO";
 /// Further away, nobody mixes them up.
 const FARTHEST: f32 = 0.7;
 
@@ -39,120 +43,49 @@ fn key(sounds: &[char]) -> u64 {
     all.take(16).fold(0, |key, c| key << 4 | c)
 }
 
-/// The letters `at` a place, to look for what begins there.
-fn begins(letters: &[char], at: usize, with: &str) -> bool {
+/// How many letters `at` a place these are, if they are there. A `<` at the end
+/// says that e, i or y comes next, and a `_` that n, m and vowels don't.
+fn begins(letters: &[char], at: usize, with: &str) -> Option<usize> {
     let mut rest = letters[at..].iter();
-    with.chars().all(|c| rest.next() == Some(&c))
+    let mut count = 0;
+    for wanted in with.chars() {
+        let there = rest.next();
+        let fits = match wanted {
+            '<' => there.is_some_and(|c| "eiyéèêëíî".contains(*c)),
+            '_' => there.is_none_or(|c| !"aeiouyéèêëàâîïôûùœhnm".contains(*c)),
+            _ => {
+                count += 1;
+                there == Some(&wanted)
+            }
+        };
+        if !fits {
+            return None;
+        }
+    }
+    Some(count)
 }
 
-type Rule = (&'static str, &'static str);
+/// A rule for each letter of the alphabet and one for all others. Looking through
+/// all of them at every letter would take most of the time.
+type ByLetter = [Vec<Rule>; 27];
 
-/// The first that fits counts, so the longer ones come first.
-const ENGLISH: &[Rule] = &[
-    ("tion", "Sn"),
-    ("sion", "Sn"),
-    ("cian", "Sn"),
-    ("ould", "ud"),
-    ("sch", "sk"),
-    ("tch", "C"),
-    ("dge", "J"),
-    ("igh", "i"),
-    ("sh", "S"),
-    ("ch", "C"),
-    ("ph", "f"),
-    ("th", "T"),
-    ("ck", "k"),
-    ("gh", ""),
-    ("wh", "w"),
-    ("sce", "se"),
-    ("sci", "si"),
-    ("ce", "se"),
-    ("ci", "si"),
-    ("cy", "si"),
-    ("ge", "Je"),
-    ("gi", "Ji"),
-    ("gy", "Ji"),
-    ("qu", "kw"),
-    ("x", "ks"),
-    ("c", "k"),
-    ("q", "k"),
-    ("j", "J"),
-    ("ee", "i"),
-    ("ea", "i"),
-    ("ie", "i"),
-    ("ei", "e"),
-    ("ey", "e"),
-    ("ai", "e"),
-    ("ay", "e"),
-    ("au", "o"),
-    ("aw", "o"),
-    ("oa", "o"),
-    ("ow", "o"),
-    ("oo", "u"),
-    ("ou", "u"),
-    ("ew", "u"),
-    ("ue", "u"),
-    ("uy", "i"),
-];
-
-const GERMAN: &[Rule] = &[
-    ("tsch", "C"),
-    ("sch", "S"),
-    ("chs", "ks"),
-    ("ch", "x"),
-    ("ck", "k"),
-    ("ph", "f"),
-    ("th", "t"),
-    ("dt", "t"),
-    ("tz", "Z"),
-    ("ts", "Z"),
-    ("ce", "Ze"),
-    ("ci", "Zi"),
-    ("qu", "kv"),
-    ("ie", "i"),
-    ("ei", "y"),
-    ("ai", "y"),
-    ("ey", "y"),
-    ("ay", "y"),
-    ("eu", "W"),
-    ("oi", "W"),
-    ("oy", "W"),
-    ("au", "Q"),
-    ("v", "f"),
-    ("w", "v"),
-    ("x", "ks"),
-    ("z", "Z"),
-    ("c", "k"),
-    ("q", "k"),
-];
-
-/// Beginnings that sound different there.
-const ENGLISH_STARTS: &[Rule] = &[
-    ("kn", "n"),
-    ("gn", "n"),
-    ("pn", "n"),
-    ("ps", "s"),
-    ("wr", "r"),
-    ("who", "ho"),
-    ("two", "tu"),
-    ("gh", "g"),
-    ("x", "z"),
-    ("here", "hir"),
-];
-const GERMAN_STARTS: &[Rule] = &[("pf", "f"), ("ch", "k"), ("st", "St"), ("sp", "Sp")];
-
-/// Those for each letter of the alphabet. Looking through all of them at every
-/// letter would take most of the time.
-fn by_letter(rules: &'static [Rule]) -> [Vec<Rule>; 26] {
-    std::array::from_fn(|at| {
-        let letter = (b'a' + at as u8) as char;
-        let begin = |r: &&Rule| r.0.starts_with(letter);
-        rules.iter().filter(begin).copied().collect()
-    })
+fn number(letter: char) -> usize {
+    match letter {
+        'a'..='z' => letter as usize - 'a' as usize,
+        _ => 26,
+    }
 }
 
-static ENGLISH_BY_LETTER: LazyLock<[Vec<Rule>; 26]> = LazyLock::new(|| by_letter(ENGLISH));
-static GERMAN_BY_LETTER: LazyLock<[Vec<Rule>; 26]> = LazyLock::new(|| by_letter(GERMAN));
+static BY_LETTER: LazyLock<Vec<ByLetter>> = LazyLock::new(|| {
+    let of = |language: &Language| {
+        std::array::from_fn(|at| {
+            let begin = |r: &&Rule| r.0.chars().next().map(number) == Some(at);
+            let rules = language.facts().sounds.anywhere.iter();
+            rules.filter(begin).copied().collect()
+        })
+    };
+    Language::ALL.iter().map(of).collect()
+});
 
 /// What a word sounds like.
 fn sounds(language: Language, word: &str) -> Vec<char> {
@@ -161,11 +94,12 @@ fn sounds(language: Language, word: &str) -> Vec<char> {
         .flat_map(char::to_lowercase)
         .filter(|c| c.is_alphabetic())
         .collect();
-    let (rules, starts) = match language {
-        Language::English => (&*ENGLISH_BY_LETTER, ENGLISH_STARTS),
-        Language::German => (&*GERMAN_BY_LETTER, GERMAN_STARTS),
-    };
-    let german = language == Language::German;
+    let facts = &language.facts().sounds;
+    let by_letter = &BY_LETTER[language as usize];
+    let whole = |(from, _): &&Rule| begins(&letters, 0, from) == Some(letters.len());
+    if let Some((_, to)) = facts.whole.iter().find(whole) {
+        return to.chars().collect();
+    }
     let vowel = |at: usize| {
         letters
             .get(at)
@@ -174,19 +108,29 @@ fn sounds(language: Language, word: &str) -> Vec<char> {
     let mut all: Vec<char> = Vec::with_capacity(letters.len());
     let mut at = 0;
     while at < letters.len() {
-        let fits = |(from, _): &&Rule| begins(&letters, at, from);
-        let start = starts.iter().filter(|_| at == 0).find(fits);
+        let fits = |rule: &Rule| Some((begins(&letters, at, rule.0)?, *rule));
+        let start = facts.starts.iter().filter(|_| at == 0).find_map(fits);
         // China isn't Chaos.
-        let start = start
-            .filter(|(from, _)| *from != "ch" || !matches!(letters.get(2), Some('e' | 'i' | 'y')));
+        let start = start.filter(|(_, (from, _))| {
+            *from != "ch" || !matches!(letters.get(2), Some('e' | 'i' | 'y'))
+        });
         let letter = letters[at];
-        let number = (letter as usize).wrapping_sub('a' as usize);
-        let rules = rules.get(number).map_or(&[][..], Vec::as_slice);
-        if let Some((from, to)) = start.or_else(|| rules.iter().find(fits)) {
+        let end = || {
+            let mut ends = facts.ends.iter().filter_map(fits);
+            // Without another vowel, the e isn't silent.
+            let silent = |from: &str| !from.starts_with('e') || all.iter().any(|&s| is_vowel(s));
+            ends.find(|(count, (from, _))| at + count == letters.len() && silent(from))
+        };
+        let anywhere = || by_letter[number(letter)].iter().find_map(fits);
+        if let Some((count, (from, to))) = start.or_else(end).or_else(anywhere) {
             all.extend(to.chars());
-            at += from.chars().count();
+            at += count;
             // The e is only there for the sound before it.
-            if !german && at == letters.len() && all.last() == Some(&'e') && from.ends_with('e') {
+            if facts.silent_e
+                && at == letters.len()
+                && all.last() == Some(&'e')
+                && from.ends_with('e')
+            {
                 all.pop();
             }
             continue;
@@ -200,7 +144,7 @@ fn sounds(language: Language, word: &str) -> Vec<char> {
             'ä' | 'é' => all.push('e'),
             'ß' => all.push('s'),
             // As in plane.
-            'a' if !german
+            'a' if facts.other_a
                 && at + 3 == letters.len()
                 && letters[at + 2] == 'e'
                 && !vowel(at + 1) =>
@@ -209,13 +153,9 @@ fn sounds(language: Language, word: &str) -> Vec<char> {
             }
             // It makes the vowel before it longer.
             'h' if at > 0 && !(vowel(at + 1) && !vowel(at - 1)) => {}
-            'e' if !german && last && all.iter().any(|&s| is_vowel(s)) => {}
+            'e' if facts.silent_e && last && all.iter().any(|&s| is_vowel(s)) => {}
             'y' if vowel(at + 1) && at + 2 < letters.len() => all.push('j'),
-            'y' => all.push(if german { 'ü' } else { 'i' }),
-            'b' if german && last => all.push('p'),
-            'd' if german && last => all.push('t'),
-            'g' if german && last => all.push('k'),
-            'b' if !german && last && all.last() == Some(&'m') => {}
+            'y' => all.push(facts.y),
             _ => all.push(letter),
         }
         at += 1;
@@ -226,7 +166,7 @@ fn sounds(language: Language, word: &str) -> Vec<char> {
 
 /// Two sounds that are close to each other.
 const CLOSE: &[&str] = &[
-    "ei", "eö", "ea", "iü", "iy", "uo", "uü", "ao", "oö", "oQ", "yW",
+    "ei", "eö", "ea", "iü", "iy", "uo", "uü", "ao", "oö", "oQ", "yW", "AO", "AI",
 ];
 
 fn swap(a: char, b: char) -> f32 {
@@ -297,10 +237,9 @@ pub fn alike(words: &Words, language: Language, word: &str) -> Vec<(f32, String)
     let ids = words.sounds(language).with(key(&heard));
     let ids = ids.filter_map(|id| words.numbered(id));
     let small = word.to_lowercase();
-    let same = |other: &str| match language {
-        // A capital makes it another word.
-        Language::German => other == word,
-        Language::English => other.to_lowercase() == small,
+    let same = |other: &str| {
+        // Where nouns have a capital, it makes another word.
+        other == word || !language.facts().nouns && other.to_lowercase() == small
     };
     ids.filter(|&id| words.may_suggest(id) && !same(words.text(id)))
         .filter_map(|id| {

@@ -1,75 +1,8 @@
 //! Which key is where. Kotlin only multiplies this with the size of the screen.
 
-use super::field::Kind;
+pub use super::languages::Language;
+use super::{field::Kind, languages::DIGIT};
 use serde::Serialize;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Language {
-    English,
-    German,
-}
-
-impl Language {
-    pub const ALL: [Self; 2] = [Self::English, Self::German];
-
-    pub fn code(self) -> &'static str {
-        match self {
-            Self::English => "en",
-            Self::German => "de",
-        }
-    }
-
-    /// Also from something longer, such as `de-AT`.
-    pub fn from_code(code: &str) -> Option<Self> {
-        let base = code.split(['-', '_']).next().unwrap_or_default();
-        Self::ALL.into_iter().find(|l| l.code() == base)
-    }
-
-    /// What it calls itself.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::English => "English",
-            Self::German => "Deutsch",
-        }
-    }
-
-    /// What people call its keys: their first letters.
-    pub fn keys(self) -> &'static str {
-        match self {
-            Self::English => "QWERTY",
-            Self::German => "QWERTZ",
-        }
-    }
-
-    fn rows(self) -> [&'static str; 3] {
-        match self {
-            Self::English => ["qwertyuiop", "asdfghjkl", "zxcvbnm"],
-            Self::German => ["qwertzuiopü", "asdfghjklöä", "yxcvbnm"],
-        }
-    }
-
-    /// What holding a letter offers, the likeliest first.
-    fn hold(self, letter: char) -> &'static str {
-        match (self, letter) {
-            (Self::German, 's') => "ßśš",
-            (Self::German, 'a') => "äàáâæãå",
-            (Self::German, 'o') => "öòóôœõø",
-            (Self::German, 'u') => "üùúû",
-            (_, 'a') => "àáâäæãå",
-            (_, 'c') => "çćč",
-            (_, 'e') => "éèêëę€",
-            (_, 'i') => "íìîïį",
-            (_, 'l') => "ł",
-            (_, 'n') => "ñń",
-            (_, 'o') => "óòôöœõø",
-            (_, 's') => "ßśš",
-            (_, 'u') => "úùûü",
-            (_, 'y') => "ýÿ",
-            (_, 'z') => "žźż",
-            _ => "",
-        }
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Page {
@@ -150,30 +83,32 @@ fn typed(text: &str, hold: &[&str]) -> Key {
     key(Does::Type, text, hold, 1.)
 }
 
+fn typed_with(sign: char, hold: &str) -> Key {
+    let hold: Vec<String> = hold.chars().map(String::from).collect();
+    let hold: Vec<&str> = hold.iter().map(String::as_str).collect();
+    typed(&sign.to_string(), &hold)
+}
+
 /// Every sign a key of its own.
-fn signs(row: &str) -> Vec<Key> {
+fn signs(language: Language, row: &str) -> Vec<Key> {
     row.chars()
-        .map(|c| {
-            let hold: &[&str] = match c {
-                '1' => &["¹", "½", "¼"],
-                '2' => &["²"],
-                '3' => &["³"],
-                '0' => &["°", "∅"],
-                '-' => &["–", "—", "·"],
-                '€' => &["$", "£", "¥"],
-                '$' => &["€", "£", "¥"],
-                '"' => &["„", "“", "”", "«", "»"],
-                '\'' => &["‚", "‘", "’", "‹", "›"],
-                '%' => &["‰"],
-                '=' => &["≠", "≈"],
-                '+' => &["±"],
-                '?' => &["¿"],
-                '!' => &["¡"],
-                _ => &[],
-            };
-            typed(&c.to_string(), hold)
-        })
+        .map(|c| typed_with(c, language.hold_sign(c)))
         .collect()
+}
+
+/// The key of a letter, and the digit that is on it.
+fn letter(language: Language, letter: char, digit: Option<u32>) -> Key {
+    let hold = language.hold(letter);
+    if !letter.is_alphabetic() {
+        return typed_with(letter, language.hold_sign(letter));
+    }
+    let digit = digit.map_or(String::new(), |d| d.to_string());
+    let hold = if hold.contains(DIGIT) {
+        hold.replace(DIGIT, &digit)
+    } else {
+        digit + hold
+    };
+    typed_with(letter, &hold)
 }
 
 /// Puts the keys next to each other. A row that isn't full is in the middle.
@@ -188,6 +123,7 @@ fn placed(mut row: Vec<Key>, columns: f32) -> Vec<Key> {
 
 fn pad(kind: Kind) -> Layout {
     let phone = kind == Kind::Phone;
+    let signs = |row| signs(Language::English, row);
     let mut rows = vec![
         signs(if phone { "123" } else { "123-" }),
         signs(if phone { "456" } else { "456," }),
@@ -215,7 +151,9 @@ fn pad(kind: Kind) -> Layout {
 }
 
 fn pin() -> Layout {
-    let mut rows = vec![signs("123"), signs("456"), signs("789"), signs("0")];
+    let mut rows = ["123", "456", "789", "0"]
+        .map(|row| signs(Language::English, row))
+        .to_vec();
     rows.iter_mut().flatten().for_each(|k| {
         k.hold.clear();
         k.hold_upper.clear();
@@ -227,6 +165,20 @@ fn pin() -> Layout {
         rows: rows.into_iter().map(|r| placed(r, 3.)).collect(),
         letters: None,
     }
+}
+
+/// The languages whose words count, for the space bar. Next to a third one, only
+/// the one on the keys has room for its name.
+pub fn names(languages: &[Language]) -> String {
+    let short = languages.len() > 2;
+    let names = languages.iter().enumerate().map(|(at, language)| {
+        if short && at > 0 {
+            language.code().to_uppercase()
+        } else {
+            language.name().to_owned()
+        }
+    });
+    names.collect::<Vec<_>>().join(" · ")
 }
 
 /// `several` languages have a globe to choose from them. The space bar names
@@ -244,12 +196,14 @@ pub fn layout(
         Kind::Pin => return pin(),
         _ => {}
     }
+    let facts = language.facts();
+    let signs = |row| signs(language, row);
     let mut rows = Vec::new();
     let mut letters = None;
     let columns;
     match page {
         Page::Letters => {
-            let lines = language.rows();
+            let lines = facts.rows;
             columns = lines[0].chars().count() as f32;
             // Passwords need digits all the time.
             let digits = number_row || kind == Kind::Password;
@@ -264,14 +218,10 @@ pub fn layout(
                 let mut row: Vec<Key> = line
                     .chars()
                     .enumerate()
-                    .map(|(at, letter)| {
-                        let mut hold: Vec<String> =
-                            language.hold(letter).chars().map(String::from).collect();
-                        if number == 0 && !digits && at < 10 {
-                            hold.insert(0, ((at + 1) % 10).to_string());
-                        }
-                        let hold: Vec<&str> = hold.iter().map(String::as_str).collect();
-                        typed(&letter.to_string(), &hold)
+                    .map(|(at, c)| {
+                        let digit = (at as u32 + 1) % 10;
+                        let there = number == 0 && !digits && at < 10;
+                        letter(language, c, there.then_some(digit))
                     })
                     .collect();
                 if number == 2 {
@@ -285,12 +235,9 @@ pub fn layout(
         Page::Symbols => {
             columns = 10.;
             rows.push(signs("1234567890"));
-            rows.push(signs(match language {
-                Language::English => "@#$_&-+()/",
-                Language::German => "@#€_&-+()/",
-            }));
+            rows.push(signs(facts.signs[0]));
             let mut row = vec![key(Does::MoreSymbols, "=\\<", &[], 1.5)];
-            row.extend(signs("*\"':;!?"));
+            row.extend(signs(facts.signs[1]));
             row.push(key(Does::Delete, "", &[], 1.5));
             rows.push(row);
         }
@@ -319,19 +266,17 @@ pub fn layout(
         _ => typed(",", &["'", "\"", "-", ";", ":"]),
     });
     let rest = columns - last.iter().map(|k| k.width).sum::<f32>() - 2.5;
-    let names: Vec<&str> = languages.iter().map(|l| l.name()).collect();
     let name = if several {
-        names.join(" · ")
+        names(languages)
     } else {
         String::new()
     };
     let mut space = key(Does::Space, &name, &[], rest);
     space.upper = name;
     last.push(space);
-    last.push(match (kind, language) {
-        (Kind::Email | Kind::Web, Language::German) => typed(".", &[".de", ".com", ".org", ".net"]),
-        (Kind::Email | Kind::Web, _) => typed(".", &[".com", ".org", ".net"]),
-        _ => typed(".", &["?", "!", "…", ":", "-", "/"]),
+    last.push(match kind {
+        Kind::Email | Kind::Web => typed(".", facts.endings),
+        _ => typed(".", facts.stops),
     });
     // These aren't words.
     let dot = last.len() - 1;
@@ -453,6 +398,54 @@ mod tests {
         };
         assert_eq!(hold(false).as_deref(), Some("0"));
         assert_ne!(hold(true).as_deref(), Some("0"));
+    }
+
+    #[test]
+    fn every_language_has_its_letters_accents_and_signs() {
+        let key = |language, page, text: &str| {
+            let all = layout(&[language], Kind::Text, page, false, false).rows;
+            let mut all = all.into_iter().flatten();
+            all.find(|k| k.text == text)
+                .unwrap_or_else(|| panic!("{language:?} has no {text}"))
+        };
+        let row = |language, number: usize| {
+            let l = layout(&[language], Kind::Text, Page::Letters, false, false);
+            let letters = l.rows[number].iter().filter(|k| k.does == Does::Type);
+            letters.map(|k| k.text.as_str()).collect::<String>()
+        };
+        use Language::{French, German, Spanish};
+        assert_eq!(row(French, 0), "azertyuiop");
+        assert_eq!(row(French, 1), "qsdfghjklm");
+        assert_eq!(row(French, 2), "wxcvbn'");
+        assert_eq!(row(Spanish, 1), "asdfghjklñ");
+        // Its own accents come first, the digit behind them.
+        assert_eq!(key(French, Page::Letters, "e").hold[..3], ["é", "è", "ê"]);
+        assert!(key(French, Page::Letters, "e").hold.contains(&"3".into()));
+        assert_eq!(key(French, Page::Letters, "c").hold[0], "ç");
+        assert_eq!(key(French, Page::Letters, "z").hold[0], "2");
+        assert_eq!(key(Spanish, Page::Letters, "a").hold[0], "á");
+        assert_eq!(key(Spanish, Page::Letters, "u").hold[..2], ["ú", "ü"]);
+        assert_eq!(key(Spanish, Page::Letters, "ñ").upper, "Ñ");
+        assert_eq!(key(German, Page::Letters, "e").hold[0], "3");
+        for sign in ["¿", "¡"] {
+            key(Spanish, Page::Symbols, sign);
+        }
+        assert_eq!(key(French, Page::Symbols, "\"").hold[0], "«");
+    }
+
+    #[test]
+    fn every_letter_of_a_word_has_a_place_and_no_digit_is_left_over() {
+        for language in Language::ALL {
+            let places = Places::new(language);
+            for letter in 'a'..='z' {
+                assert!(places.of(letter).is_some(), "{language:?} {letter}");
+            }
+            for number_row in [false, true] {
+                let l = layout(&[language], Kind::Text, Page::Letters, number_row, false);
+                let mut holds = l.rows.iter().flatten().flat_map(|k| &k.hold);
+                assert!(!holds.any(|h| h.contains(DIGIT)), "{language:?}");
+            }
+        }
     }
 
     #[test]

@@ -522,7 +522,7 @@ fn a_damaged_file_only_costs_what_was_learned() {
 fn the_phones_languages_are_the_first_ones() {
     let strings = |codes: &[&str]| codes.iter().map(|&c| c.to_owned()).collect::<Vec<_>>();
     let mut settings = KeyboardSettings::default();
-    settings.speak(&strings(&["fr-FR", "de-AT", "en-GB", "de-DE"]));
+    settings.speak(&strings(&["it-IT", "de-AT", "en-GB", "de-DE"]));
     assert_eq!(settings.languages, ["de", "en"]);
     settings.speak(&strings(&["en-US"]));
     assert_eq!(settings.languages, ["de", "en"], "nobody asks again");
@@ -531,6 +531,10 @@ fn the_phones_languages_are_the_first_ones() {
     let mut settings = KeyboardSettings::default();
     settings.speak(&strings(&["ja-JP"]));
     assert_eq!(settings.current(), Language::English);
+
+    let mut settings = KeyboardSettings::default();
+    settings.speak(&strings(&["fr-CA", "es-419", "en-US"]));
+    assert_eq!(settings.languages, ["fr", "es", "en"]);
 }
 
 #[test]
@@ -1207,4 +1211,273 @@ fn words_that_are_read_late_still_count_for_what_was_typed() {
         lists += 1;
     }
     assert_eq!(lists, 6);
+}
+
+/// What becomes of each text in a language, with one screen for all of them.
+#[track_caller]
+fn becomes(languages: &str, texts: &[(&str, &str)]) {
+    let mut screen = Screen::new(languages, CHAT);
+    let mut wrong = Vec::new();
+    for (typed, wanted) in texts {
+        screen.begin();
+        screen.write(typed);
+        if screen.text != *wanted {
+            wrong.push(format!("{typed:?} became {:?}", screen.text));
+        }
+    }
+    assert!(wrong.is_empty(), "{languages}: {wrong:#?}");
+}
+
+#[test]
+fn accents_that_were_left_out_come_back() {
+    for languages in ["fr", "fr en", "en fr es de"] {
+        becomes(
+            languages,
+            &[
+                ("je veux etre a la maison ", "Je veux être à la maison "),
+                ("on a deja mange ", "On a déjà mangé "),
+                ("ca va tres bien ", "Ça va très bien "),
+                ("ma soeur a un gros coeur ", "Ma sœur a un gros cœur "),
+            ],
+        );
+    }
+    for languages in ["es", "es en", "en es fr de"] {
+        becomes(
+            languages,
+            &[
+                ("nos vemos manana ", "Nos vemos mañana "),
+                ("tambien quiero un cafe ", "También quiero un café "),
+                ("el proximo ano sera mejor ", "El próximo año será mejor "),
+                ("mi corazon esta aqui ", "Mi corazón está aquí "),
+            ],
+        );
+    }
+}
+
+#[test]
+fn slips_in_french_and_spanish_are_corrected() {
+    becomes(
+        "fr",
+        &[
+            ("je suis conten de te voir ", "Je suis content de te voir "),
+            (
+                "merci baucoup pour ton aide ",
+                "Merci beaucoup pour ton aide ",
+            ),
+            ("c'est vraimetn bien ", "C'est vraiment bien "),
+        ],
+    );
+    becomes(
+        "es",
+        &[
+            ("muchas gracais por todo ", "Muchas gracias por todo "),
+            ("no puedo hacrelo hoy ", "No puedo hacerlo hoy "),
+            ("quiero comrpar pan ", "Quiero comprar pan "),
+        ],
+    );
+}
+
+#[test]
+fn right_french_and_spanish_stays() {
+    for (language, texts) in [
+        (
+            "fr en",
+            &[
+                "Il a mangé à la maison, mais où est la clé ? ",
+                "L'homme qu'elle aime n'est pas là. ",
+                "Du pain et du thé : c'est tout ce qu'il y a ! ",
+                "Le maire est sur la côte, il a dû partir. ",
+                "Aujourd'hui, j'ai vu quelqu'un près d'ici. ",
+                "Ces gens-là ont tout mangé hier. ",
+            ][..],
+        ),
+        (
+            "es en",
+            &[
+                "Esta casa es mía y él está solo. ",
+                "¿Qué quieres que te diga? ¡No lo sé! ",
+                "Si tú vienes, yo también voy con tu hermano. ",
+                "Hablo con ella y ella habló conmigo. ",
+                "Tiene ocho años y come una manzana. ",
+            ],
+        ),
+    ] {
+        let same: Vec<_> = texts.iter().map(|&t| (t, t)).collect();
+        becomes(language, &same);
+    }
+}
+
+/// Holding a key for an accent is never a slip.
+#[test]
+fn a_held_accent_stays() {
+    becomes(
+        "fr",
+        &[("il est à ", "Il est à "), ("où ", "Où "), ("dû ", "Dû ")],
+    );
+    becomes(
+        "es",
+        &[("sólo ", "Sólo "), ("aún ", "Aún "), ("té ", "Té ")],
+    );
+}
+
+#[test]
+fn what_french_shortens_is_a_word_of_its_own() {
+    becomes(
+        "fr",
+        &[
+            ("l'ecole est fermee ", "L'école est fermée "),
+            ("je crois qu'il va venri ", "Je crois qu'il va venir "),
+            // Many leave out the apostrophe.
+            ("jai faim ", "J'ai faim "),
+            ("cest bon ", "C'est bon "),
+            ("il ny a pas de pain ", "Il n'y a pas de pain "),
+        ],
+    );
+    let mut screen = Screen::new("fr", CHAT);
+    screen.write("je crois qu'el");
+    let offered = screen.offered();
+    let has = |word: &str| offered.iter().any(|w| w == word);
+    assert!(has("qu'elle") || has("elle"), "{offered:?}");
+    screen.begin();
+    screen.write("c'est l'");
+    screen.glide("histoire");
+    assert_eq!(screen.text, "C'est l'histoire", "without a space between");
+    assert!(!screen.offered().iter().any(|w| w == "l'"));
+}
+
+#[test]
+fn the_space_before_a_french_question_mark_stays() {
+    let mut screen = Screen::new("fr en", CHAT);
+    screen.write("tu viens ? oui ! attends : non ; ");
+    assert_eq!(screen.text, "Tu viens ? Oui ! Attends : non ; ");
+    // It's kept after a picked word, too, which brings its own.
+    screen.begin();
+    screen.write("tu vie");
+    screen.pick("viens");
+    screen.write("?");
+    assert_eq!(screen.text, "Tu viens ? ");
+    // Nobody gets one who didn't write it.
+    screen.begin();
+    assert_eq!(screen.write("ça va? ").text, "Ça va? ");
+    // A full stop has none there, nor has a question mark elsewhere.
+    screen.begin();
+    screen.write("tu vie");
+    screen.pick("viens");
+    assert_eq!(screen.write(".").text, "Tu viens. ");
+    let mut english = Screen::new("en", CHAT);
+    english.write("are you the");
+    english.pick("there");
+    assert_eq!(english.write("?").text, "Are you there? ");
+}
+
+#[test]
+fn a_spanish_sentence_begins_after_its_sign() {
+    let mut screen = Screen::new("es", CHAT);
+    screen.write("hola. ¿como estas? ¡que bien! ");
+    assert_eq!(screen.text, "Hola. ¿Cómo estás? ¡Qué bien! ");
+    // In the middle of one it doesn't, and it's never added.
+    screen.begin();
+    screen.write("pero, ¿donde vives? ");
+    assert_eq!(screen.text, "Pero, ¿dónde vives? ");
+    screen.begin();
+    assert_eq!(screen.write("vienes? ").text, "Vienes? ");
+}
+
+#[test]
+fn french_and_spanish_words_can_be_glided() {
+    for (language, words) in [
+        ("fr", ["bonjour", "maison", "être", "français"]),
+        ("es", ["mañana", "gracias", "también", "español"]),
+    ] {
+        let mut screen = Screen::new(language, CHAT);
+        for word in words {
+            screen.begin();
+            screen.write("a ");
+            screen.glide(word);
+            let offered = screen.offered();
+            assert!(
+                screen.text.ends_with(&format!(" {word}")) || offered.iter().any(|w| w == word),
+                "{word}: {:?} {offered:?}",
+                screen.text
+            );
+        }
+    }
+}
+
+#[test]
+fn heard_words_that_sound_alike_can_be_swapped_in_french_and_spanish() {
+    for (language, tapped, word) in [
+        ("fr", "Il a perdu s|es clés.", "ces"),
+        ("fr", "Je vais au ma|ire.", "mer"),
+        ("fr", "Tu as la ve|rre.", "vert"),
+        ("es", "Vamos a be|r la casa.", "ver"),
+        ("es", "Ellos v|alla hoy.", "vaya"),
+        ("es", "No ha|y nadie.", "ahí"),
+    ] {
+        let screen = spoken(language, &tapped.replace('|', ""), tapped);
+        let offered = screen.offered();
+        assert!(offered.iter().any(|w| w == word), "{tapped}: {offered:?}");
+    }
+}
+
+#[test]
+fn three_and_four_languages_find_each_sentence() {
+    let mut screen = Screen::new("de en fr es", CHAT);
+    for (typed, wanted) in [
+        ("das haus ist nciht gross. ", "Das Haus ist nicht groß. "),
+        (
+            "i dont know what teh problem is. ",
+            "I don't know what the problem is. ",
+        ),
+        (
+            "je ne sais pas ou tu es deja. ",
+            "Je ne sais pas où tu es déjà. ",
+        ),
+        (
+            "no se que quieres hacer manana. ",
+            "No sé qué quieres hacer mañana. ",
+        ),
+    ] {
+        let start = screen.text.len();
+        screen.write(typed);
+        assert_eq!(&screen.text[start..], wanted);
+    }
+    let offered = |text: &str, word: &str| {
+        let mut screen = Screen::new("de en fr es", CHAT);
+        screen.write(text).write(word);
+        screen.offered()
+    };
+    let french = offered("je suis dans la ", "mais");
+    assert!(french.contains(&"maison".to_owned()), "{french:?}");
+    let spanish = offered("vamos a la ", "play");
+    assert!(spanish.contains(&"playa".to_owned()), "{spanish:?}");
+}
+
+#[test]
+fn only_the_languages_in_use_are_read() {
+    let files = |languages: &str| {
+        let mut screen = Screen::new("en", CHAT);
+        screen.settings.languages = languages.split(' ').map(str::to_owned).collect();
+        screen.settings.emoji = false;
+        screen.begin();
+        let mut files = Vec::new();
+        while let Some(list) = screen.typing.needs() {
+            files.push(list.file());
+            screen.typing.read(list, "");
+        }
+        files.sort();
+        files
+    };
+    assert_eq!(files("de en"), ["de.txt", "pairs-de.txt"]);
+    assert_eq!(files("fr"), ["fr.txt", "pairs-fr.txt"]);
+}
+
+#[test]
+fn an_emoji_is_offered_for_a_french_or_spanish_word() {
+    for (language, word, emoji) in [("fr", "gâteau", "🍰"), ("es", "perro", "🐶")] {
+        let mut screen = Screen::new(language, CHAT);
+        screen.write(word);
+        let last = screen.bar().pop();
+        assert_eq!(last, Some((emoji.to_owned(), Kind::Emoji)));
+    }
 }

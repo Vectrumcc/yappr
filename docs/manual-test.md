@@ -85,7 +85,10 @@ automatic tests.
       gliding, with emoji. Fast, with both thumbs.
 - [ ] Hold a letter in the first row: nothing of its accents is cut off. Hold enter,
       slide to each of the three and let go.
+- [ ] The same in French and in Spanish: without accents, with "l'", "qu'" and "jai",
+      with " ?" and "¿". Hold e for é. Let someone who speaks it do this.
 - [ ] Tap the globe and choose German, English and both. Type and speak with each.
+      With all four languages too: the space bar still shows their names.
 - [ ] Write in both languages at once. Type a shortcut. Hold a suggestion and say
       never.
 - [ ] Slide from delete over several words and back again.

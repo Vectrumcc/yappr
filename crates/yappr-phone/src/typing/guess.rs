@@ -69,6 +69,7 @@ const SWAPPED: f32 = 0.8;
 const LEFT_OUT: f32 = 0.7;
 const TWICE: f32 = 0.7;
 const TOO_MANY: f32 = 1.7;
+pub const NO_APOSTROPHE: f32 = 0.25;
 /// A mistake in the first letter is rare.
 const FIRST: f32 = 0.08;
 /// The search gives up after this many steps, so that it always ends in time.
@@ -146,7 +147,7 @@ fn miss(typed: char, touch: Option<Point>, wanted: char, places: &Places) -> f32
 
 fn left_out(wanted: char, last: char) -> f32 {
     match wanted {
-        '\'' => 0.25,
+        '\'' => NO_APOSTROPHE,
         '-' => 0.5,
         _ if wanted == last => 0.6,
         _ => LEFT_OUT,
@@ -264,7 +265,11 @@ pub fn search(words: &Words, places: &Places, typed: &Typed, what: For, most: us
                 }
                 let written = matches!(
                     (wanted, typed_here, then),
-                    ('ä', 'a', 'e') | ('ö', 'o', 'e') | ('ü', 'u', 'e') | ('ß', 's', 's')
+                    ('ä', 'a', 'e')
+                        | ('ö', 'o', 'e')
+                        | ('ü', 'u', 'e')
+                        | ('ß', 's', 's')
+                        | ('œ', 'o', 'e')
                 );
                 if written {
                     go(step, used + 2, cost + 0.3, 0);

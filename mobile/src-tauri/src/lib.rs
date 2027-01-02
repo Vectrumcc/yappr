@@ -201,6 +201,24 @@ fn languages() -> Vec<Language> {
     common.chain(rest).copied().collect()
 }
 
+/// Those the keyboard has keys and words for.
+#[tauri::command]
+fn keyboard_languages() -> Vec<KeyboardLanguage> {
+    let all = yappr_phone::typing::layout::Language::ALL.map(|language| KeyboardLanguage {
+        code: language.code(),
+        name: language.name(),
+        keys: language.facts().about_keys,
+    });
+    all.to_vec()
+}
+
+#[derive(Clone, Serialize)]
+struct KeyboardLanguage {
+    code: &'static str,
+    name: &'static str,
+    keys: &'static str,
+}
+
 fn listen(app: AppHandle) {
     // On Android `MainActivity.kt` was first. This is for working on the
     // screens on a computer.
@@ -242,6 +260,7 @@ pub fn run() {
             unteach,
             levels,
             languages,
+            keyboard_languages,
         ])
         .run(tauri::generate_context!())
         .expect("the app can be started");

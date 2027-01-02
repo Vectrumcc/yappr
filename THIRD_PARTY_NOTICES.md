@@ -523,7 +523,7 @@ Under the Apache licence 2.0, which is further down.
 
 ## The phone's keyboard
 
-The words and how common they are come from Android's keyboard, LatinIME,
+The words of each language and how common they are come from Android's keyboard, LatinIME,
 Copyright (c) 2008, The Android Open Source Project. They are under the Apache licence 2.0, which is
 further down. Includes dictionaries © Lexiteria LLC, used by permission. `scripts/words.py` changes
 them.

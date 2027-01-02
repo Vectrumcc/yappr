@@ -371,17 +371,24 @@ them on:
 Each has a switch in the app's Settings to turn it off. The keyboard also turns
 back on there. For the bubble, Android asks you to allow it again.
 
-**The keyboard** knows English and German, also mixed. It suggests words and emoji,
-corrects slips when you press space, and writes words you glide over the letters.
-The next word can still correct the one before: "ill" becomes "I'll" once you write
-"call". With both languages, the first few words tell it which one to suggest, and it
-remembers the last one for each app.
+**The keyboard** knows English, German, French and Spanish, also mixed. It suggests
+words and emoji, corrects slips when you press space, and writes words you glide over
+the letters. The next word can still correct the one before: "ill" becomes "I'll" once
+you write "call". With several languages, the first few words tell it which one to
+suggest, and it remembers the last one for each app. Choose them in the app under
+Settings, Keyboard.
+
+In French and Spanish you can leave out the accents: "etre" becomes "être" and "manana"
+becomes "mañana". Where both are words, such as "ou" and "où", the words around decide,
+and if they don't say enough, it stays as you typed it. "jai" becomes "j'ai". The
+keyboard keeps the space before a French "?" but never adds one, nor a "¿" in Spanish.
 
 - Delete straight after a correction brings back what you typed. Slide from
   delete to the left to remove whole words.
-- Tap the globe to choose English, German or both, for typing and for speaking.
-  Hold it for your other keyboards.
+- Tap the globe to choose one of your languages or all of them, for typing and for
+  speaking. Hold it for your other keyboards.
 - Hold a key for accents and digits, and slide on the space bar to move the cursor.
+  In French and Spanish the language's own accents come first.
 - Hold enter for emoji, your other keyboard, typing with one hand and the settings.
 - Hold a suggestion to never see it again.
 - Was something heard wrong? Tap into the word, and those that sound like it are

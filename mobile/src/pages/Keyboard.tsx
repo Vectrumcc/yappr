@@ -1,6 +1,7 @@
 // What can be changed about the keyboard's keys and words.
 
-import { useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { useEffect, useState } from "react";
 import { setup, useStatus } from "../android";
 import { Button, Choices, Dialog, Icon, Page, Row, Section, Toggle } from "../parts";
 import {
@@ -14,11 +15,12 @@ import {
   useWords,
 } from "../phone";
 
-/** Those with keys and a list of words, see typing/layout.rs. */
-const LANGUAGES = [
-  ["en", "English", "QWERTY"],
-  ["de", "Deutsch", "QWERTZ with ä, ö and ü"],
-] as const;
+/** One with keys and a list of words, see typing/languages in yappr-phone. */
+interface Language {
+  code: string;
+  name: string;
+  keys: string;
+}
 
 /** What the keyboard takes for one word, so that it can be typed. */
 const oneWord = (text: string) =>
@@ -159,6 +161,11 @@ export const Keyboard = ({
   onBack: () => void;
 }) => {
   const status = useStatus();
+  const [languages, setLanguages] = useState<Language[]>([]);
+  useEffect(
+    () => void invoke<Language[]>("keyboard_languages").then(setLanguages),
+    [],
+  );
   const [forgetting, setForgetting] = useState(false);
   const [forgotten, setForgotten] = useState(false);
   /** The number of the shortcut that is being changed, or that of a new one. */
@@ -195,7 +202,7 @@ export const Keyboard = ({
       )}
       <Section>Languages</Section>
       <div className="rows">
-        {LANGUAGES.map(([code, name, keys]) => {
+        {languages.map(({ code, name, keys }) => {
           const on = keyboard.languages.includes(code);
           return (
             <Row
@@ -219,8 +226,8 @@ export const Keyboard = ({
         })}
       </div>
       <p className="soft">
-        With both, tap the globe next to the space bar to choose one of them or
-        both, for typing and for speaking.
+        With more than one, tap the globe next to the space bar to choose one of
+        them or all, for typing and for speaking.
       </p>
 
       <Section>Typing</Section>
