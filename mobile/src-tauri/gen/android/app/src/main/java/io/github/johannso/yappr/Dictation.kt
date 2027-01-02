@@ -22,6 +22,12 @@ class Dictation(
 ) : Phone.Listener {
   enum class Phase { IDLE, RECORDING, WRITING }
 
+  /**
+   * For someone who asked for this dictation alone, and wants to know how it
+   * ended. They never get the text of an earlier one.
+   */
+  var ended: ((JSONObject) -> Unit)? = null
+
   var phase = Phase.IDLE
     private set
   private var id = 0L
@@ -39,6 +45,9 @@ class Dictation(
     stop()
     Phone.leave(place)
   }
+
+  /** Whoever had this one is gone. */
+  fun forget() = Phone.forget(place, this)
 
   fun microphoneAllowed() =
     context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
@@ -100,7 +109,8 @@ class Dictation(
 
   override fun onLink() = changed()
 
-  override fun type(text: String) = type.invoke(text)
+  override fun type(id: Long, text: String) =
+    (ended == null || id == this.id) && type.invoke(text)
 
   override fun onEvent(event: JSONObject) {
     // Late news about an earlier one still says where its text is.
@@ -143,6 +153,7 @@ class Dictation(
       else -> return
     }
     changed()
+    if (current && phase == Phase.IDLE) ended?.invoke(event)
   }
 
   private companion object {

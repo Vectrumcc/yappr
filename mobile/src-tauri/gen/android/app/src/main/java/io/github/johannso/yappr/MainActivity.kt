@@ -24,6 +24,7 @@ class MainActivity : TauriActivity() {
   /** Set when the keyboard sent the user here to finish setting it up. */
   @Volatile private var setupRequested = false
   @Volatile private var keyboardRequested = false
+  @Volatile private var voiceRequested = false
   private var permissionAskedAt = 0L
   private lateinit var dictation: Dictation
   private var page: WebView? = null
@@ -67,6 +68,7 @@ class MainActivity : TauriActivity() {
   private fun remember(intent: Intent) {
     if (intent.getBooleanExtra(EXTRA_SETUP, false)) setupRequested = true
     if (intent.getBooleanExtra(EXTRA_KEYBOARD, false)) keyboardRequested = true
+    if (intent.getBooleanExtra(EXTRA_VOICE, false)) voiceRequested = true
   }
 
   override fun onWebViewCreate(webView: WebView) {
@@ -207,17 +209,19 @@ class MainActivity : TauriActivity() {
     @JavascriptInterface
     fun status(): String {
       val methods = getSystemService(InputMethodManager::class.java)
-      val enabled = keyboardOffered &&
-        methods.enabledInputMethodList.any { it.packageName == packageName }
+      // Yappr Voice is another one of this app.
+      val enabled = keyboardOffered && methods.enabledInputMethodList.any { it.component == keyboard }
       val current = Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
+        ?.let(ComponentName::unflattenFromString)
       return JSONObject()
         .put("microphone", granted(Manifest.permission.RECORD_AUDIO))
         // Before Android 17 the local network needs no permission.
         .put("localNetwork", Build.VERSION.SDK_INT < 37 || granted(LOCAL_NETWORK))
         .put("localNetworkNeeded", Build.VERSION.SDK_INT >= 37)
         .put("keyboardEnabled", enabled)
-        .put("keyboardSelected", enabled && current?.startsWith("$packageName/") == true)
+        .put("keyboardSelected", enabled && current == keyboard)
         .put("bubbleEnabled", bubbleEnabled())
+        .put("voice", Voice.status(this@MainActivity))
         .toString()
     }
 
@@ -237,6 +241,20 @@ class MainActivity : TauriActivity() {
       return requested
     }
 
+    /** The same for the page about other keyboards. */
+    @JavascriptInterface
+    fun takeVoiceRequest(): Boolean {
+      val requested = voiceRequested
+      voiceRequested = false
+      return requested
+    }
+
+    /** Opens the system's list of keyboards, and leaves Yappr's as it is. */
+    @JavascriptInterface
+    fun openInputMethods() {
+      runOnUiThread { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }
+    }
+
     /** Asks for "microphone" or "localNetwork". */
     @JavascriptInterface
     fun requestPermission(which: String) {
@@ -248,13 +266,18 @@ class MainActivity : TauriActivity() {
     }
 
     /**
-     * Turns the "bubble" or the "keyboard" off, or back on. False if only
+     * Turns the "bubble" or the "keyboard" off, or back on, or whether other apps
+     * get an answer to their "requests" for a text. False if only
      * Android's settings can do that, which is always so for turning on the
      * bubble. The keyboard comes back in a moment if it was on before.
      */
     @JavascriptInterface
     fun turn(which: String, on: Boolean): Boolean {
       if (which == "bubble") return !on && YapprBubbleService.turnOff()
+      if (which == "requests") {
+        Voice.answer(this@MainActivity, on)
+        return true
+      }
       if (keyboardOffered == on) return false
       keyboardOffered = on
       return true
@@ -302,6 +325,7 @@ class MainActivity : TauriActivity() {
   companion object {
     const val EXTRA_SETUP = "setup"
     const val EXTRA_KEYBOARD = "keyboard"
+    const val EXTRA_VOICE = "voice"
     private const val LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
     private const val REQUEST_AT_LAUNCH = 4701
     private const val REQUEST_FROM_SETUP = 4702

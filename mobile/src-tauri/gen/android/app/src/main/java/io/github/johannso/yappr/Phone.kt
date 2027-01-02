@@ -20,13 +20,19 @@ import org.json.JSONObject
  */
 object Phone {
   /** Where someone speaks. The numbers are the same in `android.rs`. */
-  enum class Place(val key: String) { APP("app"), KEYBOARD("keyboard"), BUBBLE("bubble") }
+  enum class Place(val key: String) {
+    APP("app"),
+    KEYBOARD("keyboard"),
+    BUBBLE("bubble"),
+    VOICE_METHOD("voice-method"),
+    VOICE_REQUEST("voice-request"),
+  }
 
   interface Listener {
     /** The connection or a setting changed: see [link]. */
     fun onLink() {}
-    /** Puts text at the cursor. False if it certainly isn't there. */
-    fun type(text: String): Boolean
+    /** Puts a dictation's text at the cursor. False if it certainly isn't there. */
+    fun type(id: Long, text: String): Boolean
     fun onEvent(event: JSONObject)
   }
 
@@ -86,6 +92,11 @@ object Phone {
     if (listener == null) listeners.remove(place) else listeners[place] = listener
   }
 
+  /** Unless someone else is listening there by now. */
+  fun forget(place: Place, listener: Listener) {
+    if (listeners[place] === listener) listeners.remove(place)
+  }
+
   private fun remember(snapshot: JSONObject) {
     val computers = snapshot.optJSONArray("computers")
     val transcriber = (0 until (computers?.length() ?: 0))
@@ -107,7 +118,7 @@ object Phone {
     val listener = listeners[place]
     if (type == "text") {
       val text = event.optString("text")
-      val typed = listener?.type(text) == true
+      val typed = listener?.type(event.optLong("id"), text) == true
       if (!typed) copy(text)
       nativeTyped(event.optLong("id"))
       event.put("copied", !typed)

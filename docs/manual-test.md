@@ -104,6 +104,12 @@ automatic tests.
       The text arrives, and nothing new is recorded.
 - [ ] Pair a second computer. Choose each and speak. Then turn the chosen one off:
       the text is on the phone's clipboard, and nothing is typed on the other.
+- [ ] Keep another keyboard, set it up as "Your own keyboard" says, and speak through
+      its microphone into a chat and a browser. The text is there once, and the
+      keyboard is back. Cancel once, too. Try one from F-Droid and SwiftKey.
+- [ ] The same with the computer off. The keyboard is back after the message, and the
+      recording is in the History.
+- [ ] On a Samsung phone and with Gboard, the page says that it isn't possible.
 - [ ] Take a call while it listens.
 - [ ] Leave the phone alone for an hour, then speak straight away.
 

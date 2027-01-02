@@ -37,12 +37,14 @@ export const Settings = ({
   chosen,
   onTyping,
   onKeyboard,
+  onVoice,
   onAdd,
 }: {
   now: Snapshot;
   chosen: Computer;
   onTyping: () => void;
   onKeyboard: () => void;
+  onVoice: () => void;
   onAdd: () => void;
 }) => {
   const status = useStatus();
@@ -167,6 +169,13 @@ export const Settings = ({
             />
           }
           onClick={keyboard.on ? onKeyboard : onTyping}
+        />
+        <Row
+          left={<Round name="mic" />}
+          title="Your own keyboard"
+          below="Speak with the microphone button of SwiftKey and others"
+          right={<Icon name="forward" size={24} />}
+          onClick={onVoice}
         />
       </div>
 

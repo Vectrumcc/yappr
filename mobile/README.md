@@ -23,7 +23,7 @@ behaviour. This folder only records, types and draws.
   hand. In `app/src/main/java/io/github/johannso/yappr/`:
   - `Phone.kt` is the way into Rust and hands out what happens.
   - `Dictation.kt` is one dictation, from the button to the text. The app, the
-    keyboard and the bubble each have one.
+    keyboard, the bubble and the voice input for others each have one.
   - `YapprKeyboardService.kt` is the keyboard. `KeysView.kt` has the keys and the
     fingers on them, `BarView.kt` what is above them, `EmojiView.kt` and
     `EmojiSearch.kt` the emoji, `ClipsView.kt` what was copied. `Autofill.kt` makes
@@ -32,6 +32,11 @@ behaviour. This folder only records, types and draws.
     words fit (`crates/yappr-phone/src/typing`).
   - `YapprBubbleService.kt` is the bubble next to a text field, an accessibility
     service. `Blob.kt` draws it and moves it.
+  - `YapprVoiceService.kt` and `VoiceInputActivity.kt` are the two ways in which
+    other keyboards get to Yappr: an input method that only listens, and an answer
+    to `ACTION_RECOGNIZE_SPEECH`. Both show `VoiceView.kt` and share `Voice.kt`.
+    Rust decides who may start it and what they're told
+    (`crates/yappr-phone/src/voice.rs`).
   - `MainActivity.kt` tells the screens which permissions are there and opens
     Android's settings.
   - `Theme.kt` is written by a test, as is `src/theme.css`. The colours are in
@@ -43,6 +48,9 @@ behaviour. This folder only records, types and draws.
   for another app. The Kotlin package and the names of the functions in
   `android.rs` contain it as well.
 - **Nothing in `android.rs` may panic.** That would end the whole app.
+- **Any app can open `VoiceInputActivity`.** It may only listen while it's in front,
+  only for someone who gets the text, and at once only if they may use the
+  microphone themselves. It never hands out anything but what was just said.
 - Release builds are shrunk. What is only found by name needs a rule in
   `proguard-rules.pro`, or only the release breaks.
 - The screens have their words in place, the keyboard and the bubble in
@@ -125,6 +133,16 @@ adb shell ime enable io.github.johannso.yappr/.YapprKeyboardService && adb shell
 ```bash
 adb shell settings put secure enabled_accessibility_services io.github.johannso.yappr/io.github.johannso.yappr.YapprBubbleService
 ```
+
+Yappr Voice for another keyboard. Google's own is found first, so turn it off if the
+image has it (`adb shell ime list -a -s` shows its name):
+
+```bash
+adb shell ime enable io.github.johannso.yappr/.YapprVoiceService
+```
+
+"Answer other apps" is turned on in the app. To try it, an app has to wait for the
+result, as SwiftKey does. `adb shell am start` doesn't, so Yappr closes at once.
 
 An emulator hears nothing. A debug build takes speech from a file instead, 16 kHz
 with 16 bits and one channel, without a header:

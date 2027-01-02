@@ -371,6 +371,24 @@ them on:
 Each has a switch in the app's Settings to turn it off. The keyboard also turns
 back on there. For the bubble, Android asks you to allow it again.
 
+**With your own keyboard.** You can keep the one you have and speak with Yappr
+through its microphone button. Tap the check mark when you're done. The text is in
+the field, and your keyboard is back. In the app, Settings, "Your own keyboard"
+says what your keyboard needs and what is missing:
+
+| Keyboard | How |
+| --- | --- |
+| HeliBoard, FlorisBoard, AnySoftKeyboard, Unexpected Keyboard, Fossify Keyboard, Thumb-Key, Fcitx 5 | Turn on Yappr Voice in Android's list of keyboards, and turn off Google Voice Typing if it's there |
+| SwiftKey | Turn on "Answer other apps" in Yappr. In SwiftKey, turn off "Multi-modal voice typing" under "Rich input". Turn off Google Voice Typing in Android's list of keyboards |
+| Gboard, Samsung Keyboard | Not possible. They only allow their own voice input. Use the bubble |
+
+"Answer other apps" also works for other apps with a microphone button that ask
+Android for speech. Yappr always shows that it listens and for which app. An app
+that may not use the microphone itself can't start it: you tap once more. It gets
+what you just said, never your History. In a field for a password, Yappr Voice
+doesn't listen. SwiftKey doesn't tell which kind of field it is, so don't speak a
+password there.
+
 **The keyboard** knows English and German, also mixed. It suggests words and emoji,
 corrects slips when you press space, and writes words you glide over the letters.
 The next word can still correct the one before: "ill" becomes "I'll" once you write
